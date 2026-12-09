@@ -510,8 +510,8 @@
     </div>
 </div>
 
-<script>
-    window.QUEUE_FLOW_CONFIG = @json([
+@php
+    $qfClientConfig = [
         'dataUrl' => route('queue-flow.data'),
         'visitsUrl' => route('queue-flow.visits'),
         'visitDetailBaseUrl' => url('/queue-flow/visits'),
@@ -519,7 +519,10 @@
         'startDate' => $qfDefaultStart,
         'endDate' => $qfDefaultEnd,
         'sla' => $qfSla,
-    ]);
+    ];
+@endphp
+<script>
+    window.QUEUE_FLOW_CONFIG = {!! json_encode($qfClientConfig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) !!};
 </script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="{{ asset('js/queue-flow-mindmap.js') }}?v={{ $qfMmVer }}"></script>
