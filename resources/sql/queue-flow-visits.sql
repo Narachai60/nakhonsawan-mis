@@ -267,7 +267,7 @@ lab_per_vn AS MATERIALIZED (
 visit_paths AS (
     SELECT
         vn,
-        string_agg(label_step, ' → ' ORDER BY first_ts, first_step) AS path_summary
+        string_agg(label_step, ' -> ' ORDER BY first_ts, first_step) AS path_summary
     FROM (
         SELECT
             vn,

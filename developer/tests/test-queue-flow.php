@@ -121,6 +121,8 @@ check(trim($analyticsSql) !== '', 'queue-flow-analytics.sql is non-empty');
 check(trim($visitsSql) !== '', 'queue-flow-visits.sql is non-empty');
 check(hasBalancedParentheses($analyticsSql), 'queue-flow-analytics.sql has balanced parentheses');
 check(hasBalancedParentheses($visitsSql), 'queue-flow-visits.sql has balanced parentheses');
+check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $analyticsSql) === 0, 'queue-flow-analytics.sql is WIN874-safe (ASCII/Thai only)');
+check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $visitsSql) === 0, 'queue-flow-visits.sql is WIN874-safe (ASCII/Thai only)');
 
 $expectedAnalyticsParams = [
     'bucket_minutes', 'day_type', 'depcode', 'end_date', 'include_outliers',

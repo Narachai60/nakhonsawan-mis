@@ -433,7 +433,7 @@ class QueueFlowService
                 'wait_rx_min' => $this->nullableFloat($row['wait_rx_min'] ?? null),
                 'total_min' => $totalMin,
                 'severity' => $this->classifySeverity($totalMin, 'total_visit'),
-                'path_summary' => (string) ($row['path_summary'] ?? '-'),
+                'path_summary' => str_replace(' -> ', ' → ', (string) ($row['path_summary'] ?? '-')),
             ];
         }
 
