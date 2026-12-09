@@ -792,7 +792,7 @@
                     class="nav-item {{ request()->routeIs('queue.*') ? 'active' : '' }}">
                     <i class="fas fa-hourglass-half"></i> ระยะเวลารอคอย
                 </a>
-                <a href="{{ route('queue-flow.index') }}" class="nav-item {{ request()->routeIs('queue-flow.*') ? 'active' : '' }}"><i class="fas fa-project-diagram"></i> วิเคราะห์รอคอยทั้งระบบ (Mind Map)</a>
+                <a href="{{ route('queue-flow.index') }}" class="nav-item {{ request()->routeIs('queue-flow.*') ? 'active' : '' }}" title="ของขวัญปีใหม่ 2570 ระยะเวลารอคอยไม่เกิน 2 ชั่วโมง ตามนโยบาย สธ."><i class="fas fa-gift"></i> ของขวัญปีใหม่ 2570 (รอไม่เกิน 2 ชม.)</a>
                 <a href="{{ route('refer.index') }}"
                     class="nav-item {{ request()->routeIs('refer.index', 'refer.data') ? 'active' : '' }}">
                     <i class="fas fa-ambulance"></i> การส่งต่อผู้ป่วย Refer

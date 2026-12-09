@@ -22,8 +22,8 @@
     <div class="qf-header">
         <div class="qf-header-left">
             <div class="qf-title-row">
-                <div class="qf-title-icon"><i class="fas fa-project-diagram"></i></div>
-                <h1 class="qf-title">วิเคราะห์ระยะเวลารอคอยทั้งระบบ (Mind Map)</h1>
+                <div class="qf-title-icon"><i class="fas fa-gift"></i></div>
+                <h1 class="qf-title">ของขวัญปีใหม่ 2570 ระยะเวลารอคอยไม่เกิน 2 ชั่วโมง ตามนโยบาย สธ.</h1>
             </div>
             <p class="qf-subtitle">
                 วิเคราะห์เส้นทางผู้รับบริการเต็มระบบจาก HOSxP XE v4 (<code>ovst</code>, <code>ovst_service_time</code>, <code>lab_head</code>, <code>rcpt_print</code>)
@@ -142,7 +142,7 @@
     <section class="qf-goal-banner" id="qfGoalBanner" aria-label="เกณฑ์เป้าหมายระยะเวลารับบริการไม่เกิน 120 นาที">
         <div class="qf-goal-left">
             <div class="qf-goal-badge">
-                <i class="fas fa-bullseye"></i> เป้าหมายบริการทั้งระบบ: เริ่มกิจกรรม → กลับบ้าน ≤ {{ $qfTargetMin }} นาที
+                <i class="fas fa-gift"></i> นโยบายของขวัญปีใหม่ 2570 สธ.: เริ่มกิจกรรม → กลับบ้าน ≤ {{ $qfTargetMin }} นาที (2 ชั่วโมง)
             </div>
             <div class="qf-goal-pass-row">
                 <div class="qf-goal-pct qf-num" id="qfGoalPassPct">—</div>

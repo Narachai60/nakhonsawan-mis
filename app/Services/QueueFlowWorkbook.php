@@ -322,7 +322,7 @@ class QueueFlowWorkbook
 
         return [
             'title' => self::SHEET_OVERVIEW,
-            'report_title' => 'รายงานวิเคราะห์ระยะเวลารอคอยทั้งระบบ (ภาพรวมและขั้นตอน)',
+            'report_title' => 'ของขวัญปีใหม่ 2570 ระยะเวลารอคอยไม่เกิน 2 ชั่วโมง ตามนโยบาย สธ. (ภาพรวมและขั้นตอน)',
             'metadata' => $metadata,
             'kpis' => $kpis,
             'stages' => [
