@@ -1,0 +1,258 @@
+import * as THREE from 'three';
+import {makeHuman} from './human.js';
+
+const palette = {
+    low: ['#ddf2ea','#279b89'], medium: ['#faf0d3','#b98b27'],
+    high: ['#f9e1ce','#cf773b'], critical: ['#f7dde1','#ce6072']
+};
+export class HospitalMap {
+    constructor(host, options={}) {
+        this.host=host; this.options=options; this.paused=false; this.visible=true;
+        this.materials=new Map(); this.textures=[]; this.signMaterials=[]; this.labels=[];
+        this.box=new THREE.BoxGeometry(1,1,1);
+        this.sphere=new THREE.SphereGeometry(1,12,10);
+        this.capsule=new THREE.CapsuleGeometry(1,1,4,8);
+        this.plane=new THREE.PlaneGeometry(1,1);
+        this.scene=new THREE.Scene(); this.scene.background=new THREE.Color('#edf4f6');
+        this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
+        this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));
+        this.renderer.shadowMap.enabled=true; this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+        this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+        this.renderer.domElement.setAttribute('aria-label','ผังห้องบริการสามมิติ ลากเพื่อเลื่อนผัง ใช้ปุ่มเพื่อซูม');
+        this.renderer.domElement.setAttribute('role','img');
+        host.appendChild(this.renderer.domElement);
+        this.camera=new THREE.OrthographicCamera(-20,20,12,-12,.1,200);
+        this.target=new THREE.Vector3(); this.offset=new THREE.Vector3(0,26,25);
+        this.scene.add(new THREE.HemisphereLight('#ffffff','#a6bbc2',1.8));
+        this.sun=new THREE.DirectionalLight('#fff5e5',1.65);
+        this.sun.position.set(-15,30,15); this.sun.castShadow=true;
+        this.sun.shadow.mapSize.set(1024,1024); this.sun.shadow.bias=-.0005;
+        this.sun.shadow.camera.left=-40; this.sun.shadow.camera.right=40;
+        this.sun.shadow.camera.top=40; this.sun.shadow.camera.bottom=-40;
+        this.sun.shadow.camera.far=100;
+        this.scene.add(this.sun); this.scene.add(this.sun.target);
+        this.world=new THREE.Group(); this.scene.add(this.world);
+        this.onContextLost=e=>{e.preventDefault(); this.stop(); options.onError?.();};
+        this.renderer.domElement.addEventListener('webglcontextlost',this.onContextLost);
+        this.setupInput();
+        this.resizeObserver=new ResizeObserver(()=>this.resize()); this.resizeObserver.observe(host);
+        this.intersection=new IntersectionObserver(entries=>{this.visible=entries[0].isIntersecting;this.wake();});
+        this.intersection.observe(host);
+        this.onVisibility=()=>this.wake(); document.addEventListener('visibilitychange',this.onVisibility);
+        this.onPageHide=()=>this.stop(); window.addEventListener('pagehide',this.onPageHide);
+        this.onPageShow=()=>this.wake(); window.addEventListener('pageshow',this.onPageShow);
+        this.resize();
+    }
+    material(color) {
+        if(!this.materials.has(color)) this.materials.set(color,new THREE.MeshLambertMaterial({color}));
+        return this.materials.get(color);
+    }
+    mesh(geometry,color,parent,position=[0,0,0],scale=[1,1,1]) {
+        const mesh=new THREE.Mesh(geometry,this.material(color));
+        mesh.position.set(...position); mesh.scale.set(...scale);
+        if(geometry===this.capsule) mesh.scale.y/=1.5;
+        mesh.castShadow=true; mesh.receiveShadow=true; parent.add(mesh); return mesh;
+    }
+    boxAt(parent,color,x,y,z,w,h,d) {return this.mesh(this.box,color,parent,[x,y,z],[w,h,d]);}
+    makePlant(x,z) {
+        this.boxAt(this.world,'#f8fafb',x,.24,z,.43,.48,.43);
+        this.mesh(this.capsule,'#916f49',this.world,[x,.65,z],[.05,.32,.05]);
+        this.mesh(this.sphere,'#5aaf8c',this.world,[x,1.05,z],[.35,.58,.34]);
+        this.mesh(this.sphere,'#83c5a1',this.world,[x-.12,1.27,z+.06],[.25,.35,.23]);
+    }
+    sign(room) {
+        const canvas=document.createElement('canvas'); canvas.width=768; canvas.height=260;
+        const c=canvas.getContext('2d'); c.fillStyle='#fff';c.fillRect(0,0,768,260);
+        c.fillStyle=room.accent;c.fillRect(0,0,768,12);
+        c.font='bold 26px Tahoma, sans-serif';c.fillStyle='#73869a';c.fillText(room.code,25,51);
+        c.font='bold 66px Tahoma, sans-serif';c.fillStyle='#214d70';
+        const count=Number(room.count).toLocaleString('th-TH');
+        c.textAlign='right';c.fillText(count,742,78);c.font='24px Tahoma, sans-serif';c.fillText('คน',742,112);c.textAlign='left';
+        c.font='bold 36px Tahoma, sans-serif';c.fillStyle='#1d415f';
+        let line='',lines=[];
+        for(const char of Array.from(room.name)) {
+            if(c.measureText(line+char).width>712){lines.push(line);line=char;}else line+=char;
+        }
+        if(line)lines.push(line);
+        lines.slice(0,2).forEach((text,i)=>c.fillText(text,25,157+i*47));
+        c.font='22px Tahoma, sans-serif';c.fillStyle=room.accent;c.fillText(room.densityLabel,25,239);
+        const texture=new THREE.CanvasTexture(canvas); texture.colorSpace=THREE.SRGBColorSpace;
+        texture.anisotropy=Math.min(4,this.renderer.capabilities.getMaxAnisotropy()); this.textures.push(texture);
+        const material=new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide});this.signMaterials.push(material);
+        const panel=new THREE.Mesh(this.plane,material); panel.scale.set(4.2,1.42,1);
+        panel.position.set(room.x,2.9,room.z+room.side*.65);this.world.add(panel);this.labels.push(panel);
+    }
+    buildRoom(room) {
+        const w=5.2, d=4.7, halfCorridor=2.3;
+        const g=this.world,x=room.x,z=room.z;
+        this.boxAt(g,room.floor,x,.045,z,w-.10,.09,d-.05);
+        // Shared side walls and back wall; the whole corridor face is open.
+        this.boxAt(g,'#dfe9ed',x-w/2, .64,z,.12,1.28,d);
+        this.boxAt(g,'#fbfdfd',x, .67,z+room.side*d/2,w,1.34,.14);
+        this.boxAt(g,room.accent,x,.10,z-room.side*d/2,w,.14,.08);
+        // Clear door opening in the front low partition, centred on the route.
+        for(const dir of [-1,1]) this.boxAt(g,'#e9f0f1',x+dir*1.88,.34,z-room.side*d/2,1.34,.65,.11);
+        this.boxAt(g,'#ffffff',x,.025,room.wingZ+room.side*halfCorridor,1.15,.035,.5);
+        const back=z+room.side*1.35;
+        this.boxAt(g,'#d5b990',x+.85,.62,back,1.8,.12,.75);
+        this.boxAt(g,'#e9d7b9',x+.85,.30,back,1.55,.6,.55);
+        this.boxAt(g,'#34566f',x+.86,.91,back, .50,.42,.07);
+        this.boxAt(g,'#9abfc7',x+.86,.91,back-room.side*.04,.43,.32,.015);
+        this.boxAt(g,'#8eabb6',x+.86,.70,back,.07,.2,.08);
+        for(let i=0;i<3;i++) {
+            const cx=x-1.57,cz=z-.65+i*.67;
+            this.boxAt(g,'#76acba',cx,.46,cz,.49,.13,.45);
+            this.boxAt(g,'#3e8ea7',cx-.20,.76,cz,.10,.6,.45);
+            for(const dz of [-.16,.16]) this.boxAt(g,'#78939c',cx,.24,cz+dz,.37,.46,.045);
+        }
+        this.sign(room);
+    }
+    update(items) {
+        const focusCode=this.focusCode;
+        const layoutKey=items.map(item=>item.code).join('|');
+        const layoutChanged=layoutKey!==this.layoutKey;this.layoutKey=layoutKey;
+        this.textures.forEach(t=>t.dispose());this.signMaterials.forEach(m=>m.dispose());
+        this.textures=[];this.signMaterials=[];this.labels=[];this.world.clear();
+        const count=items.length, cols=Math.max(1,Math.min(6,Math.ceil(Math.min(count,12)/2)));
+        const banks=Math.ceil(count/(cols*2)); const width=cols*5.2;
+        this.width=width+4.5;this.depth=Math.max(1,banks)*15;
+        this.spineX=-width/2-1.15;
+        this.boxAt(this.world,'#ccdce2',0,-.25,0,this.width,.5,this.depth+.9);
+        this.boxAt(this.world,'#e8eff1',0,-.015,0,this.width-.18,.07,this.depth+.7);
+        // The spine joins every hospital wing so longer maps remain connected.
+        this.boxAt(this.world,'#fafcfc',this.spineX,.02,0,1.8,.04,this.depth);
+        for(let b=0;b<banks;b++) {
+            const z=(b-(banks-1)/2)*15;
+            this.boxAt(this.world,'#f9fcfc',0,.025,z,width+2.7,.05,4.6);
+            this.boxAt(this.world,'#b4d5cf',0,.06,z,width+2.6,.018,.04);
+            for(let x=-width/2;x<width/2;x+=1.8) this.boxAt(this.world,'#d1e4e4',x,.065,z+.73,.6,.014,.06);
+            this.makePlant(-width/2-.4,z+1.4); this.makePlant(width/2+.55,z-1.4);
+        }
+        this.rooms=items.map((item,index)=>{
+            const bank=Math.floor(index/(cols*2)), local=index%(cols*2), side=local<cols?-1:1;
+            const x=(local%cols-(cols-1)/2)*5.2;
+            const wingZ=(bank-(banks-1)/2)*15;
+            const [floor,accent]=palette[item.densityLevel]||palette.low;
+            return {...item,x,z:wingZ+side*4.65,side,wingZ,floor,accent};
+        });
+        this.rooms.forEach(room=>this.buildRoom(room));
+        const maxX=width/2;
+        for(let b=0;b<banks;b++)this.boxAt(this.world,'#e2ecef',maxX,.64,(b-(banks-1)/2)*15-4.65,.12,1.28,4.7);
+        const humanCount=Math.min(26,this.rooms.reduce((total,r)=>total+Math.min(3,Math.ceil(Math.sqrt(r.count))),0));
+        this.walkers=[];
+        for(let i=0;i<humanCount;i++) {
+            const model=makeHuman(i,{mesh:this.mesh.bind(this),box:this.box,sphere:this.sphere,capsule:this.capsule});
+            this.world.add(model.root);
+            const walker={...model,index:i,from:i%count,to:(i+1)%count,dwell:0,phase:i,segment:0,progress:0};
+            this.setRoute(walker);
+            this.walkers.push(walker);
+            this.move(walker, (i*.77)%12, true);
+        }
+        if(!this.fitted || layoutChanged) {this.fit();this.fitted=true;}
+        if(focusCode && this.rooms.some(r=>r.code===focusCode)) this.focus(focusCode);
+        this.draw();this.wake();
+    }
+    setRoute(walker) {
+        const a=this.rooms[walker.from],b=this.rooms[walker.to];
+        const lane=.3+(walker.index%3)*.45;
+        const points=[[a.x,a.z],[a.x,a.wingZ+a.side*2.0],[a.x,a.wingZ+lane]];
+        if(a.wingZ!==b.wingZ) points.push([this.spineX,a.wingZ+lane],[this.spineX,b.wingZ+lane]);
+        points.push([b.x,b.wingZ+lane],[b.x,b.wingZ+b.side*2.0],[b.x,b.z]);
+        walker.points=points.map(([x,z])=>new THREE.Vector3(x,.095,z));
+        walker.segment=0;walker.progress=0;walker.root.position.copy(walker.points[0]);
+    }
+    move(w,dt,seed=false) {
+        if(w.dwell>0) {w.dwell-=dt;w.pose(w.phase,false);return;}
+        let distance=dt*(.72+(w.index%4)*.08);
+        w.phase+=distance*7;
+        while(distance>0) {
+            const a=w.points[w.segment],b=w.points[w.segment+1];
+            const length=a.distanceTo(b);
+            const remaining=length-w.progress;
+            if(distance>=remaining) {
+                w.root.position.copy(b);distance-=remaining;w.segment++;w.progress=0;
+                if(w.segment>=w.points.length-1) {
+                    w.from=w.to; w.to=(w.to+1+(w.index%3))%this.rooms.length;
+                    this.setRoute(w);w.dwell=seed?0:1.4+(w.index%3)*.4;distance=0;break;
+                }
+            } else {
+                w.progress+=distance;distance=0;
+                w.root.position.lerpVectors(a,b,w.progress/length);
+                const heading=Math.atan2(b.x-a.x,b.z-a.z);
+                const diff=Math.atan2(Math.sin(heading-w.root.rotation.y),Math.cos(heading-w.root.rotation.y));
+                w.root.rotation.y+=diff*Math.min(1,dt*9);
+            }
+        }
+        w.pose(w.phase,!w.dwell);
+    }
+    resize() {
+        const width=Math.max(1,this.host.clientWidth),height=Math.max(1,this.host.clientHeight);
+        this.renderer.setSize(width,height,false);
+        const aspect=width/height,span=this.span||11;
+        this.camera.left=-span*aspect;this.camera.right=span*aspect;this.camera.top=span;this.camera.bottom=-span;
+        this.camera.updateProjectionMatrix();this.draw();
+    }
+    fit() {
+        this.focusCode=null;this.target.set(0,0,0);this.camera.zoom=1;
+        const aspect=Math.max(.4,this.host.clientWidth/Math.max(1,this.host.clientHeight));
+        this.span=Math.max((this.depth||15)*.55+3,((this.width||36)+8)/(2*aspect));
+        this.resize();
+    }
+    focus(code) {
+        const room=this.rooms.find(r=>r.code===code);if(!room)return;
+        this.focusCode=code;this.target.set(room.x,.6,room.z);
+        this.camera.zoom=Math.min(4,Math.max(1.4,this.span/5));this.draw();
+    }
+    zoom(factor) {this.camera.zoom=THREE.MathUtils.clamp(this.camera.zoom*factor,.65,5);this.draw();}
+    pan(dx,dy) {
+        const unit=2*this.span/(this.host.clientHeight*this.camera.zoom);
+        const right=new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld,0);
+        const up=new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld,1);up.y=0;up.normalize();
+        this.target.addScaledVector(right,-dx*unit).addScaledVector(up,dy*unit);
+        this.target.x=THREE.MathUtils.clamp(this.target.x,-this.width,this.width);
+        this.target.z=THREE.MathUtils.clamp(this.target.z,-this.depth,this.depth);this.focusCode=null;this.draw();
+    }
+    setupInput() {
+        const canvas=this.renderer.domElement, pointers=new Map();
+        const center=()=>{const list=[...pointers.values()];return {x:list.reduce((s,p)=>s+p.x,0)/list.length,y:list.reduce((s,p)=>s+p.y,0)/list.length};};
+        const distance=()=>{const p=[...pointers.values()];return p.length<2?0:Math.hypot(p[1].x-p[0].x,p[1].y-p[0].y);};
+        canvas.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});canvas.setPointerCapture(e.pointerId);});
+        canvas.addEventListener('pointermove',e=>{
+            if(!pointers.has(e.pointerId))return;
+            const prev=center(),before=distance();pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+            const next=center(),after=distance();this.pan(next.x-prev.x,next.y-prev.y);
+            if(before>0&&after>0)this.zoom(after/before);
+        });
+        ['pointerup','pointercancel','lostpointercapture'].forEach(name=>canvas.addEventListener(name,e=>pointers.delete(e.pointerId)));
+    }
+    setPaused(value) {this.paused=!!value;this.wake();this.draw();}
+    draw() {
+        if(!this.renderer || this.disposed)return;
+        this.camera.position.copy(this.target).add(this.offset);this.camera.lookAt(this.target);this.camera.updateProjectionMatrix();
+        this.labels.forEach(label=>label.quaternion.copy(this.camera.quaternion));
+        this.renderer.render(this.scene,this.camera);
+    }
+    stop() {cancelAnimationFrame(this.frame);this.frame=null;this.lastTime=null;}
+    wake() {
+        this.stop();
+        if(this.disposed||this.paused||document.hidden||!this.visible)return;
+        const tick=now=>{
+            if(this.disposed)return;
+            this.frame=requestAnimationFrame(tick);
+            if(this.lastTime && now-this.lastTime<32)return;
+            const dt=this.lastTime?Math.min((now-this.lastTime)/1000,.1):0;this.lastTime=now;
+            (this.walkers||[]).forEach(w=>this.move(w,dt));this.draw();
+        };
+        this.frame=requestAnimationFrame(tick);
+    }
+    destroy() {
+        this.disposed=true;this.stop();this.resizeObserver.disconnect();this.intersection.disconnect();
+        document.removeEventListener('visibilitychange',this.onVisibility);
+        window.removeEventListener('pagehide',this.onPageHide);window.removeEventListener('pageshow',this.onPageShow);
+        this.renderer.domElement.removeEventListener('webglcontextlost',this.onContextLost);
+        this.textures.forEach(t=>t.dispose());this.signMaterials.forEach(m=>m.dispose());this.materials.forEach(m=>m.dispose());
+        [this.box,this.sphere,this.capsule,this.plane].forEach(g=>g.dispose());
+        this.renderer.dispose();this.renderer.domElement.remove();
+    }
+}
+window.MisDepartment3D={create:(host,options)=>new HospitalMap(host,options)};

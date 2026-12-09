@@ -16,3 +16,9 @@ yarn-error.log
 /.fleet
 /.idea
 /.vscode
+
+# Server & OS files
+.user.ini
+.DS_Store
+.sftp_write_test
+public/.well-known/

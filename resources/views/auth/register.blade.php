@@ -27,7 +27,7 @@
         </div>
     </div>
 
-    <ul class="body-tabs body-tabs-layout tabs-animated body-tabs-animated nav">
+    {{-- <ul class="body-tabs body-tabs-layout tabs-animated body-tabs-animated nav">
         <li class="nav-item">
             <a role="tab" class="nav-link" id="tab-2" data-bs-toggle="tab" href="#tab-login">
                 <span>Login</span>
@@ -121,7 +121,6 @@
                     </form>
                 </div>
             </div>
-
         </div>
         <div class="tab-pane tabs-animation fade" id="tab-forgotpassword" role="tabpanel">
             <div class="main-card mb-3 card">
@@ -148,7 +147,6 @@
                     </form>
                 </div>
             </div>
-
         </div>
         <div class="tab-pane tabs-animation fade" id="tab-login" role="tabpanel">
             <div class="main-card mb-3 card">
@@ -188,9 +186,8 @@
                     </form>
                 </div>
             </div>
-
         </div>
-    </div>
+    </div> --}}
 
 @endsection
 

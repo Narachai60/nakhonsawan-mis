@@ -23,6 +23,15 @@ class HomeController extends Controller
      */
     public function index()
     {
-        return view('home');
+        // return view('home');
+        
+        return redirect('/');
+        
+        // return view('dashboard', [
+        //     //'data' => "Data",
+        //     'message' => 'โปรแกรมเชื่อมโยงข้อมูลหน่วยบริการจังหวัดพิจิตร',
+        //     'version' => '1.0.190867',
+        //     'last_update' => "2024-08-19"
+        // ]);
     }
 }

@@ -67,7 +67,7 @@
                 </ul>
             </div>
         </div> --}}
-        <div class="dropdown">
+        {{-- <div class="dropdown">
             <button type="button" aria-haspopup="true" aria-expanded="false"
                 data-bs-toggle="dropdown"  class="p-0 me-2 btn btn-link">
                 <span class="icon-wrapper icon-wrapper-alt rounded-circle">
@@ -411,24 +411,22 @@
                     </li>
                 </ul>
             </div>
-        </div>
+        </div> --}}
 
     </div>
     <div class="header-btn-lg pe-0">
         <div class="widget-content p-0">
             <div class="widget-content-wrapper">
                 <div class="widget-content-left ms-0 header-user-info">
-                    <div class="widget-heading"> @guest Guest @else{{ Auth::user()->name }}@endguest</div>
-                    <div class="widget-subheading"> @guest ผู้มาเยือน @else Admin @endguest</div>
+                    <div class="widget-heading"> @guest Guest @else{{ Auth::user()->firstname }}  {{ Auth::user()->lastname }}@endguest</div>
+                    <div class="widget-subheading"> @guest @else สมาชิก @endguest</div>
                 </div>
+                
+                @guest
                 <div class="widget-content-left ms-3">
                     <div class="btn-group">
                         <a data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false" class="p-0 btn">
-                            @guest
-                                <img width="42" class="rounded-circle" src="{{ asset('assets/images/avatars/drghost.jpg') }}" alt="">
-                            @else
-                                <img width="42" class="rounded-circle" src="{{ asset('assets/images/avatars/nathaphong.jpg') }}" alt="">
-                            @endguest
+                            <img width="42" class="rounded-circle" src="{{ asset('assets/images/avatars/person.png') }}" alt="">
                             <i class="fa fa-angle-down ms-2 opacity-8"></i>
                         </a>
                         <div tabindex="-1" role="menu" aria-hidden="true"
@@ -439,27 +437,62 @@
                                     <div class="menu-header-content text-start">
                                         <div class="widget-content p-0">
                                             <div class="widget-content-wrapper">
-                                                @guest
                                                 <div class="widget-content-wrapper">
                                                     <div class="widget-content-left me-3">
                                                         <img width="42" class="rounded-circle"
-                                                            src="{{ asset('assets/images/avatars/drghost.jpg') }}"  alt="">
+                                                            src="{{ asset('assets/images/avatars/person.png') }}"  alt="">
                                                     </div>
                                                     <div class="widget-content-left">
                                                         <div class="widget-heading">Guest</div>
-                                                        <div class="widget-subheading opacity-8">ผู้มาเยือน</div>
+                                                        <div class="widget-subheading opacity-8"> </div>
                                                     </div>
                                                     <div class="widget-content-right me-2">
                                                         <a class="btn-pill btn-shadow btn-shine btn btn-focus" href="{{ route('login') }}">{{ __('Login') }}</a>
                                                     </div>
                                                 </div>
-                                                @else
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <!--<div class="scroll-area-xs" style="height: 80px;">-->
+                            <!--    <div class="scrollbar-container ps">-->
+                            <!--        <ul class="nav flex-column">-->
+                            <!--            <li class="nav-item">-->
+                            <!--                <a href="https://mis.ppho.go.th/password/reset" class="nav-link">ลืมรหัสผ่าน</a>-->
+                            <!--            </li>-->
+                            <!--            <li class="nav-item">-->
+                            <!--                <a href="https://mis.ppho.go.th/register" class="nav-link">สมัครสมาชิกใหม่</a>-->
+                            <!--            </li>-->
+                            <!--        </ul>-->
+                            <!--    </div>-->
+                            <!--</div>-->
+                        </div>
+                    </div>
+                </div>
+
+                @else
+                
+                <div class="widget-content-left ms-3">
+                    <div class="btn-group">
+                        <a data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false" class="p-0 btn">
+                            <img width="42" class="rounded-circle" src="{{ asset('assets/images/avatars/mis-hosinfo-logo-mini.png') }}" alt="">
+                            <i class="fa fa-angle-down ms-2 opacity-8"></i>
+                        </a>
+                        <div tabindex="-1" role="menu" aria-hidden="false"
+                            class="rm-pointers dropdown-menu-lg dropdown-menu dropdown-menu-right">
+                            <div class="dropdown-menu-header">
+                                <div class="dropdown-menu-header-inner bg-info">
+                                    <div class="menu-header-image opacity-2" style="background-image: url('{{ asset("assets/images/dropdown-header/city3.jpg") }}');"></div>
+                                    <div class="menu-header-content text-start">
+                                        <div class="widget-content p-0">
+                                            <div class="widget-content-wrapper">
                                                 <div class="widget-content-left me-3">
                                                     <img width="42" class="rounded-circle"
-                                                        src="{{ asset('assets/images/avatars/nathaphong.jpg') }}"  alt="">
+                                                        src="{{ asset('assets/images/avatars/mis-hosinfo-logo-mini.png') }}"  alt="">
                                                 </div>
                                                 <div class="widget-content-left">
-                                                    <div class="widget-heading">{{ Auth::user()->name }}</div>
+                                                    <div class="widget-heading">{{ Auth::user()->firstname }}  {{ Auth::user()->lastname }}</div>
                                                     <div class="widget-subheading opacity-8">{{ Auth::user()->email }}</div>
                                                 </div>
                                                 <div class="widget-content-right me-2">
@@ -472,56 +505,8 @@
                                                         @csrf
                                                     </form>
                                                 </div>
-                                                @endguest
                                             </div>
                                         </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="scroll-area-xs" style="height: 150px;">
-                                <div class="scrollbar-container ps">
-                                    <ul class="nav flex-column">
-                                        @guest
-                                        <li class="nav-item">
-                                            <a href="{{ route('password.request') }}" class="nav-link">ลืมรหัสผ่าน</a>
-                                        </li>
-                                        <li class="nav-item">
-                                            <a href="{{ route('register') }}" class="nav-link">สมัครสมาชิกใหม่</a>
-                                        </li>
-                                        @else
-                                        <li class="nav-item">
-                                            <a href="{{ route('home') }}" class="nav-link">Home</a>
-                                        </li>
-                                        <li class="nav-item">
-                                            <a href="{{ route('profile') }}" class="nav-link">ข้อมูลของฉัน</a>
-                                        </li>
-                                        @endguest
-
-                                        {{-- <li class="nav-item">
-                                            <a href="#" class="nav-link">
-                                                Settings
-                                            </a>
-                                        </li> --}}
-
-                                    </ul>
-                                </div>
-                            </div>
-                            <ul class="nav flex-column">
-                                <li class="nav-item-divider mb-0 nav-item"></li>
-                            </ul>
-                            <div class="grid-menu grid-menu-2col">
-                                <div class="g-0 row">
-                                    <div class="col-sm-6">
-                                        <button class="btn-icon-vertical btn-transition btn-transition-alt pt-2 pb-2 btn btn-outline-warning">
-                                            <i class="pe-7s-chat icon-gradient bg-amy-crisp btn-icon-wrapper mb-2"></i>
-                                            Home
-                                        </button>
-                                    </div>
-                                    <div class="col-sm-6">
-                                        <button class="btn-icon-vertical btn-transition btn-transition-alt pt-2 pb-2 btn btn-outline-danger">
-                                            <i class="pe-7s-ticket icon-gradient bg-love-kiss btn-icon-wrapper mb-2"></i>
-                                            <b>Support Tickets</b>
-                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -529,12 +514,8 @@
                         </div>
                     </div>
                 </div>
+                @endguest
 
-                {{-- <div class="widget-content-right header-user-info ms-3">
-                    <button type="button" class="btn-shadow p-1 btn btn-primary btn-sm show-toastr-example">
-                        <i class="fa text-white fa-calendar pe-1 ps-1"></i>
-                    </button>
-                </div> --}}
             </div>
         </div>
     </div>

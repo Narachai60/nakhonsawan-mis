@@ -36,6 +36,10 @@ return [
     */
 
     'guards' => [
+        'workspace' => [
+            'driver' => 'session',
+            'provider' => 'workspace_users',
+        ],
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
@@ -60,6 +64,10 @@ return [
     */
 
     'providers' => [
+        'workspace_users' => [
+            'driver' => 'eloquent',
+            'model' => App\Models\WorkspaceUser::class,
+        ],
         'users' => [
             'driver' => 'eloquent',
             'model' => App\Models\User::class,

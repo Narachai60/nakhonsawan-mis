@@ -31,7 +31,7 @@
     </div> --}}
 
     <div class="header__pane ms-auto mt-2">
-        <h5>{{ $hospital_name['setting_value'] }}</h5>
+        <h5><strong class="text-primary">{{ $hospital_name['setting_value'] }}</strong></h5>
     </div>
 
 </div>

@@ -28,12 +28,12 @@
     </div>
 
     <ul class="body-tabs body-tabs-layout tabs-animated body-tabs-animated nav">
-        <li class="nav-item">
-            <a role="tab" class="nav-link active" id="tab-2" data-bs-toggle="tab" href="#tab-login">
-                <span>Login</span>
-            </a>
-        </li>
-        <li class="nav-item">
+        <!--<li class="nav-item">-->
+        <!--    <a role="tab" class="nav-link active" id="tab-2" data-bs-toggle="tab" href="#tab-login">-->
+        <!--        <span>Login</span>-->
+        <!--    </a>-->
+        <!--</li>-->
+        {{-- <li class="nav-item">
             <a role="tab" class="nav-link" id="tab-1" data-bs-toggle="tab" href="#tab-forgotpassword">
                 <span>Reset password</span>
             </a>
@@ -42,11 +42,11 @@
             <a role="tab" class="nav-link" id="tab-0" data-bs-toggle="tab" href="#tab-register">
                 <span>Register</span>
             </a>
-        </li>
+        </li> --}}
     </ul>
 
     <div class="tab-content">
-        <div class="tab-pane tabs-animation fade" id="tab-register" role="tabpanel">
+        {{-- <div class="tab-pane tabs-animation fade" id="tab-register" role="tabpanel">
             <div class="main-card mb-3 card">
                 <div class="card-body">
                     <h5 class="card-title">Register</h5>
@@ -121,7 +121,6 @@
                     </form>
                 </div>
             </div>
-
         </div>
         <div class="tab-pane tabs-animation fade" id="tab-forgotpassword" role="tabpanel">
             <div class="main-card mb-3 card">
@@ -148,8 +147,7 @@
                     </form>
                 </div>
             </div>
-
-        </div>
+        </div> --}}
         <div class="tab-pane tabs-animation fade show active" id="tab-login" role="tabpanel">
             <div class="main-card mb-3 card">
                 <div class="card-body">
@@ -159,9 +157,9 @@
                         <div class="row">
                             <div class="col-md-6">
                                 <div class="position-relative mb-3">
-                                    <label for="Email" class="form-label">Email</label>
+                                    <label for="Email" class="form-label">ใช้ Username หรือ Email จากสมาชิก </label>
                                     <input name="email" id="Email"
-                                        placeholder="Email" type="email" class="form-control @error('email') is-invalid @enderror" name="email" value="{{ old('email') }}" required autocomplete="email" autofocus>
+                                        placeholder="Username หรือ Email" type="text" class="form-control @error('email') is-invalid @enderror" name="email" value="{{ old('email') }}" required autocomplete="email" autofocus>
                                     @error('email')
                                         <span class="invalid-feedback" role="alert">
                                             <strong>{{ $message }}</strong>
@@ -188,7 +186,6 @@
                     </form>
                 </div>
             </div>
-
         </div>
     </div>
 

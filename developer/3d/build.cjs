@@ -1,0 +1,1 @@
+const path=require('path');require('esbuild').buildSync({entryPoints:[path.join(__dirname,'visit-hospital.js')],bundle:true,minify:true,format:'iife',target:['es2020'],tsconfigRaw:{},outfile:path.resolve(__dirname,'../../public/js/mis-departments-3d.js'),legalComments:'eof'});

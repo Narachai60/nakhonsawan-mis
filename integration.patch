@@ -1,0 +1,42 @@
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -9,6 +9,7 @@ use App\Http\Controllers\OpdController;
+ use App\Http\Controllers\OpdReportController;
+ use App\Http\Controllers\IpdController;
+ use App\Http\Controllers\ReferController;
++use App\Http\Controllers\ReferDiseaseRankController;
+ use App\Http\Controllers\TelemedicineController;
+ use App\Http\Controllers\IpdDeathController;
+ use App\Http\Controllers\AnnualLabOrderController;
+@@ -153,6 +154,12 @@ Route::get('/refer', [ReferController::class, 'index'])
+ Route::get('/refer/data', [ReferController::class, 'data'])
+     ->name('refer.data');
+ 
++Route::get('/refer/disease-rank', [ReferDiseaseRankController::class, 'index'])
++    ->name('refer.disease-rank.index');
++
++Route::get('/refer/disease-rank/data', [ReferDiseaseRankController::class, 'data'])
++    ->name('refer.disease-rank.data');
++
+ /*
+ |--------------------------------------------------------------------------
+ | ระยะเวลารอคอย
+
+--- a/resources/views/layouts/app.blade.php
++++ b/resources/views/layouts/app.blade.php
+@@ -782,9 +782,13 @@
+                     <i class="fas fa-hourglass-half"></i> ระยะเวลารอคอย
+                 </a>
+                 <a href="{{ route('refer.index') }}"
+-                    class="nav-item {{ request()->routeIs('refer.*') ? 'active' : '' }}">
++                    class="nav-item {{ request()->routeIs('refer.index', 'refer.data') ? 'active' : '' }}">
+                     <i class="fas fa-ambulance"></i> การส่งต่อผู้ป่วย Refer
+                 </a>
++                <a href="{{ route('refer.disease-rank.index') }}"
++                    class="nav-item {{ request()->routeIs('refer.disease-rank.*') ? 'active' : '' }}">
++                    <i class="fas fa-chart-column"></i> อันดับโรค Refer out
++                </a>
+ <div class="nav-group-label">อุบัติเหตุฉุกเฉิน ER</div>
+                 <a
+     href="{{ route('er.index') }}"
+

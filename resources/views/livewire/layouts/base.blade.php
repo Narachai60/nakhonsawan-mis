@@ -6,7 +6,7 @@
         <meta http-equiv="Content-Language" content="en">
         <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
         <title>@yield('pagetitle') - {{ env('APP_NAME') }}</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, shrink-to-fit=no">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="description" content="Build whatever layout you need with our Architect framework.">
         <link rel="icon" type="image/png" href="{{ asset('assets/images/mis-hosinfo-favicon.png') }}">
         <!-- Disable tap highlight on IE -->
@@ -19,9 +19,10 @@
 
         @yield('header-script')
 
-        @livewireStyles
-    </head>
-    <body>
+      
+    <link rel="stylesheet" href="{{ asset('css/mis-responsive.css') }}?v=mobile-all-1">
+</head>
+    <body class="mis-responsive mis-legacy">
         <div class="app-container app-theme-white body-tabs-shadow fixed-header fixed-sidebar">
 
             @include('layouts.header')
@@ -102,7 +103,13 @@
 
         @yield('footer-script')
 
-        @livewireScripts
-    </body>
+ <script>
+    $(document).ready(function() {
+        $('.vertical-nav-menu').metisMenu();
+    });
+</script>
+
+    <script src="{{ asset('js/mis-responsive.js') }}?v=mobile-all-1" defer></script>
+</body>
 
 </html>

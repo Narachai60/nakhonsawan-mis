@@ -1,212 +1,147 @@
 <div class="app-sidebar sidebar-shadow">
-
     <div class="scrollbar-sidebar">
         <div class="app-sidebar__inner">
             <ul class="vertical-nav-menu">
                 <li class="app-sidebar__heading">Menu</li>
-
                 <li class="@yield('activemenu_dashboard')">
                     <a href="#">
                         <i class="metismenu-icon pe-7s-home"></i>
-                        Dashboard
+                        MIS Hospital
                         <i class="metismenu-state-icon pe-7s-angle-down caret-left"></i>
                     </a>
                     <ul>
                         <li>
                             <a href="/" class="@yield('activemenu_dashboard_home')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
                                 <i class="metismenu-icon"></i>
-                                Home
-                            </a>
-                        </li>
-                        <li>
-                            <a href="{{ route('dashboard.opd') }}" class="@yield('activemenu_dashboard_opd')">
-                                <i class="metismenu-icon"></i>
-                                ผู้ป่วยนอก
-                            </a>
-                        </li>
-                        <li>
-                            <a href="{{ route('dashboard.ipd') }}" class="@yield('activemenu_dashboard_ipd')">
-                                <i class="metismenu-icon"></i>
-                                ผู้ป่วยใน
+                                Dashboard
                             </a>
                         </li>
                     </ul>
                 </li>
-                @guest
-                @else
-                <li class="@yield('activemenu_setting')">
+
+                <!--NS-->
+                <li class="@yield('activemenu_opd')">
                     <a href="#">
-                        <i class="metismenu-icon pe-7s-config"></i>
-                        Setting
-                    </a>
-                </li>
-                <li class="@yield('activemenu_profile')">
-                    <a href="/profile">
-                        <i class="metismenu-icon pe-7s-id"></i>
-                        Profile
-                    </a>
-                </li>
-                @endguest
-                <li class="@yield('activemenu_stat')">
-                    <a href="#">
-                        <i class="metismenu-icon pe-7s-graph3"></i>
-                        ข้อมูลและสถิติ
+                        <i class="metismenu-icon pe-7s-diamond"></i>
+                        HIS-OPD
                         <i class="metismenu-state-icon pe-7s-angle-down caret-left"></i>
                     </a>
                     <ul>
                         <li>
-                            <a href="{{ route('stat.opd') }}" class="@yield('activemenu_stat_opd')">
+                            <a href="{{url('opd/stat')}}" class="@yield('activemenu_opd_stat')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
                                 <i class="metismenu-icon"></i>
-                                ผู้ป่วยนอก
-                            </a>
-                        </li>
-                        <li class="@yield('activemenu_stat_ipd')">
-                            <a href="#">
-                                <i class="metismenu-icon"></i>
-                                ผู้ป่วยใน
-                                <i class="metismenu-state-icon pe-7s-angle-down caret-left"></i>
-                            </a>
-                            <ul>
-                                <li>
-                                    <a href="{{ route('stat.ipd') }}" class="@yield('activemenu_stat_ipd_1')">
-                                        <i class="metismenu-icon"></i>
-                                        ตึก 1
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="{{ route('stat.ipd') }}" class="@yield('activemenu_stat_ipd_2')">
-                                        <i class="metismenu-icon"></i>
-                                        ตึก 2
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="{{ route('stat.ipd') }}" class="@yield('activemenu_stat_ipd_3')">
-                                        <i class="metismenu-icon"></i>
-                                        ตึก 3
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="{{ route('stat.ipd') }}" class="@yield('activemenu_stat_ipd_4')">
-                                        <i class="metismenu-icon"></i>
-                                        ตึก 4
-                                    </a>
-                                </li>
-                            </ul>
-                        </li>
-                        <li>
-                            <a href="{{ route('stat.er') }}" class="@yield('activemenu_stat_er')">
-                                <i class="metismenu-icon"></i>
-                                อุบัติเหตุและฉุกเฉิน
+                                อันดับโรคผู้ป่วยนอก
                             </a>
                         </li>
                         <li>
-                            <a href="{{ route('stat.dent') }}" class="@yield('activemenu_stat_dent')">
+                            <a href="{{url('opd/service-points')}}" class="@yield('activemenu_opd_service_point')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
                                 <i class="metismenu-icon"></i>
-                                ทันตกรรม
+                                ผู้มารับบริการ แยกจุดบริการ
+                            </a>
+                        </li>
+                         <li>
+                            <a href="{{url('opd/waiting-dashboard')}}" class="@yield('activemenu_opd_waiting_dashboard')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
+                                <i class="metismenu-icon"></i>
+                                ระยะเวลารอคอย
                             </a>
                         </li>
                         <li>
-                            <a href="#" class="@yield('activemenu_stat_ppt')">
+                            <a href="{{url('opd/top-drugs')}}" class="@yield('activemenu_opd_drug')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
                                 <i class="metismenu-icon"></i>
-                                แพทย์แผนไทย
+                                อันดับยาที่จ่ายสูงสุด (OPD)
                             </a>
                         </li>
                         <li>
-                            <a href="#" class="@yield('activemenu_stat_or')">
+                            <a href="{{url('opd/telemedicine')}}" class="@yield('activemenu_opd_telemedicine')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
                                 <i class="metismenu-icon"></i>
-                                ผ่าตัดและวิสัญญี
+                                แพทย์ทางไกล 
                             </a>
                         </li>
                         <li>
-                            <a href="#" class="@yield('activemenu_stat_pts')">
+                            <a href="{{url('opd/refer')}}" class="@yield('activemenu_opd_refer')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
                                 <i class="metismenu-icon"></i>
-                                กายภาพบำบัด
+                                การส่งต่อผู้ป่วย Refer
                             </a>
                         </li>
-                        <li>
-                            <a href="#" class="@yield('activemenu_stat_lab')">
-                                <i class="metismenu-icon"></i>
-                                ชันสูตรสาธารณสุข
-                            </a>
-                        </li>
-                        <li>
-                            <a href="#" class="@yield('activemenu_stat_xray')">
-                                <i class="metismenu-icon"></i>
-                                รังสีวินิจฉัย
-                            </a>
-                        </li>
-                        <li>
-                            <a href="#" class="@yield('activemenu_stat_cd')">
-                                <i class="metismenu-icon"></i>
-                                โรคติดต่อ CD
-                            </a>
-                        </li>
-                        <li>
-                            <a href="#" class="@yield('activemenu_stat_ncd')">
-                                <i class="metismenu-icon"></i>
-                                โรคไม่ติดต่อ NCD
-                            </a>
-                        </li>
-
-
                     </ul>
                 </li>
-                <li class="@yield('activemenu_report')">
+                <li class="@yield('activemenu_ipd')">
+                    <a href="#">
+                        <i class="metismenu-icon pe-7s-diamond"></i>
+                        HIS-IPD
+                        <i class="metismenu-state-icon pe-7s-angle-down caret-left"></i>
+                    </a>
+                    <ul>
+                        <li>
+                            <a href="{{url('ipd/stat')}}" class="@yield('activemenu_ipd_stat')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
+                                <i class="metismenu-icon"></i>
+                                อันดับโรคผู้ป่วยใน
+                            </a>
+                        </li>
+                             <li>
+                            <a href="{{url('ipd/top-drugs')}}" class="@yield('activemenu_ipd_drug')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
+                                <i class="metismenu-icon"></i>
+                                อันดับยาที่จ่ายสูงสุด (IPD)
+                            </a>
+                        </li>
+                              <li>
+                            <a href="{{url('ipd/readmit-28-by-disease')}}" class="@yield('IPD Re-admit 28 วันตามโรค')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
+                                <i class="metismenu-icon"></i>
+                               IPD Re-admit ภายใน 28 วัน
+                            </a>
+                        </li>
+                        <li>
+                            <a href="{{url('opd/refer')}}" class="@yield('activemenu_opd_refer')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
+                                <i class="metismenu-icon"></i>
+                               การส่งต่อผู้ป่วย Refer
+                            </a>
+                        </li>
+                               <li>
+                            <a href="{{url('ipd/cmi')}}" class="@yield('activemenu_ipd_cmi')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
+                                <i class="metismenu-icon"></i>
+                               ข้อมูล CMI
+                            </a>
+                        </li>
+                        <li>
+                            <a href="{{url('ipd/exipd')}}" class="@yield('activemenu_ipd_exipd')">
+                                <i class="fa fa-th" aria-hidden="true"></i>
+                                <i class="metismenu-icon"></i>
+                                รายงาน IPD-02
+                            </a>
+                        </li>
+                    </ul>
+                </li>
+                <!--<li class="{{ Request::is('api/request') ? 'mm-active' : '' }}">-->
+                <!-- <li class="@yield('activemenu_api')">
                     <a href="#">
                         <i class="metismenu-icon pe-7s-browser"></i>
-                        รายงาน
+                        API
                         <i class="metismenu-state-icon pe-7s-angle-down caret-left"></i>
                     </a>
-                    <ul>
-                        <li>
-                            <a href="#">
+                    <ul class="mm-collapse">
+                        <li> -->
+                            <!--<a href="{{url('api/request')}}" class="{{ Request::is('api/request') ? 'mm-active' : '' }}">-->
+                            <!-- <a href="{{url('api/request')}}" class="@yield('activemenu_api_request')">
                                 <i class="metismenu-icon"></i>
-                                Hospital Profile
-                            </a>
-                        </li>
-                        <li>
-                            <a href="{{ route('report') }}" class="@yield('activemenu_report_enduser')">
-                                <i class="metismenu-icon"></i>
-                                รายงาน End User
-                            </a>
-                        </li>
+                                Request APIs
+                            </a> -->
+                        <!-- </li>
                     </ul>
-                </li>
+                </li> -->
+                <!--NS-->
 
-                <li class="app-sidebar__heading">ตัวชี้วัด KPI</li>
-                <li>
-                    <a href="#">
-                        <i class="metismenu-icon pe-7s-graph"></i>
-                        จัดการตัวชี้วัด KPI
-                    </a>
-                </li>
-                <li>
-                    <a href="#">
-                        <i class="metismenu-icon pe-7s-way"></i>
-                        สรุปตัวชี้วัดรายหน่วยงาน
-                    </a>
-                </li>
-                <li>
-                    <a href="#">
-                        <i class="metismenu-icon pe-7s-ball"></i>
-                        สรุปตัวชี้วัดรายเดือน
-                    </a>
-                </li>
-
-                <li class="app-sidebar__heading">อื่นๆ</li>
-                <li>
-                    <a href="#">
-                        <i class="metismenu-icon pe-7s-search"></i>
-                        ค้นผล LAB
-                    </a>
-                </li>
-                <li class="app-sidebar__heading">About me.</li>
-                <li>
-                    <a href="#">
-                        <i class="metismenu-icon pe-7s-user"></i>
-                        Dr.GHOST Developer
-                    </a>
-                </li>
             </ul>
         </div>
     </div>
