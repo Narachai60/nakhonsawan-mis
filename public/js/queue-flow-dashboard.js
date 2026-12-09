@@ -1,0 +1,1732 @@
+(function (window, document) {
+    'use strict';
+
+    var CONFIG = window.QUEUE_FLOW_CONFIG || {};
+
+    var state = {
+        report: null,
+        bucketMinutes: 60,
+        heatmapMetric: 'count', // 'count' | 'wait'
+        stageCategory: 'all',
+        deptGroup: 'all',
+        deptSearch: '',
+        deptSortKey: 'visit_count',
+        deptSortDir: 'desc',
+        visits: {
+            page: 1,
+            perPage: 25,
+            total: 0,
+            lastPage: 1,
+            search: '',
+            depcode: 'all',
+            minWait: '',
+            sort: 'total_desc'
+        },
+        selectedInspector: null,
+        mindmap: null,
+        bottleneckChart: null,
+        deptJourneyChart: null,
+        dataAbort: null,
+        visitsAbort: null,
+        timelineAbort: null,
+        searchTimer: null
+    };
+
+    /* ================= Utility Helpers ================= */
+
+    function escapeHtml(value) {
+        if (value === null || value === undefined) return '';
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function toNum(v) {
+        if (v === null || v === undefined || v === '') return null;
+        var n = Number(v);
+        return Number.isFinite(n) ? n : null;
+    }
+
+    function fmtNum(v, digits) {
+        var n = toNum(v);
+        if (n === null) return '—';
+        var d = typeof digits === 'number' ? digits : 1;
+        return n.toLocaleString('th-TH', {
+            minimumFractionDigits: 0,
+            maximumFractionDigits: d
+        });
+    }
+
+    function fmtInt(v) {
+        var n = toNum(v);
+        if (n === null) return '0';
+        return Math.round(n).toLocaleString('th-TH');
+    }
+
+    function fmtMin(v) {
+        var n = toNum(v);
+        if (n === null) return '—';
+        return fmtNum(n, 1) + ' น.';
+    }
+
+    function fmtPct(v) {
+        var n = toNum(v);
+        if (n === null) return '0%';
+        return fmtNum(n, 1) + '%';
+    }
+
+    function severityBadgeHtml(sev, customText) {
+        var map = {
+            ok: { cls: 'qf-badge-ok', dot: 'qf-dot-ok', text: 'ปกติ' },
+            warn: { cls: 'qf-badge-warn', dot: 'qf-dot-warn', text: 'เฝ้าระวัง' },
+            critical: { cls: 'qf-badge-critical', dot: 'qf-dot-critical', text: 'คอขวด' },
+            neutral: { cls: 'qf-badge-neutral', dot: 'qf-dot-neutral', text: 'อ้างอิง' }
+        };
+        var item = map[sev] || map.neutral;
+        var label = customText || item.text;
+        return '<span class="qf-badge ' + item.cls + '">' +
+            '<span class="qf-dot ' + item.dot + '"></span>' + escapeHtml(label) +
+            '</span>';
+    }
+
+    function severityBarColor(sev) {
+        if (sev === 'critical') return '#ef4444';
+        if (sev === 'warn') return '#f59e0b';
+        if (sev === 'ok') return '#10b981';
+        return '#64748b';
+    }
+
+    function localIsoDate(dateObj) {
+        var y = dateObj.getFullYear();
+        var m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        var d = String(dateObj.getDate()).padStart(2, '0');
+        return y + '-' + m + '-' + d;
+    }
+
+    function normalizeDateInput(raw) {
+        var str = String(raw || '').trim();
+        if (!str) return null;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+            return str;
+        }
+        var m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        if (!m) return null;
+        var day = Number(m[1]);
+        var month = Number(m[2]);
+        var year = Number(m[3]);
+        if (year >= 2400) year -= 543;
+        return year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+    }
+
+    function getDateValue(inputId, fallback) {
+        var el = document.getElementById(inputId);
+        if (!el) return fallback || localIsoDate(new Date());
+        var raw = '';
+        if (window.ThaiDatePicker && typeof window.ThaiDatePicker.getDate === 'function') {
+            raw = window.ThaiDatePicker.getDate(el) || '';
+        }
+        if (!raw) raw = el.value || '';
+        return normalizeDateInput(raw) || fallback || localIsoDate(new Date());
+    }
+
+    function setDateValue(inputId, isoDate) {
+        var el = document.getElementById(inputId);
+        if (!el || !isoDate) return;
+        if (window.ThaiDatePicker && typeof window.ThaiDatePicker.setDate === 'function') {
+            window.ThaiDatePicker.setDate(el, isoDate, true);
+            return;
+        }
+        el.value = isoDate;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function setElText(id, text) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = text;
+    }
+
+    function setLoading(isLoading) {
+        var bar = document.getElementById('qfLoadingBar');
+        if (bar) bar.classList.toggle('is-loading', !!isLoading);
+        var btn = document.getElementById('qfBtnRefresh');
+        if (btn) btn.disabled = !!isLoading;
+    }
+
+    function showError(msg) {
+        var banner = document.getElementById('qfErrorBanner');
+        var textEl = document.getElementById('qfErrorText');
+        if (!banner || !textEl) return;
+        if (!msg) {
+            banner.classList.remove('is-show');
+            textEl.textContent = '';
+            return;
+        }
+        textEl.textContent = msg;
+        banner.classList.add('is-show');
+    }
+
+    function showEmptyNotice(show) {
+        var banner = document.getElementById('qfEmptyBanner');
+        if (banner) {
+            banner.classList.toggle('is-show', !!show);
+        }
+    }
+
+    /* ================= Filter State ================= */
+
+    function collectMainFilters() {
+        var today = localIsoDate(new Date());
+        var startDate = getDateValue('qfStartDate', CONFIG.startDate || today);
+        var endDate = getDateValue('qfEndDate', CONFIG.endDate || today);
+        if (startDate > endDate) {
+            var tmp = startDate;
+            startDate = endDate;
+            endDate = tmp;
+            setDateValue('qfStartDate', startDate);
+            setDateValue('qfEndDate', endDate);
+        }
+
+        var timeWindowEl = document.getElementById('qfTimeWindow');
+        var dayTypeEl = document.getElementById('qfDayType');
+        var visitGroupEl = document.getElementById('qfVisitGroup');
+        var labFilterEl = document.getElementById('qfLabFilter');
+        var depcodeEl = document.getElementById('qfDepcode');
+        var outliersEl = document.getElementById('qfIncludeOutliers');
+
+        return {
+            start_date: startDate,
+            end_date: endDate,
+            time_window: timeWindowEl ? timeWindowEl.value : 'all',
+            day_type: dayTypeEl ? dayTypeEl.value : 'all',
+            visit_group: visitGroupEl ? visitGroupEl.value : 'all',
+            lab_filter: labFilterEl ? labFilterEl.value : 'all',
+            depcode: depcodeEl ? depcodeEl.value : 'all',
+            include_outliers: outliersEl && outliersEl.checked ? '1' : '0',
+            bucket_minutes: String(state.bucketMinutes)
+        };
+    }
+
+    function buildQueryString(params) {
+        var usp = new URLSearchParams();
+        Object.keys(params).forEach(function (k) {
+            var v = params[k];
+            if (v !== null && v !== undefined && v !== '') {
+                usp.set(k, String(v));
+            }
+        });
+        return usp.toString();
+    }
+
+    function syncUrlParams(filters) {
+        try {
+            var url = new URL(window.location.href);
+            url.searchParams.set('start_date', filters.start_date);
+            url.searchParams.set('end_date', filters.end_date);
+            if (filters.depcode && filters.depcode !== 'all') {
+                url.searchParams.set('depcode', filters.depcode);
+            } else {
+                url.searchParams.delete('depcode');
+            }
+            window.history.replaceState({}, '', url.toString());
+        } catch (e) {
+            // ignore history errors
+        }
+    }
+
+    function hydrateFromUrl() {
+        try {
+            var url = new URL(window.location.href);
+            var s = normalizeDateInput(url.searchParams.get('start_date'));
+            var e = normalizeDateInput(url.searchParams.get('end_date'));
+            if (s) setDateValue('qfStartDate', s);
+            if (e) setDateValue('qfEndDate', e);
+            if (s || e) {
+                setActivePresetBtn(null);
+            }
+        } catch (err) {
+            // ignore
+        }
+    }
+
+    function applyDatePreset(preset) {
+        var now = new Date();
+        var end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        var start = new Date(end.getTime());
+
+        if (preset === 'yesterday') {
+            start.setDate(start.getDate() - 1);
+            end.setDate(end.getDate() - 1);
+        } else if (preset === '7d') {
+            start.setDate(start.getDate() - 6);
+        } else if (preset === '30d') {
+            start.setDate(start.getDate() - 29);
+        } else if (preset === 'month') {
+            start = new Date(now.getFullYear(), now.getMonth(), 1);
+        }
+
+        setDateValue('qfStartDate', localIsoDate(start));
+        setDateValue('qfEndDate', localIsoDate(end));
+        setActivePresetBtn(preset);
+        loadAllData(true);
+    }
+
+    function setActivePresetBtn(preset) {
+        var btns = document.querySelectorAll('.qf-preset-btn');
+        for (var i = 0; i < btns.length; i++) {
+            var isMatch = preset && btns[i].getAttribute('data-preset') === preset;
+            btns[i].classList.toggle('is-active', !!isMatch);
+        }
+    }
+
+    /* ================= Data Loading ================= */
+
+    function loadAllData(resetVisitsPage, forceRefresh) {
+        var filters = collectMainFilters();
+        syncUrlParams(filters);
+        showError('');
+        setLoading(true);
+
+        if (resetVisitsPage) {
+            state.visits.page = 1;
+            state.visits.depcode = filters.depcode;
+            var visitDepEl = document.getElementById('qfVisitDepFilter');
+            if (visitDepEl) visitDepEl.value = filters.depcode;
+        }
+
+        if (state.dataAbort) {
+            state.dataAbort.abort();
+        }
+        state.dataAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+        var requestParams = Object.assign({}, filters);
+        if (forceRefresh) {
+            requestParams.refresh = '1';
+        }
+        var url = (CONFIG.dataUrl || '/queue-flow/data') + '?' + buildQueryString(requestParams);
+
+        fetch(url, {
+            method: 'GET',
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            signal: state.dataAbort ? state.dataAbort.signal : undefined
+        })
+            .then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (body) {
+                    if (!res.ok || body.ok === false) {
+                        throw new Error(body.message || ('ไม่สามารถโหลดข้อมูลได้ (HTTP ' + res.status + ')'));
+                    }
+                    return body;
+                });
+            })
+            .then(function (data) {
+                state.report = data;
+                renderFullDashboard(data);
+                loadVisitsTable();
+            })
+            .catch(function (err) {
+                if (err && err.name === 'AbortError') return;
+                showError(err && err.message ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์');
+            })
+            .finally(function () {
+                setLoading(false);
+            });
+    }
+
+    function renderFullDashboard(data) {
+        var summary = data.summary || {};
+        var filters = data.filters || {};
+        var hasVisits = (toNum(summary.visit_count) || 0) > 0;
+
+        showEmptyNotice(!hasVisits);
+
+        // Header metadata badges
+        setElText('qfUpdatedAtText', filters.updated_at ? ('อัปเดตล่าสุด: ' + filters.updated_at) : 'อัปเดตล่าสุด: —');
+
+        var outlierBadge = document.getElementById('qfOutlierBadge');
+        var includeOutliers = !!filters.include_outliers;
+        if (outlierBadge) {
+            if (!includeOutliers) {
+                var exSeg = fmtInt(summary.excluded_outlier_segments || 0);
+                var exVis = fmtInt(summary.excluded_outlier_visits || 0);
+                outlierBadge.innerHTML =
+                    '<i class="fas fa-filter"></i> ตัดเคสผิดปกติออก ' +
+                    escapeHtml(exSeg) + ' ช่วง (' + escapeHtml(exVis) + ' visits)';
+                outlierBadge.classList.remove('is-hidden');
+            } else {
+                outlierBadge.classList.add('is-hidden');
+            }
+        }
+
+        populateDepartmentSelects(data.filter_options && data.filter_options.departments ? data.filter_options.departments : []);
+        renderKpiStrip(summary, data.lab_detail || {});
+        renderMindMapSection(data);
+        renderStagesGrid(data.stages || []);
+        renderBottleneckChart(data.bottlenecks || []);
+        renderDeptJourneyChart(data.departments || []);
+        renderHeatmap(data.density || {});
+        renderDepartmentsTable(data.departments || []);
+    }
+
+    function populateDepartmentSelects(departments) {
+        var mainSelect = document.getElementById('qfDepcode');
+        var visitSelect = document.getElementById('qfVisitDepFilter');
+
+        [mainSelect, visitSelect].forEach(function (selectEl) {
+            if (!selectEl) return;
+            var prev = selectEl.value || 'all';
+            var html = '<option value="all">ทุกแผนก / จุดบริการ</option>';
+            for (var i = 0; i < departments.length; i++) {
+                var d = departments[i];
+                var code = String(d.depcode || '');
+                var name = String(d.department || code);
+                html += '<option value="' + escapeHtml(code) + '">' +
+                    escapeHtml(code + ' — ' + name) + '</option>';
+            }
+            selectEl.innerHTML = html;
+            var exists = false;
+            for (var j = 0; j < selectEl.options.length; j++) {
+                if (selectEl.options[j].value === prev) {
+                    exists = true;
+                    break;
+                }
+            }
+            selectEl.value = exists ? prev : 'all';
+        });
+    }
+
+    /* ================= 1. Executive KPI Strip ================= */
+
+    function renderKpiStrip(summary, labDetail) {
+        // Card 1: Visit count
+        setElText('qfKpiVisits', fmtInt(summary.visit_count));
+        var kpiVisitsMeta = document.getElementById('qfKpiVisitsMeta');
+        if (kpiVisitsMeta) {
+            kpiVisitsMeta.innerHTML =
+                '<span>ผู้ป่วยไม่ซ้ำ <strong>' + escapeHtml(fmtInt(summary.patient_count)) + '</strong> คน</span>' +
+                '<span>ครอบคลุม <strong>' + escapeHtml(fmtInt(summary.department_count)) + '</strong> แผนก/จุดบริการ</span>';
+        }
+
+        // Card 2: Total journey time
+        setElText('qfKpiTotalMean', fmtMin(summary.avg_total_min));
+        var kpiTotalMeta = document.getElementById('qfKpiTotalMeta');
+        if (kpiTotalMeta) {
+            kpiTotalMeta.innerHTML =
+                '<span>Median: <strong>' + escapeHtml(fmtMin(summary.median_total_min)) + '</strong></span>' +
+                '<span>P90: <strong>' + escapeHtml(fmtMin(summary.p90_total_min)) + '</strong></span>';
+        }
+
+        // Card 3: #1 Bottleneck
+        var bn = summary.top_bottleneck || null;
+        var bnNameEl = document.getElementById('qfKpiBottleneckName');
+        var bnMetaEl = document.getElementById('qfKpiBottleneckMeta');
+        if (bn && bn.label && bn.label !== '-' && (toNum(bn.count) || 0) > 0) {
+            if (bnNameEl) bnNameEl.textContent = bn.label;
+            if (bnMetaEl) {
+                bnMetaEl.innerHTML =
+                    '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">' +
+                    '<strong>' + escapeHtml(fmtMin(bn.avg_min)) + '</strong>' +
+                    severityBadgeHtml(bn.severity) +
+                    '</div>' +
+                    '<span>P90: ' + escapeHtml(fmtMin(bn.p90_min)) + ' (' + escapeHtml(fmtInt(bn.count)) + ' เคส)</span>';
+            }
+        } else {
+            if (bnNameEl) bnNameEl.textContent = 'ไม่พบคอขวด';
+            if (bnMetaEl) bnMetaEl.innerHTML = '<span>ไม่มีข้อมูลรอยต่อในช่วงนี้</span>';
+        }
+
+        // Card 4: Peak Hour
+        var peak = summary.peak_slot || null;
+        var hasPeak = peak && (toNum(peak.count) || 0) > 0 && ((peak.label && peak.label !== '-') || (peak.slot && peak.slot !== '-'));
+        setElText('qfKpiPeakSlot', hasPeak ? (peak.label || peak.slot) : '—');
+        var peakMetaEl = document.getElementById('qfKpiPeakMeta');
+        if (peakMetaEl) {
+            if (hasPeak) {
+                peakMetaEl.innerHTML =
+                    '<span>หนาแน่นสูงสุด <strong>' + escapeHtml(fmtInt(peak.count)) + '</strong> Visit</span>' +
+                    '<span>รอเฉลี่ยช่วงนี้ <strong>' + escapeHtml(fmtMin(peak.avg_wait_min)) + '</strong></span>';
+            } else {
+                peakMetaEl.innerHTML = '<span>ไม่มีข้อมูลความหนาแน่น</span>';
+            }
+        }
+
+        // Card 5: Lab Turnaround
+        var labTotal = labDetail.total_turnaround || {};
+        var labRec = labDetail.wait_receive || {};
+        var labProc = labDetail.process_report || {};
+        setElText('qfKpiLabAvg', fmtMin(labTotal.avg_min));
+        var labMetaEl = document.getElementById('qfKpiLabMeta');
+        if (labMetaEl) {
+            labMetaEl.innerHTML =
+                '<span>รอรับ <strong>' + escapeHtml(fmtNum(labRec.avg_min, 1)) + '</strong> • วิเคราะห์ <strong>' + escapeHtml(fmtNum(labProc.avg_min, 1)) + '</strong> น.</span>' +
+                '<span>เคสมีแลป <strong>' + escapeHtml(fmtInt(labDetail.visit_count || summary.lab_visit_count)) + '</strong> Visit</span>';
+        }
+
+        // Card 6: SLA Compliance
+        var w60 = toNum(summary.within_60_pct) || 0;
+        var w90 = toNum(summary.within_90_pct) || 0;
+        var o90 = toNum(summary.over_90_pct) || 0;
+        // within_90_pct may be cumulative (<=90) or band (60-90); handle safely
+        var band60to90 = w90 >= w60 ? Math.max(0, w90 - w60) : w90;
+        if (w60 + band60to90 + o90 > 100.5) {
+            band60to90 = Math.max(0, 100 - w60 - o90);
+        }
+
+        setElText('qfKpiSlaPct', fmtPct(w60));
+        var slaWrap = document.getElementById('qfKpiSlaBarWrap');
+        if (slaWrap) {
+            slaWrap.innerHTML =
+                '<div class="qf-sla-bar" title="≤60 น.: ' + escapeHtml(fmtPct(w60)) + ' | 61–90 น.: ' + escapeHtml(fmtPct(band60to90)) + ' | >90 น.: ' + escapeHtml(fmtPct(o90)) + '">' +
+                    '<div class="qf-sla-seg-ok" style="width:' + Math.min(100, Math.max(0, w60)).toFixed(1) + '%;"></div>' +
+                    '<div class="qf-sla-seg-warn" style="width:' + Math.min(100, Math.max(0, band60to90)).toFixed(1) + '%;"></div>' +
+                    '<div class="qf-sla-seg-crit" style="width:' + Math.min(100, Math.max(0, o90)).toFixed(1) + '%;"></div>' +
+                '</div>' +
+                '<div class="qf-sla-labels">' +
+                    '<span class="qf-text-ok">≤60: ' + escapeHtml(fmtNum(w60, 0)) + '%</span>' +
+                    '<span class="qf-text-warn">≤90: ' + escapeHtml(fmtNum(w90, 0)) + '%</span>' +
+                    '<span class="qf-text-crit">&gt;90: ' + escapeHtml(fmtNum(o90, 0)) + '%</span>' +
+                '</div>';
+        }
+    }
+
+    /* ================= 2. Mind-Map & Inspector Drawer ================= */
+
+    function initMindMap() {
+        var viewport = document.getElementById('qfMindMapViewport');
+        if (!viewport || !window.QueueFlowMindMap) return;
+
+        state.mindmap = new window.QueueFlowMindMap(viewport, {
+            tooltipEl: document.getElementById('qfTooltip'),
+            zoomDisplayEl: document.getElementById('qfZoomPct'),
+            onSelect: function (payload) {
+                state.selectedInspector = payload;
+                renderInspectorDrawer(payload);
+            }
+        });
+    }
+
+    function renderMindMapSection(data) {
+        if (!state.mindmap) initMindMap();
+        if (state.mindmap) {
+            state.mindmap.setData(data.mindmap || { nodes: [], edges: [] }, false);
+        }
+        closeInspectorDrawer();
+    }
+
+    function closeInspectorDrawer() {
+        var drawer = document.getElementById('qfInspector');
+        if (drawer) drawer.classList.add('is-closed');
+    }
+
+    function renderInspectorDrawer(payload) {
+        var drawer = document.getElementById('qfInspector');
+        var titleEl = document.getElementById('qfInspectorTitle');
+        var subEl = document.getElementById('qfInspectorSub');
+        var bodyEl = document.getElementById('qfInspectorBody');
+        var footEl = document.getElementById('qfInspectorFoot');
+        if (!drawer || !bodyEl) return;
+
+        if (!payload) {
+            drawer.classList.add('is-closed');
+            return;
+        }
+
+        drawer.classList.remove('is-closed');
+
+        if (payload.type === 'node' && payload.node) {
+            var n = payload.node;
+            titleEl.textContent = n.label || n.id;
+            subEl.textContent = (n.code ? ('รหัส: ' + n.code + ' • ') : '') +
+                fmtInt(n.visit_count) + ' Visit (' + fmtPct(n.share_pct) + ')';
+
+            var html = '';
+            html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+                severityBadgeHtml(n.severity) +
+                '<span style="font-size:12px;color:#64748b;font-weight:700;">ช่วงพีค: ' + escapeHtml(n.peak_slot || '—') + '</span>' +
+                '</div>';
+
+            // Active Service Stats
+            html += '<div>' +
+                '<div class="qf-insp-section-title"><i class="fas fa-stopwatch"></i> เวลาให้บริการจริง (Service Time)</div>' +
+                '<div class="qf-insp-stat-grid">' +
+                    '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">เฉลี่ย (Mean)</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(n.avg_service_min)) + '</div></div>' +
+                    '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">มัธยฐาน</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(n.median_service_min)) + '</div></div>' +
+                    '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">P90</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(n.p90_service_min)) + '</div></div>' +
+                '</div></div>';
+
+            // Wait-in Stats
+            html += '<div>' +
+                '<div class="qf-insp-section-title"><i class="fas fa-hourglass-half"></i> เวลารอเข้าจุดบริการ (Wait-In)</div>' +
+                '<div class="qf-insp-stat-grid">' +
+                    '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">เฉลี่ย (Mean)</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(n.avg_wait_in_min)) + '</div></div>' +
+                    '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">มัธยฐาน</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(n.median_wait_in_min)) + '</div></div>' +
+                    '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">P90</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(n.p90_wait_in_min)) + '</div></div>' +
+                '</div></div>';
+
+            // Lab 3-phase breakdown if this is the lab node
+            if (n.id === 'lab' && state.report && state.report.lab_detail) {
+                var ld = state.report.lab_detail;
+                html += '<div>' +
+                    '<div class="qf-insp-section-title"><i class="fas fa-flask"></i> แยกระยะเวลาห้องปฏิบัติการ (3 ระยะ)</div>' +
+                    '<div class="qf-insp-list">' +
+                        '<div class="qf-insp-row"><div><div class="qf-insp-row-name">1. สั่งแลป → รับสิ่งส่งตรวจ</div><div class="qf-insp-row-sub">Order → Receive</div></div>' +
+                        '<div class="qf-insp-row-val">' + escapeHtml(fmtMin(ld.wait_receive && ld.wait_receive.avg_min)) + '<div class="qf-insp-row-sub">P90: ' + escapeHtml(fmtMin(ld.wait_receive && ld.wait_receive.p90_min)) + '</div></div></div>' +
+                        '<div class="qf-insp-row"><div><div class="qf-insp-row-name">2. รับสิ่งส่งตรวจ → รายงานผล</div><div class="qf-insp-row-sub">Receive → Report</div></div>' +
+                        '<div class="qf-insp-row-val">' + escapeHtml(fmtMin(ld.process_report && ld.process_report.avg_min)) + '<div class="qf-insp-row-sub">P90: ' + escapeHtml(fmtMin(ld.process_report && ld.process_report.p90_min)) + '</div></div></div>' +
+                        '<div class="qf-insp-row"><div><div class="qf-insp-row-name">3. รวมระยะเวลารอผลแลปทั้งหมด</div><div class="qf-insp-row-sub">' + escapeHtml(fmtInt(ld.order_count)) + ' ใบสั่งแลป</div></div>' +
+                        '<div class="qf-insp-row-val">' + escapeHtml(fmtMin(ld.total_turnaround && ld.total_turnaround.avg_min)) + '<div class="qf-insp-row-sub">P90: ' + escapeHtml(fmtMin(ld.total_turnaround && ld.total_turnaround.p90_min)) + '</div></div></div>' +
+                    '</div></div>';
+            }
+
+            // Sub-items (sub-departments or pharmacy 3 sub-steps)
+            if (Array.isArray(n.sub_items) && n.sub_items.length > 0) {
+                html += '<div>' +
+                    '<div class="qf-insp-section-title"><i class="fas fa-layer-group"></i> รายละเอียดจุดย่อย / ขั้นตอนย่อย (' + n.sub_items.length + ')</div>' +
+                    '<div class="qf-insp-list">';
+                for (var s = 0; s < n.sub_items.length; s++) {
+                    var sub = n.sub_items[s];
+                    var subName = sub.name || sub.type_label || sub.depcode || '—';
+                    var subCode = [sub.depcode, sub.type_label].filter(Boolean).join(' • ');
+                    html += '<div class="qf-insp-row">' +
+                        '<div style="min-width:0;">' +
+                            '<div class="qf-insp-row-name">' + escapeHtml(subName) + '</div>' +
+                            '<div class="qf-insp-row-sub">' + escapeHtml(subCode) + ' • ' + escapeHtml(fmtInt(sub.visit_count)) + ' Visit</div>' +
+                        '</div>' +
+                        '<div class="qf-insp-row-val">' +
+                            escapeHtml(fmtMin(sub.avg_service_min)) +
+                            '<div class="qf-insp-row-sub">รอเข้า ' + escapeHtml(fmtNum(sub.avg_wait_in_min, 1)) + ' น.</div>' +
+                        '</div>' +
+                    '</div>';
+                }
+                html += '</div></div>';
+            }
+
+            // Connected incoming/outgoing transitions
+            var inEdges = payload.incomingEdges || [];
+            var outEdges = payload.outgoingEdges || [];
+            if (inEdges.length > 0 || outEdges.length > 0) {
+                html += '<div>' +
+                    '<div class="qf-insp-section-title"><i class="fas fa-route"></i> เส้นทางเชื่อมต่อ (' + (inEdges.length + outEdges.length) + ')</div>' +
+                    '<div class="qf-insp-list">';
+                inEdges.concat(outEdges).slice(0, 8).forEach(function (ed) {
+                    var isIn = ed.to === n.id;
+                    var arrowLbl = isIn ? ('เข้าจาก: ' + (ed.label || ed.from)) : ('ต่อไป: ' + (ed.label || ed.to));
+                    html += '<div class="qf-insp-row">' +
+                        '<div style="min-width:0;">' +
+                            '<div class="qf-insp-row-name">' + escapeHtml(arrowLbl) + '</div>' +
+                            '<div class="qf-insp-row-sub">' + escapeHtml(fmtInt(ed.transition_count)) + ' คน (' + escapeHtml(fmtPct(ed.share_pct)) + ')</div>' +
+                        '</div>' +
+                        '<div class="qf-insp-row-val">' +
+                            escapeHtml(fmtMin(ed.avg_wait_min)) +
+                            '<div class="qf-insp-row-sub">P90: ' + escapeHtml(fmtNum(ed.p90_wait_min, 1)) + ' น.</div>' +
+                        '</div>' +
+                    '</div>';
+                });
+                html += '</div></div>';
+            }
+
+            bodyEl.innerHTML = html;
+
+            // Drill-down button
+            var primaryDep = (Array.isArray(n.depcodes) && n.depcodes.length > 0) ? n.depcodes[0] : 'all';
+            footEl.innerHTML =
+                '<button type="button" class="qf-btn qf-btn-primary" style="width:100%;" id="qfInspDrillBtn" data-depcode="' + escapeHtml(primaryDep) + '">' +
+                    '<i class="fas fa-list-ul"></i> เจาะดูราย Visit ของจุดนี้' +
+                '</button>';
+
+            var drillBtn = document.getElementById('qfInspDrillBtn');
+            if (drillBtn) {
+                drillBtn.addEventListener('click', function () {
+                    drillDownToDepartment(drillBtn.getAttribute('data-depcode') || 'all');
+                });
+            }
+        } else if (payload.type === 'edge' && payload.edge) {
+            var e = payload.edge;
+            var fromName = payload.fromNode ? payload.fromNode.label : e.from;
+            var toName = payload.toNode ? payload.toNode.label : e.to;
+            titleEl.textContent = fromName + ' → ' + toName;
+            subEl.textContent = (e.label || 'รอยต่อระหว่างจุดบริการ') + ' • ' + fmtInt(e.transition_count) + ' คน';
+
+            bodyEl.innerHTML =
+                '<div style="display:flex;align-items:center;justify-content:space-between;">' +
+                    severityBadgeHtml(e.severity) +
+                    '<span style="font-size:12px;color:#64748b;font-weight:700;">สัดส่วน ' + escapeHtml(fmtPct(e.share_pct)) + '</span>' +
+                '</div>' +
+                '<div>' +
+                    '<div class="qf-insp-section-title"><i class="fas fa-hourglass-end"></i> เวลารอระหว่างรอยต่อ (Waiting Gap)</div>' +
+                    '<div class="qf-insp-stat-grid">' +
+                        '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">เฉลี่ย (Mean)</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(e.avg_wait_min)) + '</div></div>' +
+                        '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">มัธยฐาน</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(e.median_wait_min)) + '</div></div>' +
+                        '<div class="qf-insp-stat"><div class="qf-insp-stat-lbl">P90</div><div class="qf-insp-stat-val">' + escapeHtml(fmtMin(e.p90_wait_min)) + '</div></div>' +
+                    '</div>' +
+                '</div>';
+
+            var targetDep = (payload.toNode && Array.isArray(payload.toNode.depcodes) && payload.toNode.depcodes.length > 0)
+                ? payload.toNode.depcodes[0]
+                : 'all';
+            footEl.innerHTML =
+                '<button type="button" class="qf-btn qf-btn-primary" style="width:100%;" id="qfInspDrillBtn" data-depcode="' + escapeHtml(targetDep) + '">' +
+                    '<i class="fas fa-list-ul"></i> เจาะดูราย Visit ของจุดปลายทาง' +
+                '</button>';
+
+            var edgeDrillBtn = document.getElementById('qfInspDrillBtn');
+            if (edgeDrillBtn) {
+                edgeDrillBtn.addEventListener('click', function () {
+                    drillDownToDepartment(edgeDrillBtn.getAttribute('data-depcode') || 'all');
+                });
+            }
+        }
+    }
+
+    function drillDownToDepartment(depcode) {
+        var code = depcode || 'all';
+        var visitDepEl = document.getElementById('qfVisitDepFilter');
+        if (visitDepEl) {
+            var found = false;
+            for (var i = 0; i < visitDepEl.options.length; i++) {
+                if (visitDepEl.options[i].value === code) {
+                    found = true;
+                    break;
+                }
+            }
+            visitDepEl.value = found ? code : 'all';
+        }
+        state.visits.depcode = (visitDepEl && visitDepEl.value) ? visitDepEl.value : 'all';
+        state.visits.page = 1;
+        loadVisitsTable();
+
+        // Exit fullscreen if active
+        var mmCard = document.getElementById('qfMindMapCard');
+        if (mmCard && mmCard.classList.contains('is-fullscreen')) {
+            toggleMindMapFullscreen();
+        }
+
+        var sec = document.getElementById('qfVisitsSection');
+        if (sec) {
+            sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }
+
+    /* ================= 3. 16-Stage Breakdown Strip ================= */
+
+    function renderStagesGrid(stages) {
+        var container = document.getElementById('qfStagesGrid');
+        if (!container) return;
+
+        var catLabels = {
+            wait: 'รอระหว่างจุด',
+            service: 'เวลาบริการ',
+            lab: 'ห้องแลป',
+            total: 'เวลารวม'
+        };
+
+        var filtered = stages.filter(function (st) {
+            if (state.stageCategory === 'all') return true;
+            return st.category === state.stageCategory;
+        });
+
+        if (filtered.length === 0) {
+            container.innerHTML = '<div class="qf-empty-row" style="grid-column:1/-1;">ไม่มีข้อมูลขั้นตอนในหมวดที่เลือก</div>';
+            return;
+        }
+
+        var html = '';
+        for (var i = 0; i < filtered.length; i++) {
+            var st = filtered[i];
+            var sevCls = 'sev-' + (st.severity || 'neutral');
+            var catCls = st.category === 'total' ? 'cat-total' : '';
+            html += '<div class="qf-stage-card ' + escapeHtml(sevCls) + ' ' + escapeHtml(catCls) + '">' +
+                '<div class="qf-stage-head">' +
+                    '<div class="qf-stage-name">' + escapeHtml(st.label || st.key) + '</div>' +
+                    '<span class="qf-stage-cat">' + escapeHtml(catLabels[st.category] || st.category || 'อื่นๆ') + '</span>' +
+                '</div>' +
+                '<div class="qf-stage-main">' +
+                    '<div><span class="qf-stage-avg">' + escapeHtml(fmtNum(st.avg_min, 1)) + '</span> <span class="qf-stage-unit">นาที</span></div>' +
+                    severityBadgeHtml(st.severity) +
+                '</div>' +
+                '<div class="qf-stage-stats">' +
+                    '<span>Med: <strong>' + escapeHtml(fmtNum(st.median_min, 1)) + '</strong> น.</span>' +
+                    '<span>P90: <strong>' + escapeHtml(fmtNum(st.p90_min, 1)) + '</strong> น.</span>' +
+                    '<span>' + escapeHtml(fmtInt(st.visit_count)) + ' เคส</span>' +
+                '</div>' +
+            '</div>';
+        }
+        container.innerHTML = html;
+    }
+
+    /* ================= 4. Charts (Bottlenecks & Dept Journey) ================= */
+
+    function renderBottleneckChart(bottlenecks) {
+        var canvas = document.getElementById('qfBottleneckChart');
+        if (!canvas || typeof window.Chart === 'undefined') return;
+
+        if (state.bottleneckChart) {
+            state.bottleneckChart.destroy();
+            state.bottleneckChart = null;
+        }
+
+        var items = (Array.isArray(bottlenecks) ? bottlenecks : []).slice(0, 10);
+        var labels = items.map(function (b) { return b.label || b.key || '—'; });
+        var values = items.map(function (b) { return toNum(b.avg_min) || 0; });
+        var colors = items.map(function (b) { return severityBarColor(b.severity); });
+
+        state.bottleneckChart = new window.Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'เวลารอเฉลี่ย (นาที)',
+                    data: values,
+                    backgroundColor: colors,
+                    borderRadius: 6,
+                    barThickness: 20
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: function (ctx) {
+                                var b = items[ctx.dataIndex] || {};
+                                return [
+                                    'เฉลี่ย: ' + fmtNum(b.avg_min, 1) + ' นาที',
+                                    'Median: ' + fmtNum(b.median_min, 1) + ' น. | P90: ' + fmtNum(b.p90_min, 1) + ' น.',
+                                    'จำนวน: ' + fmtInt(b.visit_count) + ' เคส'
+                                ];
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        title: { display: true, text: 'นาที (Mean)' },
+                        grid: { color: '#f1f5f9' }
+                    },
+                    y: {
+                        grid: { display: false },
+                        ticks: { font: { family: 'Sarabun', size: 12, weight: '600' } }
+                    }
+                }
+            }
+        });
+    }
+
+    function renderDeptJourneyChart(departments) {
+        var canvas = document.getElementById('qfDeptJourneyChart');
+        if (!canvas || typeof window.Chart === 'undefined') return;
+
+        if (state.deptJourneyChart) {
+            state.deptJourneyChart.destroy();
+            state.deptJourneyChart = null;
+        }
+
+        var topDepts = (Array.isArray(departments) ? departments : [])
+            .slice()
+            .sort(function (a, b) { return (toNum(b.visit_count) || 0) - (toNum(a.visit_count) || 0); })
+            .slice(0, 10);
+
+        var labels = topDepts.map(function (d) {
+            var nm = String(d.department || d.depcode || '');
+            return nm.length > 22 ? (nm.slice(0, 21) + '…') : nm;
+        });
+
+        function extractStage(d, key) {
+            var sb = d.stage_breakdown || {};
+            return toNum(sb[key]) || 0;
+        }
+
+        var segments = [
+            { key: 'wait_open_to_screen', label: 'รอซักประวัติ', color: '#94a3b8' },
+            { key: 'service_screen', label: 'ซักประวัติ', color: '#38bdf8' },
+            { key: 'wait_to_doctor', label: 'รอพบแพทย์', color: '#f59e0b' },
+            { key: 'lab_turnaround', label: 'รอผลแลป', color: '#8b5cf6' },
+            { key: 'service_doctor', label: 'พบแพทย์', color: '#2563eb' },
+            { key: 'post_doctor', label: 'หลังพบแพทย์', color: '#14b8a6' },
+            { key: 'wait_and_finance', label: 'การเงิน', color: '#f97316' },
+            { key: 'wait_and_rx', label: 'ห้องยา', color: '#10b981' }
+        ];
+
+        var datasets = segments.map(function (seg) {
+            return {
+                label: seg.label,
+                data: topDepts.map(function (d) { return extractStage(d, seg.key); }),
+                backgroundColor: seg.color,
+                borderRadius: 2
+            };
+        });
+
+        state.deptJourneyChart = new window.Chart(canvas, {
+            type: 'bar',
+            data: { labels: labels, datasets: datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { boxWidth: 12, padding: 10, font: { family: 'Sarabun', size: 11.5 } }
+                    },
+                    tooltip: {
+                        mode: 'index',
+                        intersect: false,
+                        callbacks: {
+                            label: function (ctx) {
+                                var val = toNum(ctx.raw) || 0;
+                                if (val <= 0) return null;
+                                return ctx.dataset.label + ': ' + fmtNum(val, 1) + ' นาที';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        stacked: true,
+                        grid: { display: false },
+                        ticks: { font: { family: 'Sarabun', size: 11 } }
+                    },
+                    y: {
+                        stacked: true,
+                        beginAtZero: true,
+                        title: { display: true, text: 'นาทีเฉลี่ย' },
+                        grid: { color: '#f1f5f9' }
+                    }
+                }
+            }
+        });
+    }
+
+    /* ================= 5. Time-of-Day Density Heatmap ================= */
+
+    function heatColorCount(value, maxVal) {
+        if (!value || value <= 0) return { bg: '#ffffff', fg: '#cbd5e1' };
+        var ratio = Math.min(1, value / Math.max(1, maxVal));
+        // Soft blue -> rich navy blue ramp
+        var alpha = 0.12 + ratio * 0.82;
+        var fg = ratio > 0.55 ? '#ffffff' : '#0f2a5f';
+        return { bg: 'rgba(29, 78, 216, ' + alpha.toFixed(2) + ')', fg: fg };
+    }
+
+    function heatColorWait(value) {
+        if (value === null || value === undefined || value <= 0) {
+            return { bg: '#ffffff', fg: '#cbd5e1' };
+        }
+        var slaWait = (CONFIG.sla && CONFIG.sla.wait_between_points) ? CONFIG.sla.wait_between_points : { ok: 15, warn: 30 };
+        var okLim = toNum(slaWait.ok) || 15;
+        var warnLim = toNum(slaWait.warn) || 30;
+        if (value <= okLim) {
+            var a1 = 0.18 + (value / okLim) * 0.32;
+            return { bg: 'rgba(16, 185, 129, ' + a1.toFixed(2) + ')', fg: '#065f46' };
+        }
+        if (value <= warnLim) {
+            var a2 = 0.25 + ((value - okLim) / Math.max(1, warnLim - okLim)) * 0.45;
+            return { bg: 'rgba(245, 158, 11, ' + a2.toFixed(2) + ')', fg: '#78350f' };
+        }
+        var a3 = Math.min(0.88, 0.35 + ((value - warnLim) / 30) * 0.53);
+        return { bg: 'rgba(239, 68, 68, ' + a3.toFixed(2) + ')', fg: a3 > 0.6 ? '#ffffff' : '#991b1b' };
+    }
+
+    function renderHeatmap(density) {
+        var wrap = document.getElementById('qfHeatmapContainer');
+        var scaleBar = document.getElementById('qfHeatmapScaleBar');
+        var scaleText = document.getElementById('qfHeatmapScaleText');
+        if (!wrap) return;
+
+        var slots = Array.isArray(density.slots) ? density.slots : [];
+        var wave = Array.isArray(density.hospital_wave) ? density.hospital_wave : [];
+        var rows = Array.isArray(density.rows) ? density.rows : [];
+        var metric = state.heatmapMetric;
+
+        if (scaleBar && scaleText) {
+            if (metric === 'wait') {
+                scaleBar.style.background = 'linear-gradient(90deg, #dcfce7, #fde68a, #fca5a5, #dc2626)';
+                scaleText.textContent = 'สเกลสี: เขียว (เร็ว) → เหลือง (เฝ้าระวัง) → แดง (รอนาน)';
+            } else {
+                scaleBar.style.background = 'linear-gradient(90deg, #eff6ff, #93c5fd, #2563eb, #1e3a8a)';
+                scaleText.textContent = 'สเกลสี: อ่อน (ผู้ป่วยน้อย) → เข้ม (หนาแน่นสูงสุด)';
+            }
+        }
+
+        if (slots.length === 0 || (wave.length === 0 && rows.length === 0)) {
+            wrap.innerHTML = '<div class="qf-empty-row">ไม่มีข้อมูลความหนาแน่นรายช่วงเวลา</div>';
+            return;
+        }
+
+        // Index hospital_wave by slot
+        var waveBySlot = {};
+        var maxWaveCount = 1;
+        for (var w = 0; w < wave.length; w++) {
+            waveBySlot[wave[w].slot] = wave[w];
+            var wc = toNum(wave[w].visit_count) || toNum(wave[w].event_count) || 0;
+            if (wc > maxWaveCount) maxWaveCount = wc;
+        }
+
+        var maxDeptCount = 1;
+        for (var r = 0; r < rows.length; r++) {
+            var cells = rows[r].cells || {};
+            for (var s = 0; s < slots.length; s++) {
+                var cObj = cells[slots[s]];
+                if (cObj && (toNum(cObj.count) || 0) > maxDeptCount) {
+                    maxDeptCount = toNum(cObj.count);
+                }
+            }
+        }
+
+        var html = '<table class="qf-heatmap-table"><thead><tr>' +
+            '<th class="qf-hm-sticky-col">แผนก / จุดบริการ</th>';
+        for (var si = 0; si < slots.length; si++) {
+            html += '<th>' + escapeHtml(slots[si]) + '</th>';
+        }
+        html += '<th>รวม / พีค</th></tr></thead><tbody>';
+
+        // Pinned top row: Hospital Arrival Wave
+        var waveTotal = 0;
+        html += '<tr class="qf-hm-wave-row">' +
+            '<td class="qf-hm-sticky-col"><i class="fas fa-hospital" style="margin-right:6px;color:#1d4ed8;"></i>ภาพรวมโรงพยาบาล (Arrival Wave)</td>';
+        for (var ws = 0; ws < slots.length; ws++) {
+            var slotKey = slots[ws];
+            var wItem = waveBySlot[slotKey] || null;
+            var wCount = wItem ? (toNum(wItem.visit_count) || 0) : 0;
+            var wEvents = wItem ? (toNum(wItem.event_count) || 0) : 0;
+            var wWait = wItem ? toNum(wItem.avg_wait_min) : null;
+            waveTotal += wCount;
+
+            if (wCount <= 0 && wEvents <= 0) {
+                html += '<td class="qf-hm-cell qf-hm-cell-empty">—</td>';
+            } else {
+                var colStyle = metric === 'wait' ? heatColorWait(wWait) : heatColorCount(wCount, maxWaveCount);
+                var disp = metric === 'wait' ? fmtNum(wWait, 1) : fmtInt(wCount);
+                html += '<td class="qf-hm-cell" style="background:' + colStyle.bg + ';color:' + colStyle.fg + ';" ' +
+                    'data-hm-title="ภาพรวมโรงพยาบาล (' + escapeHtml(slotKey) + ')" ' +
+                    'data-hm-count="' + escapeHtml(String(wCount)) + '" ' +
+                    'data-hm-wait="' + escapeHtml(wWait === null ? '' : String(wWait)) + '" ' +
+                    'data-hm-svc="">' + escapeHtml(disp) + '</td>';
+            }
+        }
+        html += '<td style="background:#eff6ff;color:#0f2a5f;font-weight:800;">' + escapeHtml(fmtInt(waveTotal)) + '</td></tr>';
+
+        // Department rows
+        for (var ri = 0; ri < rows.length; ri++) {
+            var row = rows[ri];
+            var rowCells = row.cells || {};
+            var depLabel = (row.depcode ? (row.depcode + ' ') : '') + (row.department || '');
+            html += '<tr>' +
+                '<td class="qf-hm-sticky-col" title="' + escapeHtml(depLabel) + '"><strong>' +
+                escapeHtml(row.depcode || '') + '</strong> ' + escapeHtml(row.department || '') + '</td>';
+
+            for (var cj = 0; cj < slots.length; cj++) {
+                var sk = slots[cj];
+                var cell = rowCells[sk] || null;
+                var cnt = cell ? (toNum(cell.count) || 0) : 0;
+                var waitM = cell ? toNum(cell.avg_wait_min) : null;
+                var svcM = cell ? toNum(cell.avg_service_min) : null;
+
+                if (cnt <= 0) {
+                    html += '<td class="qf-hm-cell qf-hm-cell-empty">—</td>';
+                } else {
+                    var sty = metric === 'wait' ? heatColorWait(waitM) : heatColorCount(cnt, maxDeptCount);
+                    var txt = metric === 'wait' ? fmtNum(waitM, 1) : fmtInt(cnt);
+                    html += '<td class="qf-hm-cell" style="background:' + sty.bg + ';color:' + sty.fg + ';" ' +
+                        'data-hm-title="' + escapeHtml(depLabel + ' (' + sk + ')') + '" ' +
+                        'data-hm-count="' + escapeHtml(String(cnt)) + '" ' +
+                        'data-hm-wait="' + escapeHtml(waitM === null ? '' : String(waitM)) + '" ' +
+                        'data-hm-svc="' + escapeHtml(svcM === null ? '' : String(svcM)) + '">' +
+                        escapeHtml(txt) + '</td>';
+                }
+            }
+            html += '<td style="font-weight:700;color:#334155;">' + escapeHtml(fmtInt(row.total_events)) +
+                (row.peak_slot ? (' <span style="font-size:10.5px;color:#1d4ed8;">(' + escapeHtml(row.peak_slot) + ')</span>') : '') +
+                '</td></tr>';
+        }
+
+        html += '</tbody></table>';
+        wrap.innerHTML = html;
+
+        // Bind hover tooltip via delegation
+        var tooltipEl = document.getElementById('qfTooltip');
+        if (!tooltipEl) return;
+
+        wrap.onmousemove = function (ev) {
+            var td = ev.target.closest('td[data-hm-title]');
+            if (!td) {
+                tooltipEl.classList.remove('is-show');
+                return;
+            }
+            var tTitle = td.getAttribute('data-hm-title');
+            var tCount = td.getAttribute('data-hm-count');
+            var tWait = td.getAttribute('data-hm-wait');
+            var tSvc = td.getAttribute('data-hm-svc');
+
+            var tipHtml = '<div class="qf-tooltip-title">' + escapeHtml(tTitle) + '</div>' +
+                '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">จำนวนผู้รับบริการ</span><span class="qf-tooltip-val">' + escapeHtml(fmtInt(tCount)) + ' คน</span></div>' +
+                '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">เวลารอคอยเฉลี่ย</span><span class="qf-tooltip-val">' + escapeHtml(tWait !== '' ? fmtMin(tWait) : '—') + '</span></div>';
+            if (tSvc !== '') {
+                tipHtml += '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">เวลาให้บริการเฉลี่ย</span><span class="qf-tooltip-val">' + escapeHtml(fmtMin(tSvc)) + '</span></div>';
+            }
+            tooltipEl.innerHTML = tipHtml;
+            tooltipEl.classList.add('is-show');
+
+            var pad = 14;
+            var rect = tooltipEl.getBoundingClientRect();
+            var left = ev.clientX + pad;
+            var top = ev.clientY + pad;
+            if (left + rect.width > window.innerWidth - 10) left = ev.clientX - rect.width - pad;
+            if (top + rect.height > window.innerHeight - 10) top = ev.clientY - rect.height - pad;
+            tooltipEl.style.left = Math.max(8, left) + 'px';
+            tooltipEl.style.top = Math.max(8, top) + 'px';
+        };
+
+        wrap.onmouseleave = function () {
+            tooltipEl.classList.remove('is-show');
+        };
+    }
+
+    /* ================= 6. Full Department Summary Table (Vanilla JS) ================= */
+
+    function renderDepartmentsTable(departments) {
+        var tbody = document.getElementById('qfDeptTableBody');
+        var countEl = document.getElementById('qfDeptTableCount');
+        if (!tbody) return;
+
+        var list = (Array.isArray(departments) ? departments : []).slice();
+        var q = state.deptSearch.trim().toLowerCase();
+
+        if (state.deptGroup !== 'all') {
+            list = list.filter(function (d) {
+                if (state.deptGroup === 'fin_rx') {
+                    return d.group === 'finance' || d.group === 'pharmacy';
+                }
+                return d.group === state.deptGroup;
+            });
+        }
+
+        if (q) {
+            list = list.filter(function (d) {
+                var hay = ((d.depcode || '') + ' ' + (d.department || '') + ' ' + (d.group_label || '')).toLowerCase();
+                return hay.indexOf(q) !== -1;
+            });
+        }
+
+        var key = state.deptSortKey;
+        var dir = state.deptSortDir === 'asc' ? 1 : -1;
+        list.sort(function (a, b) {
+            var va = a[key];
+            var vb = b[key];
+            if (key === 'depcode' || key === 'department' || key === 'group_label' || key === 'peak_slot') {
+                return String(va || '').localeCompare(String(vb || ''), 'th') * dir;
+            }
+            return ((toNum(va) || 0) - (toNum(vb) || 0)) * dir;
+        });
+
+        if (countEl) {
+            countEl.textContent = 'แสดง ' + fmtInt(list.length) + ' แผนก/จุดบริการ';
+        }
+
+        // Update sort header indicators
+        var ths = document.querySelectorAll('#qfDeptTable thead th.qf-sortable');
+        for (var h = 0; h < ths.length; h++) {
+            var k = ths[h].getAttribute('data-sort');
+            ths[h].classList.toggle('is-asc', k === key && state.deptSortDir === 'asc');
+            ths[h].classList.toggle('is-desc', k === key && state.deptSortDir === 'desc');
+        }
+
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="qf-empty-row">ไม่พบแผนกที่ตรงกับเงื่อนไขการค้นหา</td></tr>';
+            return;
+        }
+
+        var html = '';
+        for (var i = 0; i < list.length; i++) {
+            var d = list[i];
+            html += '<tr>' +
+                '<td><strong>' + escapeHtml(d.depcode || '—') + '</strong></td>' +
+                '<td>' +
+                    '<div style="font-weight:700;color:#0f2a5f;">' + escapeHtml(d.department || '—') + '</div>' +
+                    '<span class="qf-sub-metric">' + escapeHtml(d.group_label || d.group || '') + '</span>' +
+                '</td>' +
+                '<td class="is-right"><strong>' + escapeHtml(fmtInt(d.visit_count)) + '</strong>' +
+                    '<span class="qf-sub-metric">' + escapeHtml(fmtInt(d.event_count)) + ' รายการ</span></td>' +
+                '<td class="is-right"><strong>' + escapeHtml(fmtNum(d.avg_wait_in_min, 1)) + '</strong>' +
+                    '<span class="qf-sub-metric">Med ' + escapeHtml(fmtNum(d.median_wait_in_min, 1)) + ' | P90 ' + escapeHtml(fmtNum(d.p90_wait_in_min, 1)) + '</span></td>' +
+                '<td class="is-right"><strong>' + escapeHtml(fmtNum(d.avg_service_min, 1)) + '</strong>' +
+                    '<span class="qf-sub-metric">Med ' + escapeHtml(fmtNum(d.median_service_min, 1)) + ' | P90 ' + escapeHtml(fmtNum(d.p90_service_min, 1)) + '</span></td>' +
+                '<td class="is-right"><strong>' + escapeHtml(fmtNum(d.avg_total_visit_min, 1)) + '</strong>' +
+                    '<span class="qf-sub-metric">Med ' + escapeHtml(fmtNum(d.median_total_visit_min, 1)) + ' | P90 ' + escapeHtml(fmtNum(d.p90_total_visit_min, 1)) + '</span></td>' +
+                '<td class="is-center">' + escapeHtml(d.peak_slot || '—') +
+                    (d.peak_count ? '<span class="qf-sub-metric">' + escapeHtml(fmtInt(d.peak_count)) + ' คน</span>' : '') + '</td>' +
+                '<td class="is-center">' + severityBadgeHtml(d.severity) + '</td>' +
+                '<td class="is-center">' +
+                    '<button type="button" class="qf-btn qf-btn-ghost qf-btn-sm qf-dept-drill-btn" data-depcode="' + escapeHtml(d.depcode || '') + '">' +
+                        '<i class="fas fa-search"></i> ดู Visit' +
+                    '</button>' +
+                '</td>' +
+            '</tr>';
+        }
+        tbody.innerHTML = html;
+    }
+
+    /* ================= 7. PDPA-Safe Individual Visit Drill-Down ================= */
+
+    function loadVisitsTable() {
+        var tbody = document.getElementById('qfVisitsTableBody');
+        if (!tbody) return;
+
+        var mainFilters = collectMainFilters();
+        var params = {
+            start_date: mainFilters.start_date,
+            end_date: mainFilters.end_date,
+            time_window: mainFilters.time_window,
+            day_type: mainFilters.day_type,
+            visit_group: mainFilters.visit_group,
+            lab_filter: mainFilters.lab_filter,
+            include_outliers: mainFilters.include_outliers,
+            depcode: state.visits.depcode || 'all',
+            search: state.visits.search || '',
+            min_wait: state.visits.minWait || '',
+            sort: state.visits.sort || 'total_desc',
+            page: state.visits.page,
+            per_page: state.visits.perPage
+        };
+
+        if (state.visitsAbort) {
+            state.visitsAbort.abort();
+        }
+        state.visitsAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+        tbody.innerHTML = '<tr><td colspan="16" class="qf-empty-row"><i class="fas fa-spinner fa-spin"></i> กำลังโหลดรายการ Visit...</td></tr>';
+
+        var url = (CONFIG.visitsUrl || '/queue-flow/visits') + '?' + buildQueryString(params);
+
+        fetch(url, {
+            method: 'GET',
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            signal: state.visitsAbort ? state.visitsAbort.signal : undefined
+        })
+            .then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (body) {
+                    if (!res.ok || body.ok === false) {
+                        throw new Error(body.message || 'ไม่สามารถโหลดข้อมูลราย Visit ได้');
+                    }
+                    return body;
+                });
+            })
+            .then(function (data) {
+                state.visits.page = toNum(data.page) || 1;
+                state.visits.total = toNum(data.total) || 0;
+                state.visits.lastPage = Math.max(1, toNum(data.last_page) || 1);
+                renderVisitsRows(data.items || []);
+                renderVisitsPagination();
+            })
+            .catch(function (err) {
+                if (err && err.name === 'AbortError') return;
+                tbody.innerHTML = '<tr><td colspan="16" class="qf-empty-row" style="color:#991b1b;">' +
+                    escapeHtml(err && err.message ? err.message : 'เกิดข้อผิดพลาดในการโหลดข้อมูลราย Visit') + '</td></tr>';
+            });
+    }
+
+    function renderVisitsRows(items) {
+        var tbody = document.getElementById('qfVisitsTableBody');
+        if (!tbody) return;
+
+        if (!Array.isArray(items) || items.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="16" class="qf-empty-row">ไม่พบรายการ Visit ที่ตรงกับเงื่อนไข</td></tr>';
+            return;
+        }
+
+        var html = '';
+        for (var i = 0; i < items.length; i++) {
+            var v = items[i];
+            var timeSpan = (v.open_time || '—') + ' – ' + (v.last_time || '—');
+            var labTag = v.has_lab ? ' <i class="fas fa-flask" title="มีแลป" style="color:#7c3aed;font-size:11px;"></i>' : '';
+            html += '<tr class="is-clickable" data-vn="' + escapeHtml(v.vn || '') + '">' +
+                '<td>' + escapeHtml(v.vstdate_th || v.vstdate || '—') + '</td>' +
+                '<td class="is-center"><strong>' + escapeHtml(v.oqueue !== null && v.oqueue !== undefined ? v.oqueue : '—') + '</strong></td>' +
+                '<td class="qf-num">' + escapeHtml(v.vn || '—') + labTag + '</td>' +
+                '<td class="qf-num" style="white-space:nowrap;">' + escapeHtml(timeSpan) + '</td>' +
+                '<td><div style="font-weight:700;">' + escapeHtml(v.main_department || v.main_dep || '—') + '</div>' +
+                    '<span class="qf-sub-metric">' + escapeHtml(v.visit_type || '') + '</span></td>' +
+                '<td><div class="qf-path-cell" title="' + escapeHtml(v.path_summary || '') + '">' + escapeHtml(v.path_summary || '—') + '</div></td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.wait_open_to_screen_min, 1)) + '</td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.service_screen_min, 1)) + '</td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.wait_to_doctor_min, 1)) + '</td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.lab_total_min, 1)) + '</td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.service_doctor_min, 1)) + '</td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.post_doctor_min, 1)) + '</td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.wait_finance_min, 1)) + '</td>' +
+                '<td class="is-right">' + escapeHtml(fmtNum(v.wait_rx_min, 1)) + '</td>' +
+                '<td class="is-right">' + severityBadgeHtml(v.severity, fmtNum(v.total_min, 1) + ' น.') + '</td>' +
+                '<td class="is-center">' +
+                    '<button type="button" class="qf-btn qf-btn-ghost qf-btn-sm qf-open-timeline-btn" data-vn="' + escapeHtml(v.vn || '') + '">' +
+                        '<i class="fas fa-stream"></i> ดู Timeline' +
+                    '</button>' +
+                '</td>' +
+            '</tr>';
+        }
+        tbody.innerHTML = html;
+    }
+
+    function renderVisitsPagination() {
+        var infoEl = document.getElementById('qfVisitsPageInfo');
+        var prevBtn = document.getElementById('qfVisitsPrevBtn');
+        var nextBtn = document.getElementById('qfVisitsNextBtn');
+        var pageNumEl = document.getElementById('qfVisitsPageNum');
+
+        var startIdx = state.visits.total === 0 ? 0 : ((state.visits.page - 1) * state.visits.perPage + 1);
+        var endIdx = Math.min(state.visits.total, state.visits.page * state.visits.perPage);
+
+        if (infoEl) {
+            infoEl.textContent = 'แสดง ' + fmtInt(startIdx) + ' – ' + fmtInt(endIdx) + ' จากทั้งหมด ' + fmtInt(state.visits.total) + ' Visit';
+        }
+        if (pageNumEl) {
+            pageNumEl.textContent = 'หน้า ' + state.visits.page + ' / ' + state.visits.lastPage;
+        }
+        if (prevBtn) prevBtn.disabled = state.visits.page <= 1;
+        if (nextBtn) nextBtn.disabled = state.visits.page >= state.visits.lastPage;
+    }
+
+    /* ================= 8. Visit Timeline Modal ================= */
+
+    function openVisitTimelineModal(vn) {
+        if (!vn) return;
+        var backdrop = document.getElementById('qfTimelineModal');
+        var titleEl = document.getElementById('qfModalTitle');
+        var subEl = document.getElementById('qfModalSub');
+        var bodyEl = document.getElementById('qfModalBody');
+        if (!backdrop || !bodyEl) return;
+
+        titleEl.textContent = 'ไทม์ไลน์เส้นทางรับบริการ (VN: ' + vn + ')';
+        subEl.textContent = 'กำลังโหลดรายละเอียดขั้นตอนจากระบบ...';
+        bodyEl.innerHTML = '<div style="text-align:center;padding:36px;color:#64748b;"><i class="fas fa-spinner fa-spin fa-2x"></i><div style="margin-top:10px;">กำลังดึงข้อมูลไทม์ไลน์...</div></div>';
+        backdrop.classList.add('is-open');
+
+        if (state.timelineAbort) {
+            state.timelineAbort.abort();
+        }
+        state.timelineAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+        var base = (CONFIG.visitDetailBaseUrl || '/queue-flow/visits').replace(/\/+$/, '');
+        var url = base + '/' + encodeURIComponent(vn);
+
+        fetch(url, {
+            method: 'GET',
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            signal: state.timelineAbort ? state.timelineAbort.signal : undefined
+        })
+            .then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (body) {
+                    if (!res.ok || body.ok === false) {
+                        throw new Error(body.message || 'ไม่สามารถโหลดข้อมูลไทม์ไลน์ได้');
+                    }
+                    return body;
+                });
+            })
+            .then(function (data) {
+                renderTimelineModalContent(data);
+            })
+            .catch(function (err) {
+                if (err && err.name === 'AbortError') return;
+                subEl.textContent = 'ไม่สามารถโหลดข้อมูลได้';
+                bodyEl.innerHTML = '<div class="qf-banner qf-banner-error is-show"><i class="fas fa-exclamation-triangle"></i> ' +
+                    escapeHtml(err && err.message ? err.message : 'เกิดข้อผิดพลาดในการโหลดข้อมูล') + '</div>';
+            });
+    }
+
+    function renderTimelineModalContent(data) {
+        var visit = data.visit || {};
+        var steps = Array.isArray(data.steps) ? data.steps : [];
+        var labs = Array.isArray(data.labs) ? data.labs : [];
+
+        setElText('qfModalTitle', 'ไทม์ไลน์รับบริการ • คิว ' + (visit.oqueue !== null && visit.oqueue !== undefined ? visit.oqueue : '—') + ' (VN: ' + (visit.vn || '—') + ')');
+        setElText('qfModalSub', (visit.vstdate_th || '') + ' • เปิด Visit ' + (visit.open_time || '—') + ' • แผนกหลัก: ' + (visit.main_department || '—'));
+
+        var bodyEl = document.getElementById('qfModalBody');
+        if (!bodyEl) return;
+
+        var html = '<div class="qf-tl-summary">' +
+            '<div class="qf-tl-meta-item">วันที่: <strong>' + escapeHtml(visit.vstdate_th || '—') + '</strong></div>' +
+            '<div class="qf-tl-meta-item">เลขคิว: <strong>' + escapeHtml(visit.oqueue !== null && visit.oqueue !== undefined ? visit.oqueue : '—') + '</strong></div>' +
+            '<div class="qf-tl-meta-item">เปิด Visit: <strong>' + escapeHtml(visit.open_time || '—') + '</strong></div>' +
+            '<div class="qf-tl-meta-item">เวลารวมทั้งระบบ: <strong>' + escapeHtml(fmtMin(visit.total_min)) + '</strong></div>' +
+            '<div class="qf-tl-meta-item">ผลแลป: <strong>' + (visit.has_lab ? 'มีรายการแลป' : 'ไม่มีแลป') + '</strong></div>' +
+        '</div>';
+
+        if (steps.length === 0) {
+            html += '<div class="qf-empty-row">ไม่พบข้อมูลบันทึกขั้นตอน (ovst_service_time) ของ Visit นี้</div>';
+        } else {
+            html += '<div class="qf-timeline">';
+            for (var i = 0; i < steps.length; i++) {
+                var st = steps[i];
+                var waitBefore = toNum(st.wait_before_min);
+                if (waitBefore !== null && waitBefore > 0) {
+                    var waitSev = st.wait_severity || 'neutral';
+                    var badgeCls = waitSev === 'critical' ? 'qf-badge-critical' : (waitSev === 'warn' ? 'qf-badge-warn' : 'qf-badge-ok');
+                    html += '<div class="qf-tl-wait-gap ' + badgeCls + '">' +
+                        '<i class="fas fa-hourglass-half"></i> รอระหว่างจุด ' + escapeHtml(fmtNum(waitBefore, 1)) + ' นาที' +
+                    '</div>';
+                }
+
+                var timeRange = (st.begin_time || '—') + (st.end_time ? (' – ' + st.end_time) : '');
+                html += '<div class="qf-tl-step">' +
+                    '<span class="qf-tl-step-dot"></span>' +
+                    '<div class="qf-tl-step-head">' +
+                        '<div class="qf-tl-step-title">' +
+                            escapeHtml(String(st.step || (i + 1)) + '. ' + (st.department || st.depcode || 'จุดบริการ')) +
+                            (st.depcode ? ' <span class="qf-mm-code-pill">' + escapeHtml(st.depcode) + '</span>' : '') +
+                        '</div>' +
+                        '<div class="qf-tl-step-time">' + escapeHtml(timeRange) + '</div>' +
+                    '</div>' +
+                    '<div class="qf-tl-step-sub">' +
+                        '<span><i class="fas fa-tag"></i> ' + escapeHtml(st.type_label || st.type_code || st.source || '—') + '</span>' +
+                        '<span><i class="fas fa-stopwatch"></i> เวลาให้บริการจริง: <strong>' + escapeHtml(fmtMin(st.service_min)) + '</strong></span>' +
+                    '</div>' +
+                '</div>';
+            }
+            html += '</div>';
+        }
+
+        // Lab turnaround visual progress bars
+        if (labs.length > 0) {
+            html += '<div class="qf-tl-lab-box">' +
+                '<div class="qf-tl-lab-title"><i class="fas fa-flask"></i> รายละเอียดระยะเวลาห้องปฏิบัติการ (Lab Order → Receive → Report)</div>';
+            for (var l = 0; l < labs.length; l++) {
+                var lb = labs[l];
+                var wr = Math.max(0, toNum(lb.wait_receive_min) || 0);
+                var pr = Math.max(0, toNum(lb.process_report_min) || 0);
+                var tot = Math.max(0.1, toNum(lb.total_min) || (wr + pr));
+                var wrPct = Math.min(100, (wr / tot) * 100);
+                var prPct = Math.min(100 - wrPct, (pr / tot) * 100);
+
+                html += '<div class="qf-lab-bar-item">' +
+                    '<div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:700;color:#0f2a5f;">' +
+                        '<span>ใบสั่งแลป #' + (l + 1) + '</span>' +
+                        '<span>รวม ' + escapeHtml(fmtMin(lb.total_min)) + '</span>' +
+                    '</div>' +
+                    '<div class="qf-lab-track">' +
+                        '<div class="qf-lab-seg-wait" style="width:' + wrPct.toFixed(1) + '%;" title="รอรับสิ่งส่งตรวจ: ' + escapeHtml(fmtMin(wr)) + '"></div>' +
+                        '<div class="qf-lab-seg-proc" style="width:' + prPct.toFixed(1) + '%;" title="วิเคราะห์จนรายงานผล: ' + escapeHtml(fmtMin(pr)) + '"></div>' +
+                    '</div>' +
+                    '<div class="qf-lab-times">' +
+                        '<span>สั่ง: <strong>' + escapeHtml(lb.order_time || '—') + '</strong></span>' +
+                        '<span>รับสิ่งส่งตรวจ: <strong>' + escapeHtml(lb.receive_time || '—') + '</strong> (' + escapeHtml(fmtNum(lb.wait_receive_min, 1)) + ' น.)</span>' +
+                        '<span>รายงานผล: <strong>' + escapeHtml(lb.report_time || '—') + '</strong> (' + escapeHtml(fmtNum(lb.process_report_min, 1)) + ' น.)</span>' +
+                    '</div>' +
+                '</div>';
+            }
+            html += '</div>';
+        }
+
+        bodyEl.innerHTML = html;
+    }
+
+    function closeVisitTimelineModal() {
+        var backdrop = document.getElementById('qfTimelineModal');
+        if (backdrop) backdrop.classList.remove('is-open');
+    }
+
+    /* ================= Fullscreen Helper ================= */
+
+    function toggleMindMapFullscreen() {
+        var card = document.getElementById('qfMindMapCard');
+        var btn = document.getElementById('qfMmFullscreenBtn');
+        if (!card) return;
+
+        var willExpand = !card.classList.contains('is-fullscreen');
+        card.classList.toggle('is-fullscreen', willExpand);
+        document.body.style.overflow = willExpand ? 'hidden' : '';
+
+        if (btn) {
+            btn.innerHTML = willExpand
+                ? '<i class="fas fa-compress"></i> ออกจากเต็มจอ'
+                : '<i class="fas fa-expand"></i> ขยายเต็มจอ';
+        }
+
+        if (state.mindmap) {
+            setTimeout(function () {
+                state.mindmap.fitToView();
+            }, 60);
+        }
+    }
+
+    /* ================= Event Binding ================= */
+
+    function bindEvents() {
+        // Quick date presets
+        var presetBtns = document.querySelectorAll('.qf-preset-btn');
+        for (var i = 0; i < presetBtns.length; i++) {
+            presetBtns[i].addEventListener('click', function () {
+                applyDatePreset(this.getAttribute('data-preset'));
+            });
+        }
+
+        // Date inputs manual change clears preset highlight & reloads
+        ['qfStartDate', 'qfEndDate'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('change', function () {
+                setActivePresetBtn(null);
+                loadAllData(true);
+            });
+        });
+
+        // Main filter dropdowns & outlier switch
+        ['qfTimeWindow', 'qfDayType', 'qfVisitGroup', 'qfLabFilter', 'qfDepcode', 'qfIncludeOutliers'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('change', function () {
+                loadAllData(true);
+            });
+        });
+
+        // Refresh button (bypass backend cache with refresh=1)
+        var btnRefresh = document.getElementById('qfBtnRefresh');
+        if (btnRefresh) {
+            btnRefresh.addEventListener('click', function () {
+                loadAllData(false, true);
+            });
+        }
+
+        // Excel Export button
+        var btnExport = document.getElementById('qfBtnExport');
+        if (btnExport) {
+            btnExport.addEventListener('click', function () {
+                var filters = collectMainFilters();
+                var url = (CONFIG.exportUrl || '/queue-flow/export') + '?' + buildQueryString(filters);
+                window.location.href = url;
+            });
+        }
+
+        // Mind-Map Toolbar Controls
+        var mmMetricBtns = document.querySelectorAll('[data-mm-metric]');
+        for (var m = 0; m < mmMetricBtns.length; m++) {
+            mmMetricBtns[m].addEventListener('click', function () {
+                var mode = this.getAttribute('data-mm-metric');
+                for (var k = 0; k < mmMetricBtns.length; k++) {
+                    mmMetricBtns[k].classList.toggle('is-active', mmMetricBtns[k] === this);
+                }
+                if (state.mindmap) state.mindmap.setMetricMode(mode);
+            });
+        }
+
+        var mmSearch = document.getElementById('qfMmSearch');
+        if (mmSearch) {
+            mmSearch.addEventListener('input', function () {
+                if (state.mindmap) state.mindmap.highlightSearch(this.value);
+            });
+        }
+
+        var zoomInBtn = document.getElementById('qfZoomInBtn');
+        var zoomOutBtn = document.getElementById('qfZoomOutBtn');
+        var zoomResetBtn = document.getElementById('qfZoomPct');
+        var fitBtn = document.getElementById('qfMmFitBtn');
+        var fsBtn = document.getElementById('qfMmFullscreenBtn');
+
+        if (zoomInBtn) zoomInBtn.addEventListener('click', function () { if (state.mindmap) state.mindmap.zoomIn(); });
+        if (zoomOutBtn) zoomOutBtn.addEventListener('click', function () { if (state.mindmap) state.mindmap.zoomOut(); });
+        if (zoomResetBtn) zoomResetBtn.addEventListener('click', function () { if (state.mindmap) state.mindmap.resetZoom(); });
+        if (fitBtn) fitBtn.addEventListener('click', function () { if (state.mindmap) state.mindmap.fitToView(); });
+        if (fsBtn) fsBtn.addEventListener('click', toggleMindMapFullscreen);
+
+        var inspClose = document.getElementById('qfInspectorClose');
+        if (inspClose) {
+            inspClose.addEventListener('click', function () {
+                if (state.mindmap) state.mindmap.clearSelection();
+                closeInspectorDrawer();
+            });
+        }
+
+        // Stage Category Filter Tabs
+        var stageBtns = document.querySelectorAll('[data-stage-cat]');
+        for (var s = 0; s < stageBtns.length; s++) {
+            stageBtns[s].addEventListener('click', function () {
+                state.stageCategory = this.getAttribute('data-stage-cat');
+                for (var k = 0; k < stageBtns.length; k++) {
+                    stageBtns[k].classList.toggle('is-active', stageBtns[k] === this);
+                }
+                if (state.report) renderStagesGrid(state.report.stages || []);
+            });
+        }
+
+        // Heatmap Resolution Toggle (60 / 30 -> reloads API)
+        var resBtns = document.querySelectorAll('[data-hm-bucket]');
+        for (var r = 0; r < resBtns.length; r++) {
+            resBtns[r].addEventListener('click', function () {
+                var val = Number(this.getAttribute('data-hm-bucket')) === 30 ? 30 : 60;
+                if (state.bucketMinutes === val) return;
+                state.bucketMinutes = val;
+                for (var k = 0; k < resBtns.length; k++) {
+                    resBtns[k].classList.toggle('is-active', resBtns[k] === this);
+                }
+                loadAllData(false);
+            });
+        }
+
+        // Heatmap Metric Toggle (count / wait -> instant re-render)
+        var hmMetricBtns = document.querySelectorAll('[data-hm-metric]');
+        for (var hm = 0; hm < hmMetricBtns.length; hm++) {
+            hmMetricBtns[hm].addEventListener('click', function () {
+                state.heatmapMetric = this.getAttribute('data-hm-metric');
+                for (var k = 0; k < hmMetricBtns.length; k++) {
+                    hmMetricBtns[k].classList.toggle('is-active', hmMetricBtns[k] === this);
+                }
+                if (state.report) renderHeatmap(state.report.density || {});
+            });
+        }
+
+        // Department Table Controls
+        var deptSearchEl = document.getElementById('qfDeptSearch');
+        if (deptSearchEl) {
+            deptSearchEl.addEventListener('input', function () {
+                state.deptSearch = this.value;
+                if (state.report) renderDepartmentsTable(state.report.departments || []);
+            });
+        }
+
+        var deptGroupBtns = document.querySelectorAll('[data-dept-group]');
+        for (var dg = 0; dg < deptGroupBtns.length; dg++) {
+            deptGroupBtns[dg].addEventListener('click', function () {
+                state.deptGroup = this.getAttribute('data-dept-group');
+                for (var k = 0; k < deptGroupBtns.length; k++) {
+                    deptGroupBtns[k].classList.toggle('is-active', deptGroupBtns[k] === this);
+                }
+                if (state.report) renderDepartmentsTable(state.report.departments || []);
+            });
+        }
+
+        var sortHeaders = document.querySelectorAll('#qfDeptTable thead th.qf-sortable');
+        for (var sh = 0; sh < sortHeaders.length; sh++) {
+            sortHeaders[sh].addEventListener('click', function () {
+                var key = this.getAttribute('data-sort');
+                if (state.deptSortKey === key) {
+                    state.deptSortDir = state.deptSortDir === 'asc' ? 'desc' : 'asc';
+                } else {
+                    state.deptSortKey = key;
+                    state.deptSortDir = (key === 'depcode' || key === 'department') ? 'asc' : 'desc';
+                }
+                if (state.report) renderDepartmentsTable(state.report.departments || []);
+            });
+        }
+
+        var deptTbody = document.getElementById('qfDeptTableBody');
+        if (deptTbody) {
+            deptTbody.addEventListener('click', function (ev) {
+                var btn = ev.target.closest('.qf-dept-drill-btn');
+                if (!btn) return;
+                drillDownToDepartment(btn.getAttribute('data-depcode') || 'all');
+            });
+        }
+
+        // Visit Drill-Down Controls
+        var visitSearchEl = document.getElementById('qfVisitSearch');
+        if (visitSearchEl) {
+            visitSearchEl.addEventListener('input', function () {
+                var val = this.value.trim();
+                clearTimeout(state.searchTimer);
+                state.searchTimer = setTimeout(function () {
+                    state.visits.search = val;
+                    state.visits.page = 1;
+                    loadVisitsTable();
+                }, 320);
+            });
+        }
+
+        var visitDepEl = document.getElementById('qfVisitDepFilter');
+        if (visitDepEl) {
+            visitDepEl.addEventListener('change', function () {
+                state.visits.depcode = this.value;
+                state.visits.page = 1;
+                loadVisitsTable();
+            });
+        }
+
+        var visitMinWaitEl = document.getElementById('qfVisitMinWait');
+        if (visitMinWaitEl) {
+            visitMinWaitEl.addEventListener('change', function () {
+                state.visits.minWait = this.value;
+                state.visits.page = 1;
+                loadVisitsTable();
+            });
+        }
+
+        var visitSortEl = document.getElementById('qfVisitSort');
+        if (visitSortEl) {
+            visitSortEl.addEventListener('change', function () {
+                state.visits.sort = this.value;
+                state.visits.page = 1;
+                loadVisitsTable();
+            });
+        }
+
+        var prevBtn = document.getElementById('qfVisitsPrevBtn');
+        var nextBtn = document.getElementById('qfVisitsNextBtn');
+        if (prevBtn) {
+            prevBtn.addEventListener('click', function () {
+                if (state.visits.page > 1) {
+                    state.visits.page -= 1;
+                    loadVisitsTable();
+                }
+            });
+        }
+        if (nextBtn) {
+            nextBtn.addEventListener('click', function () {
+                if (state.visits.page < state.visits.lastPage) {
+                    state.visits.page += 1;
+                    loadVisitsTable();
+                }
+            });
+        }
+
+        // Click on Visit row or Timeline button
+        var visitsTbody = document.getElementById('qfVisitsTableBody');
+        if (visitsTbody) {
+            visitsTbody.addEventListener('click', function (ev) {
+                var btn = ev.target.closest('.qf-open-timeline-btn');
+                var row = ev.target.closest('tr[data-vn]');
+                var vn = btn ? btn.getAttribute('data-vn') : (row ? row.getAttribute('data-vn') : '');
+                if (vn) openVisitTimelineModal(vn);
+            });
+        }
+
+        // Modal Close Handlers
+        var modalCloseBtn = document.getElementById('qfModalCloseBtn');
+        var modalBackdrop = document.getElementById('qfTimelineModal');
+        if (modalCloseBtn) modalCloseBtn.addEventListener('click', closeVisitTimelineModal);
+        if (modalBackdrop) {
+            modalBackdrop.addEventListener('click', function (ev) {
+                if (ev.target === modalBackdrop) closeVisitTimelineModal();
+            });
+        }
+
+        document.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape') {
+                if (modalBackdrop && modalBackdrop.classList.contains('is-open')) {
+                    closeVisitTimelineModal();
+                } else {
+                    var mmCard = document.getElementById('qfMindMapCard');
+                    if (mmCard && mmCard.classList.contains('is-fullscreen')) {
+                        toggleMindMapFullscreen();
+                    }
+                }
+            }
+        });
+    }
+
+    /* ================= Boot ================= */
+
+    document.addEventListener('DOMContentLoaded', function () {
+        // Wait a microtask so global ThaiDatePicker initializes cleanly
+        setTimeout(function () {
+            if (CONFIG.startDate) setDateValue('qfStartDate', CONFIG.startDate);
+            if (CONFIG.endDate) setDateValue('qfEndDate', CONFIG.endDate);
+            hydrateFromUrl();
+            initMindMap();
+            bindEvents();
+            loadAllData(true);
+        }, 60);
+    });
+})(window, document);

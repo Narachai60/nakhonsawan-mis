@@ -1,0 +1,527 @@
+@extends('layouts.app')
+
+@section('content')
+@php
+    $qfDefaultEnd = $endDate ?? now()->toDateString();
+    $qfDefaultStart = $startDate ?? now()->subDays(6)->toDateString();
+    $qfSla = $sla ?? [
+        'wait_between_points' => ['ok' => 15, 'warn' => 30],
+        'lab_turnaround' => ['ok' => 45, 'warn' => 60],
+        'total_visit' => ['ok' => 60, 'warn' => 90],
+    ];
+    $qfCssVer = file_exists(public_path('css/queue-flow.css')) ? filemtime(public_path('css/queue-flow.css')) : time();
+    $qfMmVer = file_exists(public_path('js/queue-flow-mindmap.js')) ? filemtime(public_path('js/queue-flow-mindmap.js')) : time();
+    $qfJsVer = file_exists(public_path('js/queue-flow-dashboard.js')) ? filemtime(public_path('js/queue-flow-dashboard.js')) : time();
+@endphp
+
+<link rel="stylesheet" href="{{ asset('css/queue-flow.css') }}?v={{ $qfCssVer }}">
+
+<div class="qf-page" id="qfPageRoot">
+    {{-- ===== Header ===== --}}
+    <div class="qf-header">
+        <div class="qf-header-left">
+            <div class="qf-title-row">
+                <div class="qf-title-icon"><i class="fas fa-project-diagram"></i></div>
+                <h1 class="qf-title">วิเคราะห์ระยะเวลารอคอยทั้งระบบ (Mind Map)</h1>
+            </div>
+            <p class="qf-subtitle">
+                วิเคราะห์เส้นทางผู้รับบริการเต็มระบบจาก HOSxP XE v4 (<code>ovst</code>, <code>ovst_service_time</code>, <code>lab_head</code>, <code>rcpt_print</code>)
+                ครอบคลุมเส้นทางหลักผู้ป่วยนอก ห้องปฏิบัติการ การเงิน ห้องยา และจุดบริการ One-Stop ทุกคลินิก พร้อมแผนที่ความหนาแน่นรายช่วงเวลา
+            </p>
+        </div>
+        <div class="qf-header-badges">
+            <span class="qf-chip qf-chip-pdpa">
+                <i class="fas fa-shield-alt"></i> PDPA-Safe (ไม่แสดง HN/ชื่อผู้ป่วย)
+            </span>
+            <span class="qf-chip">
+                <i class="far fa-clock"></i> <span id="qfUpdatedAtText">อัปเดตล่าสุด: กำลังโหลด...</span>
+            </span>
+        </div>
+    </div>
+
+    {{-- ===== Loading & Banners ===== --}}
+    <div class="qf-loading-bar" id="qfLoadingBar" aria-hidden="true"></div>
+
+    <div class="qf-banner qf-banner-error" id="qfErrorBanner" role="alert">
+        <i class="fas fa-exclamation-triangle"></i>
+        <span id="qfErrorText"></span>
+    </div>
+
+    <div class="qf-banner qf-banner-info" id="qfEmptyBanner" role="status">
+        <i class="fas fa-info-circle"></i>
+        <span>ไม่พบข้อมูลการรับบริการในช่วงวันที่และตัวกรองที่เลือก กรุณาปรับช่วงวันที่หรือเงื่อนไขตัวกรอง</span>
+    </div>
+
+    {{-- ===== Section A: Comprehensive Filter Bar ===== --}}
+    <section class="qf-card" aria-label="ตัวกรองข้อมูล">
+        <div class="qf-card-body">
+            <div class="qf-filter-top">
+                <div class="qf-preset-group" role="group" aria-label="ช่วงวันที่ด่วน">
+                    <span class="qf-preset-label"><i class="far fa-calendar-alt"></i> ช่วงเวลาด่วน:</span>
+                    <button type="button" class="qf-preset-btn" data-preset="today">วันนี้</button>
+                    <button type="button" class="qf-preset-btn" data-preset="yesterday">เมื่อวาน</button>
+                    <button type="button" class="qf-preset-btn is-active" data-preset="7d">7 วัน</button>
+                    <button type="button" class="qf-preset-btn" data-preset="30d">30 วัน</button>
+                    <button type="button" class="qf-preset-btn" data-preset="month">เดือนนี้</button>
+                </div>
+                <div class="qf-filter-actions">
+                    <button type="button" class="qf-btn qf-btn-primary" id="qfBtnRefresh">
+                        <i class="fas fa-sync-alt"></i> รีเฟรช
+                    </button>
+                    <button type="button" class="qf-btn qf-btn-excel" id="qfBtnExport">
+                        <i class="fas fa-file-excel"></i> ดาวน์โหลด Excel (.xlsx)
+                    </button>
+                </div>
+            </div>
+
+            <div class="qf-filter-grid">
+                <div class="qf-form-group">
+                    <label for="qfStartDate">วันที่เริ่มต้น</label>
+                    <input type="date" id="qfStartDate" class="qf-input thai-datepicker" value="{{ $qfDefaultStart }}">
+                </div>
+                <div class="qf-form-group">
+                    <label for="qfEndDate">วันที่สิ้นสุด</label>
+                    <input type="date" id="qfEndDate" class="qf-input thai-datepicker" value="{{ $qfDefaultEnd }}">
+                </div>
+                <div class="qf-form-group">
+                    <label for="qfTimeWindow">ช่วงเวลารับบริการ</label>
+                    <select id="qfTimeWindow" class="qf-select">
+                        <option value="all">ทั้งวัน (ค่าเริ่มต้น)</option>
+                        <option value="office">ในเวลาราชการ (08:30–16:30)</option>
+                        <option value="after_hours">นอกเวลาราชการ</option>
+                    </select>
+                </div>
+                <div class="qf-form-group">
+                    <label for="qfDayType">ประเภทวัน</label>
+                    <select id="qfDayType" class="qf-select">
+                        <option value="all">ทุกวัน (ค่าเริ่มต้น)</option>
+                        <option value="workday">เฉพาะวันราชการ</option>
+                        <option value="holiday">วันหยุด-เสาร์อาทิตย์</option>
+                    </select>
+                </div>
+                <div class="qf-form-group">
+                    <label for="qfVisitGroup">กลุ่มผู้ป่วย</label>
+                    <select id="qfVisitGroup" class="qf-select">
+                        <option value="all">ผู้ป่วยทั้งหมด (ค่าเริ่มต้น)</option>
+                        <option value="walk_in">Walk-in (ไม่นัด)</option>
+                        <option value="appointed">ผู้ป่วยนัด</option>
+                    </select>
+                </div>
+                <div class="qf-form-group">
+                    <label for="qfLabFilter">การตรวจทางห้องปฏิบัติการ</label>
+                    <select id="qfLabFilter" class="qf-select">
+                        <option value="all">ทั้งหมด (ค่าเริ่มต้น)</option>
+                        <option value="with_lab">เฉพาะมีแลป</option>
+                        <option value="without_lab">เฉพาะไม่มีแลป</option>
+                    </select>
+                </div>
+                <div class="qf-form-group">
+                    <label for="qfDepcode">แผนก / จุดบริการ</label>
+                    <select id="qfDepcode" class="qf-select">
+                        <option value="all">ทุกแผนก / จุดบริการ</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="qf-filter-bottom">
+                <label class="qf-switch-wrap" for="qfIncludeOutliers">
+                    <input type="checkbox" id="qfIncludeOutliers" class="qf-switch-input">
+                    <span class="qf-switch-track"></span>
+                    <span>รวมค่าค้างจอ/ผิดปกติ (&gt;12 ชม.)</span>
+                </label>
+
+                <span class="qf-chip qf-chip-outlier is-hidden" id="qfOutlierBadge">
+                    <i class="fas fa-filter"></i> ตัดเคสผิดปกติออก 0 ช่วง (0 visits)
+                </span>
+            </div>
+        </div>
+    </section>
+
+    {{-- ===== Section B: Executive KPI Strip (6 Cards) ===== --}}
+    <section class="qf-kpi-grid" aria-label="ตัวชี้วัดหลัก">
+        <article class="qf-kpi-card" style="--qf-kpi-accent:#2563eb;">
+            <div class="qf-kpi-top">
+                <span class="qf-kpi-label">จำนวน Visit ทั้งหมด</span>
+                <span class="qf-kpi-icon"><i class="fas fa-users"></i></span>
+            </div>
+            <div class="qf-kpi-value qf-num" id="qfKpiVisits">—</div>
+            <div class="qf-kpi-meta" id="qfKpiVisitsMeta">
+                <span>ผู้ป่วยไม่ซ้ำ — คน</span>
+            </div>
+        </article>
+
+        <article class="qf-kpi-card" style="--qf-kpi-accent:#0f2a5f;">
+            <div class="qf-kpi-top">
+                <span class="qf-kpi-label">เวลารวมทั้งระบบเฉลี่ย</span>
+                <span class="qf-kpi-icon" style="background:#eef2ff;color:#3730a3;"><i class="fas fa-stopwatch"></i></span>
+            </div>
+            <div class="qf-kpi-value qf-num" id="qfKpiTotalMean">—</div>
+            <div class="qf-kpi-meta" id="qfKpiTotalMeta">
+                <span>Median: — • P90: —</span>
+            </div>
+        </article>
+
+        <article class="qf-kpi-card" style="--qf-kpi-accent:#dc2626;">
+            <div class="qf-kpi-top">
+                <span class="qf-kpi-label">คอขวดอันดับ 1</span>
+                <span class="qf-kpi-icon" style="background:#fef2f2;color:#dc2626;"><i class="fas fa-exclamation-circle"></i></span>
+            </div>
+            <div class="qf-kpi-value qf-kpi-value-sm" id="qfKpiBottleneckName">—</div>
+            <div class="qf-kpi-meta" id="qfKpiBottleneckMeta">
+                <span>กำลังวิเคราะห์...</span>
+            </div>
+        </article>
+
+        <article class="qf-kpi-card" style="--qf-kpi-accent:#f59e0b;">
+            <div class="qf-kpi-top">
+                <span class="qf-kpi-label">ช่วงเวลาหนาแน่นสูงสุด</span>
+                <span class="qf-kpi-icon" style="background:#fffbeb;color:#d97706;"><i class="fas fa-fire"></i></span>
+            </div>
+            <div class="qf-kpi-value qf-num" id="qfKpiPeakSlot">—</div>
+            <div class="qf-kpi-meta" id="qfKpiPeakMeta">
+                <span>จำนวน — Visit</span>
+            </div>
+        </article>
+
+        <article class="qf-kpi-card" style="--qf-kpi-accent:#7c3aed;">
+            <div class="qf-kpi-top">
+                <span class="qf-kpi-label">รอผลแลปเฉลี่ย (Order→Report)</span>
+                <span class="qf-kpi-icon" style="background:#f5f3ff;color:#7c3aed;"><i class="fas fa-flask"></i></span>
+            </div>
+            <div class="qf-kpi-value qf-num" id="qfKpiLabAvg">—</div>
+            <div class="qf-kpi-meta" id="qfKpiLabMeta">
+                <span>รอรับ — • วิเคราะห์ — น.</span>
+            </div>
+        </article>
+
+        <article class="qf-kpi-card" style="--qf-kpi-accent:#059669;">
+            <div class="qf-kpi-top">
+                <span class="qf-kpi-label">สัดส่วนเสร็จในเกณฑ์ (≤60 น.)</span>
+                <span class="qf-kpi-icon" style="background:#ecfdf5;color:#059669;"><i class="fas fa-check-circle"></i></span>
+            </div>
+            <div class="qf-kpi-value qf-num" id="qfKpiSlaPct">—</div>
+            <div id="qfKpiSlaBarWrap"></div>
+        </article>
+    </section>
+
+    {{-- ===== Section C: Hero Interactive Mind-Map Canvas ===== --}}
+    <section class="qf-card qf-mindmap-card" id="qfMindMapCard" aria-label="แผนผัง Mind Map เส้นทางผู้ป่วย">
+        <div class="qf-card-header">
+            <div class="qf-card-title-wrap">
+                <div class="qf-card-icon"><i class="fas fa-sitemap"></i></div>
+                <div>
+                    <h2 class="qf-card-title">แผนผังเส้นทางผู้รับบริการทั้งระบบ (Interactive Queue Flow Mind-Map)</h2>
+                    <p class="qf-card-desc">แสดงการไหลของผู้ป่วยตั้งแต่เปิด Visit → ซักประวัติ → แลป/พบแพทย์ → หลังพบแพทย์ → การเงิน/ห้องยา และจุดบริการ One-Stop ทุกคลินิก</p>
+                </div>
+            </div>
+            <div class="qf-legend-group">
+                <span class="qf-legend-item"><span class="qf-dot qf-dot-ok"></span> ปกติ (≤{{ $qfSla['wait_between_points']['ok'] ?? 15 }} น.)</span>
+                <span class="qf-legend-item"><span class="qf-dot qf-dot-warn"></span> เฝ้าระวัง (≤{{ $qfSla['wait_between_points']['warn'] ?? 30 }} น.)</span>
+                <span class="qf-legend-item"><span class="qf-dot qf-dot-critical"></span> คอขวด (&gt;{{ $qfSla['wait_between_points']['warn'] ?? 30 }} น.)</span>
+            </div>
+        </div>
+
+        <div class="qf-mindmap-toolbar">
+            <div class="qf-mm-toolbar-left">
+                <div class="qf-segmented" role="group" aria-label="ค่าสถิติที่แสดงบนแผนผัง">
+                    <button type="button" class="qf-seg-btn is-active" data-mm-metric="mean">Mean (เฉลี่ย)</button>
+                    <button type="button" class="qf-seg-btn" data-mm-metric="median">Median</button>
+                    <button type="button" class="qf-seg-btn" data-mm-metric="p90">P90</button>
+                </div>
+                <div class="qf-mm-search-wrap">
+                    <i class="fas fa-search"></i>
+                    <input type="text" id="qfMmSearch" class="qf-mm-search" placeholder="ค้นหา/ไฮไลต์แผนกหรือรหัส...">
+                </div>
+            </div>
+
+            <div class="qf-mm-toolbar-right">
+                <div class="qf-zoom-group" role="group" aria-label="ควบคุมการซูม">
+                    <button type="button" class="qf-zoom-btn" id="qfZoomOutBtn" title="ซูมออก (-)"><i class="fas fa-minus"></i></button>
+                    <button type="button" class="qf-zoom-btn qf-zoom-pct" id="qfZoomPct" title="รีเซ็ต 100%">100%</button>
+                    <button type="button" class="qf-zoom-btn" id="qfZoomInBtn" title="ซูมเข้า (+)"><i class="fas fa-plus"></i></button>
+                </div>
+                <button type="button" class="qf-btn qf-btn-ghost qf-btn-sm" id="qfMmFitBtn">
+                    <i class="fas fa-compress-arrows-alt"></i> จัดกึ่งกลาง (Fit)
+                </button>
+                <button type="button" class="qf-btn qf-btn-ghost qf-btn-sm" id="qfMmFullscreenBtn">
+                    <i class="fas fa-expand"></i> ขยายเต็มจอ
+                </button>
+            </div>
+        </div>
+
+        <div class="qf-mindmap-workspace">
+            <div class="qf-mm-viewport" id="qfMindMapViewport" aria-label="พื้นที่แผนผัง Mind Map"></div>
+
+            <aside class="qf-inspector is-closed" id="qfInspector" aria-label="รายละเอียดจุดบริการหรือรอยต่อที่เลือก">
+                <div class="qf-inspector-head">
+                    <div>
+                        <h3 class="qf-inspector-title" id="qfInspectorTitle">—</h3>
+                        <p class="qf-inspector-sub" id="qfInspectorSub">—</p>
+                    </div>
+                    <button type="button" class="qf-inspector-close" id="qfInspectorClose" aria-label="ปิดหน้าต่างรายละเอียด">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="qf-inspector-body" id="qfInspectorBody"></div>
+                <div class="qf-inspector-foot" id="qfInspectorFoot"></div>
+            </aside>
+        </div>
+    </section>
+
+    {{-- ===== Section D1: 16-Stage Breakdown Strip ===== --}}
+    <section class="qf-card" aria-label="สรุประยะเวลาทั้ง 16 ขั้นตอน">
+        <div class="qf-card-header">
+            <div class="qf-card-title-wrap">
+                <div class="qf-card-icon"><i class="fas fa-tasks"></i></div>
+                <div>
+                    <h2 class="qf-card-title">รายละเอียดระยะเวลารายขั้นตอน (16 ขั้นตอนทั้งระบบ)</h2>
+                    <p class="qf-card-desc">แยกระยะเวลารอระหว่างจุด เวลาให้บริการจริง ห้องปฏิบัติการ One-Stop และเวลารวมทั้ง Visit</p>
+                </div>
+            </div>
+            <div class="qf-segmented" role="group" aria-label="กรองหมวดหมู่ขั้นตอน">
+                <button type="button" class="qf-seg-btn is-active" data-stage-cat="all">ทั้งหมด</button>
+                <button type="button" class="qf-seg-btn" data-stage-cat="wait">รอระหว่างจุด</button>
+                <button type="button" class="qf-seg-btn" data-stage-cat="service">เวลาบริการ</button>
+                <button type="button" class="qf-seg-btn" data-stage-cat="lab">ห้องแลป</button>
+                <button type="button" class="qf-seg-btn" data-stage-cat="total">รวมทั้งหมด</button>
+            </div>
+        </div>
+        <div class="qf-card-body">
+            <div class="qf-stage-grid" id="qfStagesGrid">
+                <div class="qf-empty-row" style="grid-column:1/-1;">กำลังโหลดข้อมูลขั้นตอน...</div>
+            </div>
+        </div>
+    </section>
+
+    {{-- ===== Section D2: Bottleneck & Department Comparison Charts ===== --}}
+    <section class="qf-charts-grid" aria-label="กราฟวิเคราะห์คอขวดและเปรียบเทียบแผนก">
+        <article class="qf-card">
+            <div class="qf-card-header">
+                <div class="qf-card-title-wrap">
+                    <div class="qf-card-icon" style="background:#fef2f2;color:#dc2626;"><i class="fas fa-chart-bar"></i></div>
+                    <div>
+                        <h2 class="qf-card-title">10 อันดับจุดคอขวดที่รอนานที่สุด (Top Bottlenecks)</h2>
+                        <p class="qf-card-desc">เรียงตามเวลารอเฉลี่ย (นาที) แยกสีตามระดับเกณฑ์ SLA</p>
+                    </div>
+                </div>
+            </div>
+            <div class="qf-card-body">
+                <div class="qf-chart-box">
+                    <canvas id="qfBottleneckChart"></canvas>
+                </div>
+            </div>
+        </article>
+
+        <article class="qf-card">
+            <div class="qf-card-header">
+                <div class="qf-card-title-wrap">
+                    <div class="qf-card-icon" style="background:#eef2ff;color:#4f46e5;"><i class="fas fa-layer-group"></i></div>
+                    <div>
+                        <h2 class="qf-card-title">โครงสร้างระยะเวลารับบริการแยกตามแผนก (Top 10 แผนก)</h2>
+                        <p class="qf-card-desc">เปรียบเทียบสัดส่วนเวลาแต่ละช่วง: ซักประวัติ • รอหมอ • แลป • พบหมอ • หลังพบแพทย์ • การเงิน • ห้องยา</p>
+                    </div>
+                </div>
+            </div>
+            <div class="qf-card-body">
+                <div class="qf-chart-box">
+                    <canvas id="qfDeptJourneyChart"></canvas>
+                </div>
+            </div>
+        </article>
+    </section>
+
+    {{-- ===== Section E: Time-of-Day Density Heatmap ===== --}}
+    <section class="qf-card" aria-label="แผนที่ความหนาแน่นรายช่วงเวลา">
+        <div class="qf-card-header">
+            <div class="qf-card-title-wrap">
+                <div class="qf-card-icon" style="background:#fffbeb;color:#d97706;"><i class="fas fa-th"></i></div>
+                <div>
+                    <h2 class="qf-card-title">แผนที่ความหนาแน่นและเวลารอรายช่วงเวลา (Time-of-Day Density Heatmap)</h2>
+                    <p class="qf-card-desc">แสดงคลื่นผู้ป่วยเข้าโรงพยาบาล (Arrival Wave) และความหนาแน่น/เวลารอของทุกแผนกในแต่ละช่วงเวลา</p>
+                </div>
+            </div>
+            <div class="qf-heatmap-controls">
+                <div class="qf-segmented" role="group" aria-label="ความละเอียดช่วงเวลา">
+                    <button type="button" class="qf-seg-btn is-active" data-hm-bucket="60">ราย 1 ชั่วโมง</button>
+                    <button type="button" class="qf-seg-btn" data-hm-bucket="30">ราย 30 นาที</button>
+                </div>
+                <div class="qf-segmented" role="group" aria-label="ตัวชี้วัดบนตารางสี">
+                    <button type="button" class="qf-seg-btn is-active" data-hm-metric="count">จำนวนผู้ป่วย (ความหนาแน่น)</button>
+                    <button type="button" class="qf-seg-btn" data-hm-metric="wait">เวลารอคอยเฉลี่ย (นาที)</button>
+                </div>
+            </div>
+        </div>
+        <div class="qf-card-body">
+            <div class="qf-heatmap-scroll" id="qfHeatmapContainer">
+                <div class="qf-empty-row">กำลังโหลดแผนที่ความหนาแน่น...</div>
+            </div>
+            <div class="qf-heatmap-legend">
+                <span><i class="fas fa-mouse-pointer"></i> ชี้ที่ช่องเวลาเพื่อดูจำนวนผู้ป่วย เวลารอเฉลี่ย และเวลาบริการเฉลี่ย</span>
+                <span class="qf-hm-scale">
+                    <span class="qf-hm-scale-bar" id="qfHeatmapScaleBar"></span>
+                    <span id="qfHeatmapScaleText">สเกลสี: อ่อน (ผู้ป่วยน้อย) → เข้ม (หนาแน่นสูงสุด)</span>
+                </span>
+            </div>
+        </div>
+    </section>
+
+    {{-- ===== Section F: Full Department & One-Stop Summary Table ===== --}}
+    <section class="qf-card" aria-label="ตารางสรุปรายแผนกและ One-Stop">
+        <div class="qf-card-header">
+            <div class="qf-card-title-wrap">
+                <div class="qf-card-icon"><i class="fas fa-hospital-user"></i></div>
+                <div>
+                    <h2 class="qf-card-title">ตารางสรุปรายแผนกและจุดบริการ One-Stop ทั้งหมด</h2>
+                    <p class="qf-card-desc">คลิกหัวคอลัมน์เพื่อเรียงลำดับ หรือกดปุ่ม "ดู Visit" เพื่อเจาะดูรายเคสของแผนกนั้น</p>
+                </div>
+            </div>
+            <span class="qf-chip" id="qfDeptTableCount">แสดง 0 แผนก</span>
+        </div>
+        <div class="qf-card-body">
+            <div class="qf-table-toolbar">
+                <div class="qf-table-toolbar-left">
+                    <div class="qf-segmented" role="group" aria-label="กลุ่มแผนก">
+                        <button type="button" class="qf-seg-btn is-active" data-dept-group="all">ทั้งหมด</button>
+                        <button type="button" class="qf-seg-btn" data-dept-group="main_opd">OPD หลัก</button>
+                        <button type="button" class="qf-seg-btn" data-dept-group="one_stop">One-Stop / คลินิก</button>
+                        <button type="button" class="qf-seg-btn" data-dept-group="fin_rx">การเงิน / ห้องยา</button>
+                        <button type="button" class="qf-seg-btn" data-dept-group="ancillary">สนับสนุน</button>
+                    </div>
+                </div>
+                <div class="qf-table-toolbar-right">
+                    <input type="text" id="qfDeptSearch" class="qf-input" style="width:240px;height:34px;" placeholder="ค้นหารหัส หรือชื่อแผนก...">
+                </div>
+            </div>
+
+            <div class="qf-table-wrap">
+                <table class="qf-table" id="qfDeptTable">
+                    <thead>
+                        <tr>
+                            <th class="qf-sortable" data-sort="depcode">รหัส <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="qf-sortable" data-sort="department">แผนก / จุดบริการ <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="qf-sortable is-right is-desc" data-sort="visit_count">จำนวน Visit <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="qf-sortable is-right" data-sort="avg_wait_in_min">รอเข้าจุด (น.) <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="qf-sortable is-right" data-sort="avg_service_min">เวลาบริการ (น.) <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="qf-sortable is-right" data-sort="avg_total_visit_min">รวมทั้ง Visit (น.) <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="qf-sortable is-center" data-sort="peak_slot">ช่วงพีค <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="is-center">สถานะ</th>
+                            <th class="is-center">เจาะดู</th>
+                        </tr>
+                    </thead>
+                    <tbody id="qfDeptTableBody">
+                        <tr><td colspan="9" class="qf-empty-row">กำลังโหลดข้อมูลแผนก...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    {{-- ===== Section G: PDPA-Safe Individual Visit Drill-Down ===== --}}
+    <section class="qf-card" id="qfVisitsSection" aria-label="ตารางเจาะดูราย Visit">
+        <div class="qf-card-header">
+            <div class="qf-card-title-wrap">
+                <div class="qf-card-icon" style="background:#ecfdf5;color:#059669;"><i class="fas fa-list-ol"></i></div>
+                <div>
+                    <h2 class="qf-card-title">เจาะดูราย Visit (PDPA-Safe Visit Drill-Down)</h2>
+                    <p class="qf-card-desc">แสดงเฉพาะเลขคิว (oqueue) และ VN โดยไม่แสดง HN หรือชื่อผู้ป่วย • คลิกแถวหรือปุ่ม "ดู Timeline" เพื่อตรวจสอบทุกขั้นตอน</p>
+                </div>
+            </div>
+            <span class="qf-chip qf-chip-pdpa"><i class="fas fa-user-shield"></i> ไม่มีข้อมูลส่วนบุคคล (Zero PII)</span>
+        </div>
+        <div class="qf-card-body">
+            <div class="qf-table-toolbar">
+                <div class="qf-table-toolbar-left">
+                    <input type="text" id="qfVisitSearch" class="qf-input" style="width:210px;height:36px;" placeholder="ค้นหาเลขคิว (oqueue) / VN...">
+                    <select id="qfVisitDepFilter" class="qf-select" style="width:220px;height:36px;">
+                        <option value="all">ทุกแผนก / จุดบริการ</option>
+                    </select>
+                    <input type="number" id="qfVisitMinWait" class="qf-input" style="width:155px;height:36px;" min="0" step="5" placeholder="เวลารวมขั้นต่ำ (น.)">
+                </div>
+                <div class="qf-table-toolbar-right">
+                    <select id="qfVisitSort" class="qf-select" style="width:190px;height:36px;">
+                        <option value="total_desc">เรียง: รอนานสุดก่อน</option>
+                        <option value="total_asc">เรียง: สั้นสุดก่อน</option>
+                        <option value="open_asc">เรียง: เวลาเปิด Visit (เก่า→ใหม่)</option>
+                        <option value="open_desc">เรียง: เวลาเปิด Visit (ใหม่→เก่า)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="qf-table-wrap">
+                <table class="qf-table" id="qfVisitsTable">
+                    <thead>
+                        <tr>
+                            <th>วันที่</th>
+                            <th class="is-center">คิว</th>
+                            <th>VN</th>
+                            <th>เวลาเปิด–จบ</th>
+                            <th>แผนกหลัก</th>
+                            <th>เส้นทางรับบริการ</th>
+                            <th class="is-right">รอซักประวัติ</th>
+                            <th class="is-right">ซักประวัติ</th>
+                            <th class="is-right">รอหมอ</th>
+                            <th class="is-right">แลป</th>
+                            <th class="is-right">พบหมอ</th>
+                            <th class="is-right">หลังพบแพทย์</th>
+                            <th class="is-right">การเงิน</th>
+                            <th class="is-right">รับยา</th>
+                            <th class="is-right">รวม (น.)</th>
+                            <th class="is-center">ไทม์ไลน์</th>
+                        </tr>
+                    </thead>
+                    <tbody id="qfVisitsTableBody">
+                        <tr><td colspan="16" class="qf-empty-row">กำลังโหลดรายการ Visit...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="qf-pagination">
+                <div id="qfVisitsPageInfo">แสดง 0 รายการ</div>
+                <div class="qf-page-btns">
+                    <button type="button" class="qf-btn qf-btn-ghost qf-btn-sm" id="qfVisitsPrevBtn" disabled>
+                        <i class="fas fa-chevron-left"></i> ก่อนหน้า
+                    </button>
+                    <span id="qfVisitsPageNum" style="font-weight:700;padding:0 6px;">หน้า 1 / 1</span>
+                    <button type="button" class="qf-btn qf-btn-ghost qf-btn-sm" id="qfVisitsNextBtn" disabled>
+                        ถัดไป <i class="fas fa-chevron-right"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {{-- Shared Floating Tooltip --}}
+    <div class="qf-tooltip" id="qfTooltip" role="tooltip"></div>
+
+    {{-- ===== Visit Timeline Modal ===== --}}
+    <div class="qf-modal-backdrop" id="qfTimelineModal" role="dialog" aria-modal="true" aria-labelledby="qfModalTitle">
+        <div class="qf-modal">
+            <div class="qf-modal-head">
+                <div>
+                    <h3 class="qf-modal-title" id="qfModalTitle">ไทม์ไลน์เส้นทางรับบริการ</h3>
+                    <p class="qf-modal-sub" id="qfModalSub">—</p>
+                </div>
+                <button type="button" class="qf-modal-close" id="qfModalCloseBtn" aria-label="ปิดหน้าต่าง">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="qf-modal-body" id="qfModalBody"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    window.QUEUE_FLOW_CONFIG = @json([
+        'dataUrl' => route('queue-flow.data'),
+        'visitsUrl' => route('queue-flow.visits'),
+        'visitDetailBaseUrl' => url('/queue-flow/visits'),
+        'exportUrl' => route('queue-flow.export'),
+        'startDate' => $qfDefaultStart,
+        'endDate' => $qfDefaultEnd,
+        'sla' => $qfSla,
+    ]);
+</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{{ asset('js/queue-flow-mindmap.js') }}?v={{ $qfMmVer }}"></script>
+<script src="{{ asset('js/queue-flow-dashboard.js') }}?v={{ $qfJsVer }}"></script>
+@endsection
