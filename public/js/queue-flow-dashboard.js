@@ -361,6 +361,7 @@
         }
 
         populateDepartmentSelects(data.filter_options && data.filter_options.departments ? data.filter_options.departments : []);
+        renderGoalBanner(summary);
         renderKpiStrip(summary, data.lab_detail || {});
         renderMindMapSection(data);
         renderStagesGrid(data.stages || []);
@@ -395,6 +396,128 @@
             }
             selectEl.value = exists ? prev : 'all';
         });
+    }
+
+    /* ================= 0. Hero 120-Min Target Scorecard ================= */
+
+    function renderGoalBanner(summary) {
+        var targetMin = toNum(summary.target_total_min) ||
+            (CONFIG.sla && CONFIG.sla.total_visit && (toNum(CONFIG.sla.total_visit.target) || toNum(CONFIG.sla.total_visit.warn))) ||
+            120;
+        var visitCount = toNum(summary.visit_count) || 0;
+        var totalSamples = toNum(summary.total_samples) || visitCount;
+        var avgMin = toNum(summary.avg_total_min) || 0;
+        var medMin = toNum(summary.median_total_min) || 0;
+        var p90Min = toNum(summary.p90_total_min) || 0;
+
+        var w60Pct = toNum(summary.within_60_pct) || 0;
+        var b61_90Pct = toNum(summary.band_61_90_pct);
+        var w90Pct = toNum(summary.within_90_pct) || 0;
+        if (b61_90Pct === null) b61_90Pct = Math.max(0, w90Pct - w60Pct);
+        var w120Pct = toNum(summary.within_120_pct);
+        if (w120Pct === null) w120Pct = w90Pct;
+        var b91_120Pct = toNum(summary.band_91_120_pct);
+        if (b91_120Pct === null) b91_120Pct = Math.max(0, w120Pct - w90Pct);
+        var over120Pct = toNum(summary.over_120_pct);
+        if (over120Pct === null) over120Pct = Math.max(0, 100 - w120Pct);
+
+        var w60Cnt = toNum(summary.within_60_count) || 0;
+        var b61_90Cnt = toNum(summary.band_61_90_count) || 0;
+        var b91_120Cnt = toNum(summary.band_91_120_count) || 0;
+        var w120Cnt = toNum(summary.within_120_count) || 0;
+        var over120Cnt = toNum(summary.over_120_count) || 0;
+
+        var bannerEl = document.getElementById('qfGoalBanner');
+        var passPctEl = document.getElementById('qfGoalPassPct');
+        var countsEl = document.getElementById('qfGoalCounts');
+        var statusPillEl = document.getElementById('qfGoalStatusPill');
+        var overBtnCntEl = document.getElementById('qfGoalOver120BtnCount');
+        var diffTextEl = document.getElementById('qfGoalDiffText');
+
+        if (overBtnCntEl) overBtnCntEl.textContent = fmtInt(over120Cnt);
+
+        if (totalSamples <= 0) {
+            if (passPctEl) passPctEl.textContent = '—';
+            if (countsEl) countsEl.textContent = 'ยังไม่มีข้อมูลในช่วงวันที่ที่เลือก';
+            if (statusPillEl) {
+                statusPillEl.textContent = 'ไม่มีข้อมูล';
+                statusPillEl.className = 'qf-goal-status-pill';
+            }
+            if (diffTextEl) diffTextEl.textContent = '—';
+            ['qfRulerPinMed', 'qfRulerPinMean', 'qfRulerPinP90'].forEach(function (id) {
+                var el = document.getElementById(id);
+                if (el) el.style.display = 'none';
+            });
+            return;
+        }
+
+        var passedAvg = avgMin <= targetMin;
+        if (bannerEl) {
+            bannerEl.classList.toggle('is-pass', passedAvg);
+            bannerEl.classList.toggle('is-over', !passedAvg);
+        }
+        if (passPctEl) {
+            passPctEl.textContent = fmtPct(w120Pct);
+            passPctEl.classList.toggle('is-ok', w120Pct >= 80);
+            passPctEl.classList.toggle('is-warn', w120Pct >= 60 && w120Pct < 80);
+            passPctEl.classList.toggle('is-crit', w120Pct < 60);
+        }
+        if (countsEl) {
+            countsEl.innerHTML =
+                'ผ่านเกณฑ์ <strong>' + escapeHtml(fmtInt(w120Cnt)) + '</strong> ราย • ' +
+                'เกิน ' + escapeHtml(String(targetMin)) + ' น. <strong class="qf-text-crit">' +
+                escapeHtml(fmtInt(over120Cnt)) + '</strong> ราย (จาก ' + escapeHtml(fmtInt(totalSamples)) + ' ราย)';
+        }
+
+        var diff = avgMin - targetMin;
+        if (statusPillEl) {
+            if (passedAvg) {
+                statusPillEl.className = 'qf-goal-status-pill is-ok';
+                statusPillEl.innerHTML = '<i class="fas fa-check-circle"></i> เฉลี่ยผ่านเกณฑ์ (ต่ำกว่าเป้า ' + escapeHtml(fmtNum(Math.abs(diff), 1)) + ' น.)';
+            } else {
+                statusPillEl.className = 'qf-goal-status-pill is-crit';
+                statusPillEl.innerHTML = '<i class="fas fa-exclamation-circle"></i> เฉลี่ยเกินเป้า +' + escapeHtml(fmtNum(diff, 1)) + ' นาที';
+            }
+        }
+        if (diffTextEl) {
+            diffTextEl.innerHTML =
+                'เฉลี่ย <strong>' + escapeHtml(fmtNum(avgMin, 1)) + ' น.</strong> • ' +
+                'Med <strong>' + escapeHtml(fmtNum(medMin, 1)) + ' น.</strong> • ' +
+                'P90 <strong>' + escapeHtml(fmtNum(p90Min, 1)) + ' น.</strong>';
+        }
+
+        // Ruler scale: 0 to 180 min (120 min is at 66.67%)
+        var rulerMax = Math.max(180, targetMin * 1.5);
+        function placePin(pinId, lblId, val, prefix) {
+            var pin = document.getElementById(pinId);
+            var lbl = document.getElementById(lblId);
+            if (!pin) return;
+            var pct = Math.max(2, Math.min(98, (val / rulerMax) * 100));
+            pin.style.left = pct.toFixed(1) + '%';
+            pin.style.display = 'block';
+            if (lbl) lbl.textContent = prefix + ' ' + fmtNum(val, 0) + ' น.';
+        }
+        placePin('qfRulerPinMed', 'qfRulerLblMed', medMin, 'Med');
+        placePin('qfRulerPinMean', 'qfRulerLblMean', avgMin, 'เฉลี่ย');
+        placePin('qfRulerPinP90', 'qfRulerLblP90', p90Min, 'P90');
+
+        // 4-band distribution bar
+        var bandsBar = document.getElementById('qfGoalBandsBar');
+        var bandsLegend = document.getElementById('qfGoalBandsLegend');
+        if (bandsBar) {
+            bandsBar.innerHTML =
+                '<div class="qf-band-seg is-fast" style="width:' + Math.max(0, w60Pct).toFixed(1) + '%;" title="≤60 น.: ' + escapeHtml(fmtInt(w60Cnt)) + ' ราย (' + escapeHtml(fmtPct(w60Pct)) + ')"></div>' +
+                '<div class="qf-band-seg is-good" style="width:' + Math.max(0, b61_90Pct).toFixed(1) + '%;" title="61–90 น.: ' + escapeHtml(fmtInt(b61_90Cnt)) + ' ราย (' + escapeHtml(fmtPct(b61_90Pct)) + ')"></div>' +
+                '<div class="qf-band-seg is-near" style="width:' + Math.max(0, b91_120Pct).toFixed(1) + '%;" title="91–120 น.: ' + escapeHtml(fmtInt(b91_120Cnt)) + ' ราย (' + escapeHtml(fmtPct(b91_120Pct)) + ')"></div>' +
+                '<div class="qf-band-seg is-over" style="width:' + Math.max(0, over120Pct).toFixed(1) + '%;" title=">120 น.: ' + escapeHtml(fmtInt(over120Cnt)) + ' ราย (' + escapeHtml(fmtPct(over120Pct)) + ')"></div>';
+        }
+        if (bandsLegend) {
+            bandsLegend.innerHTML =
+                '<span><i class="qf-bdot is-fast"></i> ≤60 น.: <strong>' + escapeHtml(fmtNum(w60Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(w60Cnt)) + ')</span>' +
+                '<span><i class="qf-bdot is-good"></i> 61–90 น.: <strong>' + escapeHtml(fmtNum(b61_90Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(b61_90Cnt)) + ')</span>' +
+                '<span><i class="qf-bdot is-near"></i> 91–120 น.: <strong>' + escapeHtml(fmtNum(b91_120Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(b91_120Cnt)) + ')</span>' +
+                '<span class="qf-text-crit"><i class="qf-bdot is-over"></i> เกิน 120 น.: <strong>' + escapeHtml(fmtNum(over120Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(over120Cnt)) + ')</span>';
+        }
     }
 
     /* ================= 1. Executive KPI Strip ================= */
@@ -464,29 +587,29 @@
                 '<span>เคสมีแลป <strong>' + escapeHtml(fmtInt(labDetail.visit_count || summary.lab_visit_count)) + '</strong> Visit</span>';
         }
 
-        // Card 6: SLA Compliance
+        // Card 6: SLA Compliance (Target <= 120 min)
         var w60 = toNum(summary.within_60_pct) || 0;
         var w90 = toNum(summary.within_90_pct) || 0;
-        var o90 = toNum(summary.over_90_pct) || 0;
-        // within_90_pct may be cumulative (<=90) or band (60-90); handle safely
-        var band60to90 = w90 >= w60 ? Math.max(0, w90 - w60) : w90;
-        if (w60 + band60to90 + o90 > 100.5) {
-            band60to90 = Math.max(0, 100 - w60 - o90);
-        }
+        var w120 = toNum(summary.within_120_pct);
+        if (w120 === null) w120 = w90;
+        var o120 = toNum(summary.over_120_pct);
+        if (o120 === null) o120 = Math.max(0, 100 - w120);
+        var band91to120 = toNum(summary.band_91_120_pct);
+        if (band91to120 === null) band91to120 = Math.max(0, w120 - w90);
 
-        setElText('qfKpiSlaPct', fmtPct(w60));
+        setElText('qfKpiSlaPct', fmtPct(w120));
         var slaWrap = document.getElementById('qfKpiSlaBarWrap');
         if (slaWrap) {
             slaWrap.innerHTML =
-                '<div class="qf-sla-bar" title="≤60 น.: ' + escapeHtml(fmtPct(w60)) + ' | 61–90 น.: ' + escapeHtml(fmtPct(band60to90)) + ' | >90 น.: ' + escapeHtml(fmtPct(o90)) + '">' +
-                    '<div class="qf-sla-seg-ok" style="width:' + Math.min(100, Math.max(0, w60)).toFixed(1) + '%;"></div>' +
-                    '<div class="qf-sla-seg-warn" style="width:' + Math.min(100, Math.max(0, band60to90)).toFixed(1) + '%;"></div>' +
-                    '<div class="qf-sla-seg-crit" style="width:' + Math.min(100, Math.max(0, o90)).toFixed(1) + '%;"></div>' +
+                '<div class="qf-sla-bar" title="≤90 น.: ' + escapeHtml(fmtPct(w90)) + ' | 91–120 น.: ' + escapeHtml(fmtPct(band91to120)) + ' | >120 น.: ' + escapeHtml(fmtPct(o120)) + '">' +
+                    '<div class="qf-sla-seg-ok" style="width:' + Math.min(100, Math.max(0, w90)).toFixed(1) + '%;"></div>' +
+                    '<div class="qf-sla-seg-warn" style="width:' + Math.min(100, Math.max(0, band91to120)).toFixed(1) + '%;"></div>' +
+                    '<div class="qf-sla-seg-crit" style="width:' + Math.min(100, Math.max(0, o120)).toFixed(1) + '%;"></div>' +
                 '</div>' +
                 '<div class="qf-sla-labels">' +
-                    '<span class="qf-text-ok">≤60: ' + escapeHtml(fmtNum(w60, 0)) + '%</span>' +
-                    '<span class="qf-text-warn">≤90: ' + escapeHtml(fmtNum(w90, 0)) + '%</span>' +
-                    '<span class="qf-text-crit">&gt;90: ' + escapeHtml(fmtNum(o90, 0)) + '%</span>' +
+                    '<span class="qf-text-ok">≤90: ' + escapeHtml(fmtNum(w90, 0)) + '%</span>' +
+                    '<span class="qf-text-warn">91–120: ' + escapeHtml(fmtNum(band91to120, 0)) + '%</span>' +
+                    '<span class="qf-text-crit">&gt;120: ' + escapeHtml(fmtNum(o120, 0)) + '%</span>' +
                 '</div>';
         }
     }
@@ -510,7 +633,11 @@
     function renderMindMapSection(data) {
         if (!state.mindmap) initMindMap();
         if (state.mindmap) {
-            state.mindmap.setData(data.mindmap || { nodes: [], edges: [] }, false);
+            state.mindmap.setData(data.mindmap || { nodes: [], edges: [] }, false, {
+                summary: data.summary || {},
+                labDetail: data.lab_detail || {},
+                sla: data.sla || CONFIG.sla || {}
+            });
         }
         closeInspectorDrawer();
     }
@@ -862,9 +989,37 @@
             };
         });
 
+        var targetMin = (state.report && state.report.summary && toNum(state.report.summary.target_total_min)) || 120;
+        var targetLinePlugin = {
+            id: 'qfTarget120Line',
+            afterDatasetsDraw: function (chart) {
+                var yScale = chart.scales && chart.scales.y;
+                var area = chart.chartArea;
+                if (!yScale || !area) return;
+                var yPos = yScale.getPixelForValue(targetMin);
+                if (yPos < area.top || yPos > area.bottom) return;
+                var ctx = chart.ctx;
+                ctx.save();
+                ctx.beginPath();
+                ctx.setLineDash([6, 4]);
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#dc2626';
+                ctx.moveTo(area.left, yPos);
+                ctx.lineTo(area.right, yPos);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = '#dc2626';
+                ctx.font = '700 11.5px Sarabun, sans-serif';
+                ctx.textAlign = 'right';
+                ctx.fillText('เป้าหมาย ≤ ' + targetMin + ' นาที', area.right - 4, yPos - 6);
+                ctx.restore();
+            }
+        };
+
         state.deptJourneyChart = new window.Chart(canvas, {
             type: 'bar',
             data: { labels: labels, datasets: datasets },
+            plugins: [targetLinePlugin],
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -894,7 +1049,8 @@
                     y: {
                         stacked: true,
                         beginAtZero: true,
-                        title: { display: true, text: 'นาทีเฉลี่ย' },
+                        suggestedMax: targetMin + 20,
+                        title: { display: true, text: 'นาทีเฉลี่ย (เส้นแดง = เป้า ' + targetMin + ' น.)' },
                         grid: { color: '#f1f5f9' }
                     }
                 }
@@ -1137,13 +1293,19 @@
         }
 
         if (list.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="9" class="qf-empty-row">ไม่พบแผนกที่ตรงกับเงื่อนไขการค้นหา</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="10" class="qf-empty-row">ไม่พบแผนกที่ตรงกับเงื่อนไขการค้นหา</td></tr>';
             return;
         }
 
+        var targetMin = (state.report && state.report.summary && toNum(state.report.summary.target_total_min)) || 120;
         var html = '';
         for (var i = 0; i < list.length; i++) {
             var d = list[i];
+            var w120 = toNum(d.within_120_pct);
+            var over120 = toNum(d.over_120_count) || 0;
+            var avgTot = toNum(d.avg_total_visit_min) || 0;
+            var totCls = avgTot > targetMin ? 'qf-text-crit' : (avgTot > 90 ? 'qf-text-warn' : 'qf-text-ok');
+            var passCls = w120 === null ? '' : (w120 >= 80 ? 'qf-text-ok' : (w120 >= 60 ? 'qf-text-warn' : 'qf-text-crit'));
             html += '<tr>' +
                 '<td><strong>' + escapeHtml(d.depcode || '—') + '</strong></td>' +
                 '<td>' +
@@ -1156,8 +1318,10 @@
                     '<span class="qf-sub-metric">Med ' + escapeHtml(fmtNum(d.median_wait_in_min, 1)) + ' | P90 ' + escapeHtml(fmtNum(d.p90_wait_in_min, 1)) + '</span></td>' +
                 '<td class="is-right"><strong>' + escapeHtml(fmtNum(d.avg_service_min, 1)) + '</strong>' +
                     '<span class="qf-sub-metric">Med ' + escapeHtml(fmtNum(d.median_service_min, 1)) + ' | P90 ' + escapeHtml(fmtNum(d.p90_service_min, 1)) + '</span></td>' +
-                '<td class="is-right"><strong>' + escapeHtml(fmtNum(d.avg_total_visit_min, 1)) + '</strong>' +
+                '<td class="is-right"><strong class="' + totCls + '">' + escapeHtml(fmtNum(d.avg_total_visit_min, 1)) + '</strong>' +
                     '<span class="qf-sub-metric">Med ' + escapeHtml(fmtNum(d.median_total_visit_min, 1)) + ' | P90 ' + escapeHtml(fmtNum(d.p90_total_visit_min, 1)) + '</span></td>' +
+                '<td class="is-right"><strong class="' + passCls + '">' + escapeHtml(w120 !== null ? fmtPct(w120) : '—') + '</strong>' +
+                    '<span class="qf-sub-metric">เกินเป้า ' + escapeHtml(fmtInt(over120)) + ' ราย</span></td>' +
                 '<td class="is-center">' + escapeHtml(d.peak_slot || '—') +
                     (d.peak_count ? '<span class="qf-sub-metric">' + escapeHtml(fmtInt(d.peak_count)) + ' คน</span>' : '') + '</td>' +
                 '<td class="is-center">' + severityBadgeHtml(d.severity) + '</td>' +
@@ -1498,6 +1662,50 @@
                 var filters = collectMainFilters();
                 var url = (CONFIG.exportUrl || '/queue-flow/export') + '?' + buildQueryString(filters);
                 window.location.href = url;
+            });
+        }
+
+        // Mind-Map Layout Mode Controls (tree = easy Mind-Map | flow = full graph)
+        var mmLayoutBtns = document.querySelectorAll('[data-mm-layout]');
+        for (var ml = 0; ml < mmLayoutBtns.length; ml++) {
+            mmLayoutBtns[ml].addEventListener('click', function () {
+                var layout = this.getAttribute('data-mm-layout');
+                for (var k = 0; k < mmLayoutBtns.length; k++) {
+                    mmLayoutBtns[k].classList.toggle('is-active', mmLayoutBtns[k] === this);
+                }
+                if (state.mindmap) state.mindmap.setLayoutMode(layout);
+            });
+        }
+
+        // Quick 1-click "Over 120 min" drill-down buttons
+        function filterVisitsOver120(scrollToSection) {
+            var targetMin = (state.report && state.report.summary && toNum(state.report.summary.target_total_min)) || 120;
+            var minWaitEl = document.getElementById('qfVisitMinWait');
+            var quickBtn = document.getElementById('qfVisitOver120QuickBtn');
+            var nextVal = (!scrollToSection && String(state.visits.minWait) === String(targetMin)) ? '' : String(targetMin);
+            state.visits.minWait = nextVal;
+            state.visits.page = 1;
+            if (minWaitEl) minWaitEl.value = nextVal;
+            if (quickBtn) quickBtn.classList.toggle('is-active', nextVal !== '');
+            loadVisitsTable();
+            if (scrollToSection) {
+                var sec = document.getElementById('qfVisitsSection');
+                if (sec && typeof sec.scrollIntoView === 'function') {
+                    sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            }
+        }
+
+        var btnFilterOver120 = document.getElementById('qfBtnFilterOver120');
+        if (btnFilterOver120) {
+            btnFilterOver120.addEventListener('click', function () {
+                filterVisitsOver120(true);
+            });
+        }
+        var btnVisitOver120 = document.getElementById('qfVisitOver120QuickBtn');
+        if (btnVisitOver120) {
+            btnVisitOver120.addEventListener('click', function () {
+                filterVisitsOver120(false);
             });
         }
 

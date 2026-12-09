@@ -87,7 +87,7 @@ check((int) ($config['default_range_days'] ?? 0) === 7, 'default_range_days is 7
 check((int) ($config['max_segment_minutes'] ?? 0) === 720, 'max_segment_minutes is 720');
 
 $sla = $config['sla'] ?? [];
-foreach (['wait_between_points' => [15, 30], 'lab_turnaround' => [45, 60], 'total_visit' => [60, 90]] as $group => [$ok, $warn]) {
+foreach (['wait_between_points' => [15, 30], 'lab_turnaround' => [45, 60], 'total_visit' => [90, 120]] as $group => [$ok, $warn]) {
     check(isset($sla[$group]['ok'], $sla[$group]['warn']), "SLA group {$group} defined");
     check((int) $sla[$group]['ok'] === $ok && (int) $sla[$group]['warn'] === $warn, "SLA {$group} thresholds are {$ok}/{$warn}");
     check($sla[$group]['ok'] < $sla[$group]['warn'], "SLA {$group} ok < warn");
@@ -193,10 +193,10 @@ check($service->classifySeverity(45.5, 'lab_turnaround') === 'warn', 'lab 45.5 =
 check($service->classifySeverity(60.0, 'lab_turnaround') === 'warn', 'lab 60.0 => warn');
 check($service->classifySeverity(61.0, 'lab_turnaround') === 'critical', 'lab 61.0 => critical');
 
-check($service->classifySeverity(60.0, 'total_visit') === 'ok', 'total 60.0 => ok');
-check($service->classifySeverity(75.0, 'total_visit') === 'warn', 'total 75.0 => warn');
-check($service->classifySeverity(90.0, 'total_visit') === 'warn', 'total 90.0 => warn');
-check($service->classifySeverity(90.5, 'total_visit') === 'critical', 'total 90.5 => critical');
+check($service->classifySeverity(90.0, 'total_visit') === 'ok', 'total 90.0 => ok');
+check($service->classifySeverity(105.0, 'total_visit') === 'warn', 'total 105.0 => warn');
+check($service->classifySeverity(120.0, 'total_visit') === 'warn', 'total 120.0 => warn');
+check($service->classifySeverity(120.5, 'total_visit') === 'critical', 'total 120.5 => critical');
 
 // 3c. Department groups & Node ID resolution (including unknown depcode)
 check($service->resolveDepartmentGroup('030') === 'one_stop', '030 => one_stop');
@@ -346,8 +346,11 @@ check($sum['excluded_outlier_visits'] === 1, '1 outlier visit excluded');
 checkApprox((float) $sum['max_total_min'], 118.0, 0.01, 'Max total visit is 118.0m (re-opened screen capped & >720m excluded)');
 checkApprox((float) $sum['min_total_min'], 35.0, 0.01, 'Min total visit is 35.0m');
 // Within 60m: V2(35), V3(50), V5(40) = 3/5 = 60%; Within 90m: +V4(75) = 4/5 = 80%; Over 90m: V1(118) = 1/5 = 20%
+checkApprox((float) $sum['target_total_min'], 120.0, 0.01, 'target_total_min = 120');
 checkApprox((float) $sum['within_60_pct'], 60.0, 0.01, 'within_60_pct = 60%');
 checkApprox((float) $sum['within_90_pct'], 80.0, 0.01, 'within_90_pct = 80%');
+checkApprox((float) $sum['within_120_pct'], 100.0, 0.01, 'within_120_pct = 100%');
+checkApprox((float) $sum['over_120_pct'], 0.0, 0.01, 'over_120_pct = 0%');
 checkApprox((float) $sum['over_90_pct'], 20.0, 0.01, 'over_90_pct = 20%');
 check($sum['peak_slot']['slot'] === '08:00', 'Peak 60-min slot is 08:00 (3 visits: V1, V2, V6)');
 check($sum['peak_slot']['count'] === 3, 'Peak 60-min slot count is 3');

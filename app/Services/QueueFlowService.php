@@ -225,7 +225,7 @@ class QueueFlowService
             'sla' => [
                 'wait_between_points' => ['ok' => 15, 'warn' => 30],
                 'lab_turnaround' => ['ok' => 45, 'warn' => 60],
-                'total_visit' => ['ok' => 60, 'warn' => 90],
+                'total_visit' => ['ok' => 90, 'warn' => 120, 'target' => 120],
             ],
             'type_labels' => [],
             'department_groups' => [],
@@ -245,7 +245,7 @@ class QueueFlowService
         return $this->config['sla'] ?? [
             'wait_between_points' => ['ok' => 15, 'warn' => 30],
             'lab_turnaround' => ['ok' => 45, 'warn' => 60],
-            'total_visit' => ['ok' => 60, 'warn' => 90],
+            'total_visit' => ['ok' => 90, 'warn' => 120, 'target' => 120],
         ];
     }
 
@@ -320,7 +320,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v1:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v2:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -866,27 +866,58 @@ SQL
         $bucketMinutes = (int) ($filters['bucket_minutes'] ?? 60);
         $rawSummary = $sections['summary'] ?? [];
         $totalSamples = (int) ($rawSummary['total_samples'] ?? 0);
+        $targetTotalMin = (float) ($this->getSlaConfig()['total_visit']['target'] ?? $this->getSlaConfig()['total_visit']['warn'] ?? 120);
         $within60Count = (int) ($rawSummary['within_60_count'] ?? 0);
         $within90Count = (int) ($rawSummary['within_90_count'] ?? 0);
         $over90Count = (int) ($rawSummary['over_90_count'] ?? 0);
+        $band61To90Count = isset($rawSummary['band_61_90_count'])
+            ? (int) $rawSummary['band_61_90_count']
+            : max(0, $within90Count - $within60Count);
+        $within120Count = isset($rawSummary['within_120_count'])
+            ? (int) $rawSummary['within_120_count']
+            : $within90Count;
+        $over120Count = isset($rawSummary['over_120_count'])
+            ? (int) $rawSummary['over_120_count']
+            : max(0, $totalSamples - $within120Count);
+        $band91To120Count = isset($rawSummary['band_91_120_count'])
+            ? (int) $rawSummary['band_91_120_count']
+            : max(0, $within120Count - $within90Count);
 
         $within60Pct = $totalSamples > 0 ? round(($within60Count * 100.0) / $totalSamples, 2) : 0.0;
+        $band61To90Pct = $totalSamples > 0 ? round(($band61To90Count * 100.0) / $totalSamples, 2) : 0.0;
+        $band91To120Pct = $totalSamples > 0 ? round(($band91To120Count * 100.0) / $totalSamples, 2) : 0.0;
         $within90Pct = $totalSamples > 0 ? round(($within90Count * 100.0) / $totalSamples, 2) : 0.0;
         $over90Pct = $totalSamples > 0 ? round(($over90Count * 100.0) / $totalSamples, 2) : 0.0;
+        $within120Pct = $totalSamples > 0 ? round(($within120Count * 100.0) / $totalSamples, 2) : 0.0;
+        $over120Pct = $totalSamples > 0 ? round(($over120Count * 100.0) / $totalSamples, 2) : 0.0;
+        $avgTotalMin = round((float) ($rawSummary['avg_total_min'] ?? 0), 2);
 
         $summary = [
             'visit_count' => (int) ($rawSummary['visit_count'] ?? 0),
             'patient_count' => (int) ($rawSummary['patient_count'] ?? 0),
             'department_count' => (int) ($rawSummary['department_count'] ?? 0),
             'lab_visit_count' => (int) ($rawSummary['lab_visit_count'] ?? 0),
-            'avg_total_min' => round((float) ($rawSummary['avg_total_min'] ?? 0), 2),
+            'target_total_min' => $targetTotalMin,
+            'total_samples' => $totalSamples,
+            'avg_total_min' => $avgTotalMin,
+            'avg_vs_target_min' => $totalSamples > 0 ? round($avgTotalMin - $targetTotalMin, 2) : 0.0,
             'median_total_min' => round((float) ($rawSummary['median_total_min'] ?? 0), 2),
             'p90_total_min' => round((float) ($rawSummary['p90_total_min'] ?? 0), 2),
             'min_total_min' => round((float) ($rawSummary['min_total_min'] ?? 0), 2),
             'max_total_min' => round((float) ($rawSummary['max_total_min'] ?? 0), 2),
+            'within_60_count' => $within60Count,
+            'band_61_90_count' => $band61To90Count,
+            'band_91_120_count' => $band91To120Count,
+            'within_90_count' => $within90Count,
+            'within_120_count' => $within120Count,
+            'over_120_count' => $over120Count,
             'within_60_pct' => $within60Pct,
+            'band_61_90_pct' => $band61To90Pct,
+            'band_91_120_pct' => $band91To120Pct,
             'within_90_pct' => $within90Pct,
             'over_90_pct' => $over90Pct,
+            'within_120_pct' => $within120Pct,
+            'over_120_pct' => $over120Pct,
             'excluded_outlier_segments' => (int) ($rawSummary['excluded_outlier_segments'] ?? 0),
             'excluded_outlier_visits' => (int) ($rawSummary['excluded_outlier_visits'] ?? 0),
             'top_bottleneck' => [
@@ -1102,6 +1133,13 @@ SQL
             $sb = is_array($row['stage_breakdown'] ?? null) ? $row['stage_breakdown'] : [];
             $typeCodes = is_array($row['type_codes'] ?? null) ? array_values($row['type_codes']) : [];
 
+            $deptSamples = (int) ($row['total_visit_samples'] ?? 0);
+            $deptWithin120 = (int) ($row['within_120_count'] ?? 0);
+            $deptOver120 = (int) ($row['over_120_count'] ?? 0);
+            $deptWithin120Pct = $deptSamples > 0
+                ? round(($deptWithin120 * 100.0) / $deptSamples, 2)
+                : ($visitCount > 0 ? ($avgTotal <= 120.0 ? 100.0 : 0.0) : 0.0);
+
             $departments[] = [
                 'depcode' => $depcode,
                 'department' => (string) ($row['department'] ?? "แผนก {$depcode}"),
@@ -1119,6 +1157,12 @@ SQL
                 'avg_total_visit_min' => $avgTotal,
                 'median_total_visit_min' => round((float) ($row['median_total_visit_min'] ?? 0), 2),
                 'p90_total_visit_min' => round((float) ($row['p90_total_visit_min'] ?? 0), 2),
+                'within_120_count' => $deptWithin120,
+                'over_120_count' => $deptOver120,
+                'within_120_pct' => $deptWithin120Pct,
+                'total_visit_severity' => $visitCount > 0
+                    ? $this->classifySeverity($avgTotal, 'total_visit')
+                    : 'ok',
                 'peak_slot' => (string) ($row['peak_slot'] ?? '-'),
                 'peak_count' => (int) ($row['peak_count'] ?? 0),
                 'severity' => $visitCount > 0
@@ -1712,8 +1756,12 @@ SQL
         $stageSamples = [];
         $totalVisitVals = [];
         $within60 = 0;
+        $band61To90 = 0;
+        $band91To120 = 0;
         $within90 = 0;
         $over90 = 0;
+        $within120 = 0;
+        $over120 = 0;
 
         $labVisitCount = 0;
         $labOrderCount = 0;
@@ -1923,11 +1971,20 @@ SQL
                 $stageSamples['total_visit'][] = $totalVisitMin;
                 if ($totalVisitMin <= 60.0) {
                     $within60++;
+                } elseif ($totalVisitMin <= 90.0) {
+                    $band61To90++;
+                } elseif ($totalVisitMin <= 120.0) {
+                    $band91To120++;
                 }
                 if ($totalVisitMin <= 90.0) {
                     $within90++;
                 } else {
                     $over90++;
+                }
+                if ($totalVisitMin <= 120.0) {
+                    $within120++;
+                } else {
+                    $over120++;
                 }
             }
 
@@ -2280,8 +2337,12 @@ SQL
             'max_total_min' => $totalSummaryStats['max'],
             'total_samples' => count($totalVisitVals),
             'within_60_count' => $within60,
+            'band_61_90_count' => $band61To90,
+            'band_91_120_count' => $band91To120,
             'within_90_count' => $within90,
             'over_90_count' => $over90,
+            'within_120_count' => $within120,
+            'over_120_count' => $over120,
             'excluded_outlier_segments' => $excludedOutlierSegments,
             'excluded_outlier_visits' => $excludedOutlierVisits,
         ];
@@ -2342,6 +2403,15 @@ SQL
             }
             $typeCodes = array_keys($ds['type_codes']);
             sort($typeCodes);
+            $deptWithin120 = 0;
+            $deptOver120 = 0;
+            foreach ($ds['totals'] as $tv) {
+                if ($tv <= 120.0) {
+                    $deptWithin120++;
+                } else {
+                    $deptOver120++;
+                }
+            }
             $departmentsSection[] = [
                 'depcode' => $dc,
                 'department' => $ds['department'],
@@ -2357,6 +2427,9 @@ SQL
                 'avg_total_visit_min' => $t['avg'],
                 'median_total_visit_min' => $t['median'],
                 'p90_total_visit_min' => $t['p90'],
+                'total_visit_samples' => count($ds['totals']),
+                'within_120_count' => $deptWithin120,
+                'over_120_count' => $deptOver120,
                 'peak_slot' => $peakSlot,
                 'peak_count' => $peakCount,
                 'stage_breakdown' => [

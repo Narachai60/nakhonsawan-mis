@@ -2,8 +2,17 @@
     'use strict';
 
     var SVG_NS = 'http://www.w3.org/2000/svg';
-    var NODE_W = 214;
-    var NODE_H = 128;
+    var TREE_NODE_W = 204;
+    var TREE_NODE_H = 136;
+    var TREE_ROOT_W = 224;
+    var TREE_ROOT_H = 172;
+    var TREE_GOAL_W = 224;
+    var TREE_GOAL_H = 172;
+    var TREE_ONESTOP_W = 268;
+    var TREE_ONESTOP_H = 140;
+
+    var FLOW_NODE_W = 214;
+    var FLOW_NODE_H = 128;
 
     function escapeHtml(value) {
         if (value === null || value === undefined) {
@@ -57,7 +66,7 @@
     }
 
     function severityLabelTh(sev) {
-        if (sev === 'critical') return 'คอขวดวิกฤต';
+        if (sev === 'critical') return 'เกินเกณฑ์ / คอขวด';
         if (sev === 'warn') return 'เฝ้าระวัง';
         if (sev === 'ok') return 'ปกติตามเกณฑ์';
         return 'ข้อมูลอ้างอิง';
@@ -69,18 +78,27 @@
         this.tooltipEl = this.options.tooltipEl || null;
         this.zoomDisplayEl = this.options.zoomDisplayEl || null;
 
+        this.layoutMode = 'tree'; // 'tree' (easy Mind-Map) | 'flow' (full transition graph)
         this.metricMode = 'mean'; // 'mean' | 'median' | 'p90'
         this.searchQuery = '';
         this.nodes = [];
         this.edges = [];
+        this.summary = {};
+        this.labDetail = {};
+        this.sla = {};
+        this.targetMin = 120;
+
         this.nodeMap = {};
+        this.edgeLookup = {};
         this.positions = {};
-        this.stageBounds = { width: 1800, height: 820 };
+        this.stageBounds = { width: 1460, height: 760 };
+        this.renderedEdges = [];
+        this.renderedNodes = [];
 
         this.scale = 1;
-        this.tx = 24;
-        this.ty = 24;
-        this.minScale = 0.32;
+        this.tx = 20;
+        this.ty = 20;
+        this.minScale = 0.35;
         this.maxScale = 2.2;
 
         this.selection = null; // { type: 'node'|'edge', id: string }
@@ -122,13 +140,13 @@
         this.emptyEl.className = 'qf-mm-empty';
         this.emptyEl.style.display = 'none';
         this.emptyEl.innerHTML =
-            '<i class="fas fa-project-diagram"></i>' +
+            '<i class="fas fa-sitemap"></i>' +
             '<div>ไม่พบข้อมูลเส้นทางผู้ป่วยในช่วงวันที่และเงื่อนไขที่เลือก</div>';
 
         this.hintEl = document.createElement('div');
         this.hintEl.className = 'qf-mm-hint';
         this.hintEl.innerHTML =
-            '<i class="fas fa-hand-pointer"></i> ลากเพื่อเลื่อน • เลื่อนลูกกลิ้งเพื่อซูม • คลิกจุดหรือเส้นทางเพื่อดูรายละเอียด';
+            '<i class="fas fa-hand-pointer"></i> คลิกการ์ดจุดบริการเพื่อดูรายละเอียด/เส้นทางย่อย • ลากเพื่อเลื่อน • เลื่อนลูกกลิ้งเพื่อซูม';
 
         this.viewportEl.appendChild(this.stageEl);
         this.viewportEl.appendChild(this.emptyEl);
@@ -138,7 +156,6 @@
     QueueFlowMindMap.prototype._bindEvents = function () {
         var self = this;
 
-        // Mouse wheel zoom anchored at cursor
         this._onWheel = function (e) {
             e.preventDefault();
             var rect = self.viewportEl.getBoundingClientRect();
@@ -149,7 +166,6 @@
         };
         this.viewportEl.addEventListener('wheel', this._onWheel, { passive: false });
 
-        // Mouse pan
         this._onMouseDown = function (e) {
             if (e.button !== 0) return;
             if (e.target.closest('.qf-mm-node') || e.target.closest('.qf-mm-edge-pill')) {
@@ -190,7 +206,6 @@
         window.addEventListener('mousemove', this._onMouseMove);
         window.addEventListener('mouseup', this._onMouseUp);
 
-        // Touch drag & pinch zoom
         this._onTouchStart = function (e) {
             if (e.touches.length === 1) {
                 if (e.target.closest('.qf-mm-node') || e.target.closest('.qf-mm-edge-pill')) {
@@ -243,7 +258,6 @@
         this.viewportEl.addEventListener('touchmove', this._onTouchMove, { passive: false });
         this.viewportEl.addEventListener('touchend', this._onTouchEnd);
 
-        // Keyboard shortcuts when viewport is focused
         this._onKeyDown = function (e) {
             if (document.activeElement !== self.viewportEl) return;
             if (e.key === '+' || e.key === '=') {
@@ -273,14 +287,28 @@
         this.viewportEl.removeEventListener('keydown', this._onKeyDown);
     };
 
-    QueueFlowMindMap.prototype.setData = function (mindmapData, preserveView) {
+    QueueFlowMindMap.prototype.setData = function (mindmapData, preserveView, context) {
         var data = mindmapData || {};
         this.nodes = Array.isArray(data.nodes) ? data.nodes.slice() : [];
         this.edges = Array.isArray(data.edges) ? data.edges.slice() : [];
 
+        if (context && typeof context === 'object') {
+            this.summary = context.summary || {};
+            this.labDetail = context.labDetail || {};
+            this.sla = context.sla || {};
+        }
+        this.targetMin = toNum(this.summary.target_total_min) ||
+            (this.sla.total_visit && (toNum(this.sla.total_visit.target) || toNum(this.sla.total_visit.warn))) ||
+            120;
+
         this.nodeMap = {};
         for (var i = 0; i < this.nodes.length; i++) {
             this.nodeMap[this.nodes[i].id] = this.nodes[i];
+        }
+        this.edgeLookup = {};
+        for (var e = 0; e < this.edges.length; e++) {
+            var ed = this.edges[e];
+            this.edgeLookup[ed.from + '->' + ed.to] = ed;
         }
 
         if (this.nodes.length === 0) {
@@ -295,20 +323,26 @@
         this.hintEl.style.display = 'block';
         this.emptyEl.style.display = 'none';
 
-        this._computeLayout();
-        this._render();
-
-        if (this.selection) {
-            if (this.selection.type === 'node' && !this.nodeMap[this.selection.id]) {
-                this.selection = null;
-            } else if (this.selection.type === 'edge' && !this._findEdge(this.selection.id)) {
-                this.selection = null;
-            }
-        }
-
-        this._applyVisualStates();
+        this._rebuild();
 
         if (!preserveView) {
+            var self = this;
+            requestAnimationFrame(function () {
+                self.fitToView();
+            });
+        }
+    };
+
+    QueueFlowMindMap.prototype.setLayoutMode = function (mode) {
+        var next = mode === 'flow' ? 'flow' : 'tree';
+        if (this.layoutMode === next) return;
+        this.layoutMode = next;
+        this.selection = null;
+        if (typeof this.options.onSelect === 'function') {
+            this.options.onSelect(null);
+        }
+        if (this.nodes.length > 0) {
+            this._rebuild();
             var self = this;
             requestAnimationFrame(function () {
                 self.fitToView();
@@ -322,8 +356,7 @@
         }
         this.metricMode = mode;
         if (this.nodes.length > 0) {
-            this._render();
-            this._applyVisualStates();
+            this._rebuild();
         }
     };
 
@@ -348,22 +381,30 @@
     };
 
     QueueFlowMindMap.prototype.fitToView = function () {
-        if (this.nodes.length === 0) return;
+        if (this.renderedNodes.length === 0) return;
         var rect = this.viewportEl.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
 
-        var pad = 42;
+        var pad = 28;
         var contentW = Math.max(400, this.stageBounds.width);
         var contentH = Math.max(300, this.stageBounds.height);
 
         var scaleX = (rect.width - pad * 2) / contentW;
         var scaleY = (rect.height - pad * 2) / contentH;
-        var fitScale = Math.min(scaleX, scaleY, 1.05);
-        fitScale = Math.max(this.minScale, Math.min(this.maxScale, fitScale));
+        var fitScale = Math.min(scaleX, scaleY, 1.0);
+        // In Tree mode, prioritize readable width so user never sees microscopic text
+        if (this.layoutMode === 'tree') {
+            fitScale = Math.min(scaleX, 1.0);
+            fitScale = Math.max(0.62, Math.min(1.0, fitScale));
+        } else {
+            fitScale = Math.max(this.minScale, Math.min(this.maxScale, fitScale));
+        }
 
         this.scale = fitScale;
-        this.tx = Math.round((rect.width - contentW * fitScale) / 2);
-        this.ty = Math.round((rect.height - contentH * fitScale) / 2);
+        this.tx = Math.max(16, Math.round((rect.width - contentW * fitScale) / 2));
+        this.ty = contentH * fitScale < rect.height
+            ? Math.round((rect.height - contentH * fitScale) / 2)
+            : 18;
         this._applyTransform();
     };
 
@@ -393,118 +434,21 @@
         }
     };
 
-    QueueFlowMindMap.prototype._computeLayout = function () {
-        var roots = [];
-        var spine = [];
-        var ancillary = [];
-        var oneStop = [];
-
-        for (var i = 0; i < this.nodes.length; i++) {
-            var n = this.nodes[i];
-            var lane = n.lane || 'one_stop';
-            if (lane === 'root') roots.push(n);
-            else if (lane === 'opd_spine') spine.push(n);
-            else if (lane === 'ancillary') ancillary.push(n);
-            else oneStop.push(n);
+    QueueFlowMindMap.prototype._rebuild = function () {
+        if (this.layoutMode === 'tree') {
+            this._buildTreeMindMap();
+        } else {
+            this._buildFlowGraph();
         }
 
-        function byOrder(a, b) {
-            return (Number(a.order) || 999) - (Number(b.order) || 999);
-        }
-
-        roots.sort(byOrder);
-        spine.sort(byOrder);
-        ancillary.sort(byOrder);
-        oneStop.sort(function (a, b) {
-            var orderDiff = (Number(a.order) || 999) - (Number(b.order) || 999);
-            if (orderDiff !== 0) return orderDiff;
-            return (Number(b.visit_count) || 0) - (Number(a.visit_count) || 0);
-        });
-
-        this.positions = {};
-        var hasAncillary = ancillary.length > 0;
-        var spineY = hasAncillary ? 250 : 90;
-        var stepX = 278;
-        var startX = 44;
-
-        // 1. Root lane (leftmost)
-        for (var r = 0; r < roots.length; r++) {
-            this.positions[roots[r].id] = {
-                x: startX,
-                y: spineY + r * (NODE_H + 36)
-            };
-        }
-
-        // 2. Main OPD Spine (left-to-right next to root)
-        var spineStartX = roots.length > 0 ? startX + stepX : startX;
-        for (var s = 0; s < spine.length; s++) {
-            this.positions[spine[s].id] = {
-                x: spineStartX + s * stepX,
-                y: spineY
-            };
-        }
-
-        // 3. Ancillary lane (above spine, anchored near screen & doctor)
-        if (hasAncillary) {
-            var anchorX = spineStartX + stepX * 1.5;
-            if (this.positions.screen && this.positions.doctor) {
-                anchorX = (this.positions.screen.x + this.positions.doctor.x) / 2;
-            } else if (this.positions.screen) {
-                anchorX = this.positions.screen.x + stepX * 0.5;
-            }
-            var totalAncW = (ancillary.length - 1) * stepX;
-            var ancStartX = Math.max(spineStartX, anchorX - totalAncW / 2);
-            for (var a = 0; a < ancillary.length; a++) {
-                this.positions[ancillary[a].id] = {
-                    x: ancStartX + a * stepX,
-                    y: 44
-                };
+        if (this.selection) {
+            if (this.selection.type === 'node' && !this._findRenderedNode(this.selection.id)) {
+                this.selection = null;
+            } else if (this.selection.type === 'edge' && !this._findRenderedEdge(this.selection.id)) {
+                this.selection = null;
             }
         }
-
-        // 4. Lower One-Stop & Specialized Clinics Lane
-        var oneStopStartY = spineY + NODE_H + 115;
-        var colsPerRow = Math.max(5, Math.min(6, spine.length || 5));
-        var osStepX = 256;
-        var osStepY = NODE_H + 54;
-        for (var o = 0; o < oneStop.length; o++) {
-            var row = Math.floor(o / colsPerRow);
-            var col = o % colsPerRow;
-            this.positions[oneStop[o].id] = {
-                x: spineStartX + col * osStepX,
-                y: oneStopStartY + row * osStepY
-            };
-        }
-
-        // Compute bounding box & lane bands
-        var maxX = 0;
-        var maxY = 0;
-        var keys = Object.keys(this.positions);
-        for (var k = 0; k < keys.length; k++) {
-            var p = this.positions[keys[k]];
-            if (p.x + NODE_W > maxX) maxX = p.x + NODE_W;
-            if (p.y + NODE_H > maxY) maxY = p.y + NODE_H;
-        }
-
-        this.laneMeta = {
-            hasAncillary: hasAncillary,
-            spineY: spineY,
-            spineStartX: spineStartX,
-            spineEndX: spine.length > 0 ? spineStartX + (spine.length - 1) * stepX + NODE_W : maxX,
-            hasOneStop: oneStop.length > 0,
-            oneStopStartY: oneStopStartY,
-            oneStopEndY: oneStop.length > 0
-                ? oneStopStartY + Math.floor((oneStop.length - 1) / colsPerRow) * osStepY + NODE_H
-                : oneStopStartY,
-            oneStopEndX: oneStop.length > 0
-                ? spineStartX + Math.min(oneStop.length - 1, colsPerRow - 1) * osStepX + NODE_W
-                : spineStartX + NODE_W
-        };
-
-        this.stageBounds = {
-            width: Math.max(maxX + 60, 900),
-            height: Math.max(maxY + 60, 500)
-        };
+        this._applyVisualStates();
     };
 
     QueueFlowMindMap.prototype._getNodeMetricVal = function (node, kind) {
@@ -530,7 +474,426 @@
         return 'เฉลี่ย';
     };
 
-    QueueFlowMindMap.prototype._render = function () {
+    QueueFlowMindMap.prototype._findTransitionBetween = function (fromId, toId) {
+        return this.edgeLookup[fromId + '->' + toId] || null;
+    };
+
+    QueueFlowMindMap.prototype._bestIncomingEdge = function (nodeId, preferredFromIds) {
+        var i;
+        if (Array.isArray(preferredFromIds)) {
+            for (i = 0; i < preferredFromIds.length; i++) {
+                var direct = this._findTransitionBetween(preferredFromIds[i], nodeId);
+                if (direct && (toNum(direct.transition_count) || 0) > 0) {
+                    return direct;
+                }
+            }
+        }
+        var best = null;
+        for (i = 0; i < this.edges.length; i++) {
+            var ed = this.edges[i];
+            if (ed.to === nodeId) {
+                if (!best || (toNum(ed.transition_count) || 0) > (toNum(best.transition_count) || 0)) {
+                    best = ed;
+                }
+            }
+        }
+        return best;
+    };
+
+    QueueFlowMindMap.prototype._makeGoalNode = function () {
+        var s = this.summary || {};
+        var avgTot = toNum(s.avg_total_min) || 0;
+        var medTot = toNum(s.median_total_min) || 0;
+        var p90Tot = toNum(s.p90_total_min) || 0;
+        var passPct = toNum(s.within_120_pct);
+        var overCount = toNum(s.over_120_count) || 0;
+        var totalVisits = toNum(s.visit_count) || 0;
+        var sev = avgTot <= 90 ? 'ok' : (avgTot <= this.targetMin ? 'warn' : 'critical');
+
+        return {
+            id: 'goal_home',
+            code: '≤' + this.targetMin + ' น.',
+            label: 'กลับบ้าน / เสร็จสิ้น',
+            sublabel: 'เป้าหมายทั้งระบบ ≤ ' + this.targetMin + ' นาที',
+            lane: 'goal',
+            visit_count: totalVisits,
+            share_pct: passPct !== null ? passPct : 100,
+            avg_service_min: avgTot,
+            median_service_min: medTot,
+            p90_service_min: p90Tot,
+            avg_wait_in_min: avgTot,
+            median_wait_in_min: medTot,
+            p90_wait_in_min: p90Tot,
+            avg_total_visit_min: avgTot,
+            within_120_pct: passPct,
+            over_120_count: overCount,
+            peak_slot: (s.peak_slot && s.peak_slot.slot) ? s.peak_slot.slot : '—',
+            severity: sev,
+            depcodes: [],
+            sub_items: [],
+            isVirtualGoal: true
+        };
+    };
+
+    /* =========================================================================
+     * MODE 1 (DEFAULT): EASY-TO-READ STRUCTURED MIND-MAP TREE
+     * Zero spaghetti, numbered OPD journey + clean Lab branch + 120-min Goal +
+     * tidy One-Stop clinic branches with per-clinic 120-min badges.
+     * ========================================================================= */
+    QueueFlowMindMap.prototype._buildTreeMindMap = function () {
+        var rootNode = this.nodeMap.open_visit || this.nodes[0];
+        var newVisitNode = this.nodeMap.new_visit || null;
+        var screenNode = this.nodeMap.screen || null;
+        var labNode = this.nodeMap.lab || null;
+        var doctorNode = this.nodeMap.doctor || null;
+        var postDocNode = this.nodeMap.post_doctor || null;
+        var financeNode = this.nodeMap.finance || null;
+        var pharmacyNode = this.nodeMap.pharmacy || null;
+        var goalNode = this._makeGoalNode();
+
+        var oneStopNodes = [];
+        for (var i = 0; i < this.nodes.length; i++) {
+            var n = this.nodes[i];
+            if (n.lane === 'one_stop') {
+                oneStopNodes.push(n);
+            }
+        }
+        oneStopNodes.sort(function (a, b) {
+            return (toNum(b.visit_count) || 0) - (toNum(a.visit_count) || 0);
+        });
+
+        this.positions = {};
+        this.renderedNodes = [];
+        this.renderedEdges = [];
+
+        var padX = 28;
+        var hasLab = !!labNode && (toNum(labNode.visit_count) || 0) > 0;
+        var spineTopY = hasLab ? 236 : 74;
+
+        // Place Root Hub on the far left
+        var rootX = padX;
+        var rootY = spineTopY - 14;
+        this.positions[rootNode.id] = { x: rootX, y: rootY, w: TREE_ROOT_W, h: TREE_ROOT_H };
+        this.renderedNodes.push(Object.assign({ _stepNo: 'เริ่ม', _cardKind: 'root' }, rootNode));
+
+        // Build clean OPD spine columns (compact: stack finance & pharmacy in 1 column!)
+        var colGap = 92; // generous dedicated gap for unobstructed waiting pill!
+        var curX = rootX + TREE_ROOT_W + colGap;
+
+        // Optional step 1: ทำบัตร (006) — only show in spine if it has visits
+        var spinePrevId = rootNode.id;
+        var stepCounter = 1;
+
+        if (newVisitNode && (toNum(newVisitNode.visit_count) || 0) > 0) {
+            this.positions[newVisitNode.id] = { x: curX, y: spineTopY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter++, _cardKind: 'spine' }, newVisitNode));
+            this._pushTreeEdge(rootNode.id, newVisitNode.id, 'เปิด Visit → ทำบัตร', this._findTransitionBetween(rootNode.id, newVisitNode.id), newVisitNode);
+            spinePrevId = newVisitNode.id;
+            curX += TREE_NODE_W + colGap;
+        }
+
+        if (screenNode) {
+            this.positions[screenNode.id] = { x: curX, y: spineTopY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter++, _cardKind: 'spine' }, screenNode));
+            var scrEdge = this._bestIncomingEdge(screenNode.id, [spinePrevId, rootNode.id]);
+            this._pushTreeEdge(spinePrevId, screenNode.id, 'รอซักประวัติ', scrEdge, screenNode);
+            spinePrevId = screenNode.id;
+            curX += TREE_NODE_W + colGap;
+        }
+
+        if (doctorNode) {
+            this.positions[doctorNode.id] = { x: curX, y: spineTopY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter++, _cardKind: 'spine' }, doctorNode));
+            var docEdge = this._bestIncomingEdge(doctorNode.id, [spinePrevId, 'screen', rootNode.id]);
+            this._pushTreeEdge(spinePrevId, doctorNode.id, 'รอเข้าห้องแพทย์', docEdge, doctorNode);
+            spinePrevId = doctorNode.id;
+            curX += TREE_NODE_W + colGap;
+        }
+
+        // Place Lab neatly ABOVE the screen -> doctor span (zero crossing!)
+        if (hasLab) {
+            var labW = 264;
+            var labH = 128;
+            var labAnchorX = this.positions.screen && this.positions.doctor
+                ? Math.round((this.positions.screen.x + this.positions.doctor.x + TREE_NODE_W - labW) / 2)
+                : (this.positions.screen ? this.positions.screen.x : (rootX + TREE_ROOT_W + colGap));
+            this.positions[labNode.id] = { x: labAnchorX, y: 48, w: labW, h: labH };
+            this.renderedNodes.push(Object.assign({ _stepNo: 'LAB', _cardKind: 'lab' }, labNode));
+
+            if (screenNode) {
+                var toLab = this._findTransitionBetween(screenNode.id, labNode.id);
+                this._pushTreeEdge(screenNode.id, labNode.id, 'ส่งตรวจแลป', toLab, labNode, { curveKind: 'lab_up' });
+            }
+            if (doctorNode) {
+                var fromLab = this._findTransitionBetween(labNode.id, doctorNode.id);
+                this._pushTreeEdge(labNode.id, doctorNode.id, 'ผลแลปออก → พบแพทย์', fromLab, doctorNode, { curveKind: 'lab_down' });
+            }
+        }
+
+        if (postDocNode && (toNum(postDocNode.visit_count) || 0) > 0) {
+            this.positions[postDocNode.id] = { x: curX, y: spineTopY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter++, _cardKind: 'spine' }, postDocNode));
+            var pdEdge = this._bestIncomingEdge(postDocNode.id, [spinePrevId, 'doctor']);
+            this._pushTreeEdge(spinePrevId, postDocNode.id, 'หลังพบแพทย์', pdEdge, postDocNode);
+            spinePrevId = postDocNode.id;
+            curX += TREE_NODE_W + colGap;
+        }
+
+        // Parallel Closing Column: Finance (top) + Pharmacy (bottom) cleanly stacked!
+        var hasFin = !!financeNode && (toNum(financeNode.visit_count) || 0) > 0;
+        var hasRx = !!pharmacyNode && (toNum(pharmacyNode.visit_count) || 0) > 0;
+        var closingX = curX;
+        var closingBottomY = spineTopY + TREE_NODE_H;
+
+        if (hasFin && hasRx) {
+            var finY = Math.max(48, spineTopY - 76);
+            var rxY = finY + TREE_NODE_H + 22;
+            this.positions[financeNode.id] = { x: closingX, y: finY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter + 'A', _cardKind: 'spine' }, financeNode));
+            this._pushTreeEdge(spinePrevId, financeNode.id, 'รอจ่ายเงิน', this._bestIncomingEdge(financeNode.id, [spinePrevId, 'post_doctor', 'doctor']), financeNode, { curveKind: 'split_top' });
+
+            this.positions[pharmacyNode.id] = { x: closingX, y: rxY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter + 'B', _cardKind: 'spine' }, pharmacyNode));
+            this._pushTreeEdge(spinePrevId, pharmacyNode.id, 'รอรับยา', this._bestIncomingEdge(pharmacyNode.id, [spinePrevId, 'post_doctor', 'doctor', 'finance']), pharmacyNode, { curveKind: 'split_bottom' });
+
+            closingBottomY = rxY + TREE_NODE_H;
+            curX += TREE_NODE_W + colGap;
+        } else if (hasFin) {
+            this.positions[financeNode.id] = { x: closingX, y: spineTopY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter++, _cardKind: 'spine' }, financeNode));
+            this._pushTreeEdge(spinePrevId, financeNode.id, 'รอจ่ายเงิน', this._bestIncomingEdge(financeNode.id, [spinePrevId, 'doctor']), financeNode);
+            curX += TREE_NODE_W + colGap;
+        } else if (hasRx) {
+            this.positions[pharmacyNode.id] = { x: closingX, y: spineTopY, w: TREE_NODE_W, h: TREE_NODE_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: stepCounter++, _cardKind: 'spine' }, pharmacyNode));
+            this._pushTreeEdge(spinePrevId, pharmacyNode.id, 'รอรับยา', this._bestIncomingEdge(pharmacyNode.id, [spinePrevId, 'doctor']), pharmacyNode);
+            curX += TREE_NODE_W + colGap;
+        }
+
+        // Terminal Goal Node: กลับบ้าน / เสร็จสิ้น (≤ 120 นาที)
+        var goalX = curX;
+        var goalY = spineTopY - 14;
+        this.positions[goalNode.id] = { x: goalX, y: goalY, w: TREE_GOAL_W, h: TREE_GOAL_H };
+        this.renderedNodes.push(Object.assign({ _stepNo: 'เป้า', _cardKind: 'goal' }, goalNode));
+
+        if (hasFin && hasRx) {
+            this._pushTreeEdge(financeNode.id, goalNode.id, 'เสร็จสิ้น', null, null, { curveKind: 'join_top', hidePill: true, severity: goalNode.severity });
+            this._pushTreeEdge(pharmacyNode.id, goalNode.id, 'รับยากลับบ้าน', null, null, { curveKind: 'join_bottom', hidePill: true, severity: goalNode.severity });
+        } else if (hasFin) {
+            this._pushTreeEdge(financeNode.id, goalNode.id, 'กลับบ้าน', null, null, { hidePill: true, severity: goalNode.severity });
+        } else if (hasRx) {
+            this._pushTreeEdge(pharmacyNode.id, goalNode.id, 'กลับบ้าน', null, null, { hidePill: true, severity: goalNode.severity });
+        } else if (spinePrevId !== rootNode.id) {
+            this._pushTreeEdge(spinePrevId, goalNode.id, 'กลับบ้าน', null, null, { hidePill: true, severity: goalNode.severity });
+        }
+
+        // Lower Branch Group: One-Stop & Specialized Clinics (clean 4-col grid branching from Root Trunk)
+        var opdAreaRightX = goalX + TREE_GOAL_W;
+        var oneStopStartY = Math.max(closingBottomY, goalY + TREE_GOAL_H) + 74;
+        var oneStopStartX = rootX + TREE_ROOT_W + 76;
+        var availableOneStopW = Math.max(opdAreaRightX - oneStopStartX, TREE_ONESTOP_W * 3 + 48);
+        var cols = Math.max(3, Math.min(5, Math.floor((availableOneStopW + 24) / (TREE_ONESTOP_W + 24))));
+        var osGapX = 24;
+        var osGapY = 26;
+
+        for (var o = 0; o < oneStopNodes.length; o++) {
+            var osNode = oneStopNodes[o];
+            var r = Math.floor(o / cols);
+            var c = o % cols;
+            var ox = oneStopStartX + c * (TREE_ONESTOP_W + osGapX);
+            var oy = oneStopStartY + r * (TREE_ONESTOP_H + osGapY);
+            this.positions[osNode.id] = { x: ox, y: oy, w: TREE_ONESTOP_W, h: TREE_ONESTOP_H };
+            this.renderedNodes.push(Object.assign({ _stepNo: 'One-Stop', _cardKind: 'onestop' }, osNode));
+
+            // Connect only the first card in each row cleanly to the left vertical Mind-Map trunk (no messy lines across cards!)
+            if (c === 0) {
+                this._pushTreeEdge(rootNode.id, osNode.id, 'สาย One-Stop', this._bestIncomingEdge(osNode.id, [rootNode.id]), osNode, {
+                    curveKind: 'trunk_branch',
+                    hidePill: true
+                });
+            }
+        }
+
+        var maxX = opdAreaRightX;
+        var maxY = Math.max(closingBottomY, goalY + TREE_GOAL_H);
+        for (var k in this.positions) {
+            if (!Object.prototype.hasOwnProperty.call(this.positions, k)) continue;
+            var p = this.positions[k];
+            if (p.x + p.w > maxX) maxX = p.x + p.w;
+            if (p.y + p.h > maxY) maxY = p.y + p.h;
+        }
+
+        this.laneMeta = {
+            mode: 'tree',
+            rootX: rootX,
+            rootY: rootY,
+            opdX: rootX + TREE_ROOT_W + 46,
+            opdY: hasLab ? 22 : spineTopY - 34,
+            opdW: opdAreaRightX - (rootX + TREE_ROOT_W + 46) + 22,
+            opdH: Math.max(closingBottomY, goalY + TREE_GOAL_H) - (hasLab ? 22 : spineTopY - 34) + 22,
+            hasOneStop: oneStopNodes.length > 0,
+            osX: oneStopStartX - 24,
+            osY: oneStopStartY - 38,
+            osW: Math.max(opdAreaRightX - oneStopStartX + 46, Math.min(oneStopNodes.length, cols) * (TREE_ONESTOP_W + osGapX) + 24),
+            osH: oneStopNodes.length > 0
+                ? (Math.floor((oneStopNodes.length - 1) / cols) + 1) * (TREE_ONESTOP_H + osGapY) + 34
+                : 0
+        };
+
+        this.stageBounds = {
+            width: Math.max(maxX + 40, 1060),
+            height: Math.max(maxY + 42, 480)
+        };
+
+        this._renderStage();
+    };
+
+    QueueFlowMindMap.prototype._pushTreeEdge = function (fromId, toId, fallbackLabel, realEdge, targetNode, extra) {
+        var opts = extra || {};
+        var avgWait = realEdge ? toNum(realEdge.avg_wait_min) : (targetNode ? toNum(targetNode.avg_wait_in_min) : null);
+        var medWait = realEdge ? toNum(realEdge.median_wait_min) : (targetNode ? toNum(targetNode.median_wait_in_min) : null);
+        var p90Wait = realEdge ? toNum(realEdge.p90_wait_min) : (targetNode ? toNum(targetNode.p90_wait_in_min) : null);
+        var cnt = realEdge ? (toNum(realEdge.transition_count) || 0) : (targetNode ? (toNum(targetNode.visit_count) || 0) : 0);
+        var sev = opts.severity || (realEdge && realEdge.severity) || (targetNode && targetNode.severity) || 'neutral';
+
+        this.renderedEdges.push({
+            id: fromId + '->' + toId,
+            from: fromId,
+            to: toId,
+            label: (realEdge && realEdge.label) || fallbackLabel,
+            transition_count: cnt,
+            share_pct: realEdge ? realEdge.share_pct : (targetNode ? targetNode.share_pct : 0),
+            avg_wait_min: avgWait,
+            median_wait_min: medWait,
+            p90_wait_min: p90Wait,
+            severity: sev,
+            _curveKind: opts.curveKind || 'straight',
+            _hidePill: !!opts.hidePill,
+            _realEdge: realEdge || null
+        });
+    };
+
+    /* =========================================================================
+     * MODE 2: CLEANED-UP FULL TRANSITION FLOW GRAPH
+     * Filters out low-volume noise (<3 visits) and limits default pill clutter.
+     * ========================================================================= */
+    QueueFlowMindMap.prototype._buildFlowGraph = function () {
+        var roots = [];
+        var spine = [];
+        var ancillary = [];
+        var oneStop = [];
+
+        for (var i = 0; i < this.nodes.length; i++) {
+            var n = this.nodes[i];
+            var lane = n.lane || 'one_stop';
+            if (lane === 'root') roots.push(n);
+            else if (lane === 'opd_spine') spine.push(n);
+            else if (lane === 'ancillary') ancillary.push(n);
+            else oneStop.push(n);
+        }
+
+        function byOrder(a, b) {
+            return (Number(a.order) || 999) - (Number(b.order) || 999);
+        }
+
+        roots.sort(byOrder);
+        spine.sort(byOrder);
+        ancillary.sort(byOrder);
+        oneStop.sort(function (a, b) {
+            return (Number(b.visit_count) || 0) - (Number(a.visit_count) || 0);
+        });
+
+        this.positions = {};
+        this.renderedNodes = [];
+        this.renderedEdges = [];
+
+        var hasAncillary = ancillary.length > 0;
+        var spineY = hasAncillary ? 250 : 88;
+        var stepX = 286;
+        var startX = 40;
+
+        for (var r = 0; r < roots.length; r++) {
+            this.positions[roots[r].id] = { x: startX, y: spineY + r * (FLOW_NODE_H + 36), w: FLOW_NODE_W, h: FLOW_NODE_H };
+            this.renderedNodes.push(Object.assign({ _cardKind: 'flow' }, roots[r]));
+        }
+
+        var spineStartX = roots.length > 0 ? startX + stepX : startX;
+        for (var s = 0; s < spine.length; s++) {
+            this.positions[spine[s].id] = { x: spineStartX + s * stepX, y: spineY, w: FLOW_NODE_W, h: FLOW_NODE_H };
+            this.renderedNodes.push(Object.assign({ _cardKind: 'flow' }, spine[s]));
+        }
+
+        if (hasAncillary) {
+            var anchorX = this.positions.screen && this.positions.doctor
+                ? (this.positions.screen.x + this.positions.doctor.x) / 2
+                : spineStartX + stepX;
+            var ancStartX = Math.max(spineStartX, anchorX - ((ancillary.length - 1) * stepX) / 2);
+            for (var a = 0; a < ancillary.length; a++) {
+                this.positions[ancillary[a].id] = { x: ancStartX + a * stepX, y: 42, w: FLOW_NODE_W, h: FLOW_NODE_H };
+                this.renderedNodes.push(Object.assign({ _cardKind: 'flow' }, ancillary[a]));
+            }
+        }
+
+        var oneStopStartY = spineY + FLOW_NODE_H + 128;
+        var colsPerRow = Math.max(4, Math.min(5, spine.length || 5));
+        var osStepX = 264;
+        var osStepY = FLOW_NODE_H + 56;
+        for (var o = 0; o < oneStop.length; o++) {
+            var row = Math.floor(o / colsPerRow);
+            var col = o % colsPerRow;
+            this.positions[oneStop[o].id] = { x: spineStartX + col * osStepX, y: oneStopStartY + row * osStepY, w: FLOW_NODE_W, h: FLOW_NODE_H };
+            this.renderedNodes.push(Object.assign({ _cardKind: 'flow' }, oneStop[o]));
+        }
+
+        // Keep meaningful edges (filter out tiny 1-2 visit noise unless total edges <= 12)
+        var sortedEdges = this.edges.slice().sort(function (a, b) {
+            return (toNum(b.transition_count) || 0) - (toNum(a.transition_count) || 0);
+        });
+        var minCount = sortedEdges.length > 14 ? 3 : 1;
+        var pillRank = 0;
+        for (var ei = 0; ei < sortedEdges.length; ei++) {
+            var ed = sortedEdges[ei];
+            if (!this.positions[ed.from] || !this.positions[ed.to]) continue;
+            if ((toNum(ed.transition_count) || 0) < minCount) continue;
+            pillRank++;
+            this.renderedEdges.push(Object.assign({
+                _curveKind: 'flow',
+                _hidePill: pillRank > 10 // show pills for top 10 edges only so they never pile up!
+            }, ed));
+        }
+
+        var maxX = 0;
+        var maxY = 0;
+        for (var k in this.positions) {
+            if (!Object.prototype.hasOwnProperty.call(this.positions, k)) continue;
+            var p = this.positions[k];
+            if (p.x + p.w > maxX) maxX = p.x + p.w;
+            if (p.y + p.h > maxY) maxY = p.y + p.h;
+        }
+
+        this.laneMeta = {
+            mode: 'flow',
+            spineStartX: spineStartX,
+            spineY: spineY,
+            spineEndX: spine.length > 0 ? spineStartX + (spine.length - 1) * stepX + FLOW_NODE_W : maxX,
+            hasOneStop: oneStop.length > 0,
+            oneStopStartY: oneStopStartY,
+            oneStopEndX: oneStop.length > 0 ? spineStartX + Math.min(oneStop.length - 1, colsPerRow - 1) * osStepX + FLOW_NODE_W : spineStartX + FLOW_NODE_W,
+            oneStopEndY: oneStop.length > 0 ? oneStopStartY + Math.floor((oneStop.length - 1) / colsPerRow) * osStepY + FLOW_NODE_H : oneStopStartY
+        };
+
+        this.stageBounds = {
+            width: Math.max(maxX + 60, 960),
+            height: Math.max(maxY + 60, 520)
+        };
+
+        this._renderStage();
+    };
+
+    /* =========================================================================
+     * RENDERING (SHARED FOR BOTH MODES)
+     * ========================================================================= */
+    QueueFlowMindMap.prototype._renderStage = function () {
         var self = this;
         this.stageEl.style.width = this.stageBounds.width + 'px';
         this.stageEl.style.height = this.stageBounds.height + 'px';
@@ -542,13 +905,14 @@
         this.edgePillLayer.innerHTML = '';
         this.nodeLayer.innerHTML = '';
 
-        // SVG defs: arrowheads per severity
+        // SVG Arrowhead markers
         var defs = document.createElementNS(SVG_NS, 'defs');
         var markerDefs = [
             { id: 'qf-arrow-ok', color: '#10b981' },
             { id: 'qf-arrow-warn', color: '#f59e0b' },
             { id: 'qf-arrow-critical', color: '#ef4444' },
-            { id: 'qf-arrow-neutral', color: '#64748b' }
+            { id: 'qf-arrow-neutral', color: '#64748b' },
+            { id: 'qf-arrow-trunk', color: '#3b82f6' }
         ];
         for (var m = 0; m < markerDefs.length; m++) {
             var marker = document.createElementNS(SVG_NS, 'marker');
@@ -567,17 +931,16 @@
         }
         this.svgEl.appendChild(defs);
 
-        // Background lane bands for clear visual hierarchy
         this._renderLaneBands();
 
-        // Detect bidirectional edge pairs to offset curves cleanly
+        // Detect bidirectional pairs for Flow mode
         var pairCounts = {};
         var maxEdgeCount = 1;
-        for (var e = 0; e < this.edges.length; e++) {
-            var ed = this.edges[e];
+        for (var e = 0; e < this.renderedEdges.length; e++) {
+            var ed = this.renderedEdges[e];
             var pairKey = ed.from < ed.to ? ed.from + '::' + ed.to : ed.to + '::' + ed.from;
             pairCounts[pairKey] = (pairCounts[pairKey] || 0) + 1;
-            var tc = Number(ed.transition_count) || 0;
+            var tc = toNum(ed.transition_count) || 0;
             if (tc > maxEdgeCount) maxEdgeCount = tc;
         }
 
@@ -585,36 +948,40 @@
         var edgeGroup = document.createElementNS(SVG_NS, 'g');
         this.svgEl.appendChild(edgeGroup);
 
-        for (var ei = 0; ei < this.edges.length; ei++) {
-            var edge = this.edges[ei];
+        for (var ei = 0; ei < this.renderedEdges.length; ei++) {
+            var edge = this.renderedEdges[ei];
             var pFrom = this.positions[edge.from];
             var pTo = this.positions[edge.to];
             if (!pFrom || !pTo) continue;
 
             var pk = edge.from < edge.to ? edge.from + '::' + edge.to : edge.to + '::' + edge.from;
-            var isBi = pairCounts[pk] > 1;
+            var isBi = this.layoutMode === 'flow' && pairCounts[pk] > 1;
             var biDir = isBi ? (edge.from < edge.to ? -1 : 1) : 0;
 
-            var geom = this._computeEdgeCurve(pFrom, pTo, biDir);
+            var geom = this._computeEdgeGeom(pFrom, pTo, edge._curveKind, biDir);
             var sev = edge.severity || 'neutral';
-            var color = severityColor(sev);
-            var ratio = Math.sqrt((Number(edge.transition_count) || 1) / maxEdgeCount);
-            var strokeW = 2.2 + ratio * 4.8;
+            var isTrunk = edge._curveKind === 'trunk_branch';
+            var color = isTrunk ? '#3b82f6' : severityColor(sev);
+            var ratio = Math.sqrt((toNum(edge.transition_count) || 1) / maxEdgeCount);
+            var strokeW = isTrunk ? 2.6 : (this.layoutMode === 'tree' ? (2.6 + ratio * 3.2) : (2.0 + ratio * 4.2));
 
             var pathEl = document.createElementNS(SVG_NS, 'path');
             pathEl.setAttribute('d', geom.d);
-            pathEl.setAttribute('class', 'qf-mm-edge-path ' + severityClass(sev));
+            pathEl.setAttribute('class', 'qf-mm-edge-path ' + severityClass(sev) + (isTrunk ? ' is-trunk' : ''));
             pathEl.setAttribute('data-edge-id', edge.id);
             pathEl.setAttribute('stroke', color);
             pathEl.setAttribute('stroke-width', strokeW.toFixed(2));
-            pathEl.setAttribute('marker-end', 'url(#qf-arrow-' + (sev === 'ok' || sev === 'warn' || sev === 'critical' ? sev : 'neutral') + ')');
+            if (edge._curveKind === 'lab_up' || edge._curveKind === 'lab_down') {
+                pathEl.setAttribute('stroke-dasharray', '7 4');
+            }
+            pathEl.setAttribute('marker-end', 'url(#qf-arrow-' + (isTrunk ? 'trunk' : (sev === 'ok' || sev === 'warn' || sev === 'critical' ? sev : 'neutral')) + ')');
 
             var hitEl = document.createElementNS(SVG_NS, 'path');
             hitEl.setAttribute('d', geom.d);
             hitEl.setAttribute('class', 'qf-mm-edge-hit');
             hitEl.setAttribute('data-edge-id', edge.id);
 
-            (function (edgeObj) {
+            (function (edgeObj, gObj) {
                 var onClick = function (ev) {
                     ev.stopPropagation();
                     self._selectEdge(edgeObj.id);
@@ -635,98 +1002,185 @@
                 hitEl.addEventListener('mousemove', onMove);
                 hitEl.addEventListener('mouseleave', onLeave);
 
-                // Edge centered badge pill
-                var pill = document.createElement('div');
-                pill.className = 'qf-mm-edge-pill ' + severityClass(edgeObj.severity);
-                pill.setAttribute('data-edge-id', edgeObj.id);
-                pill.style.left = geom.midX.toFixed(1) + 'px';
-                pill.style.top = geom.midY.toFixed(1) + 'px';
+                if (!edgeObj._hidePill) {
+                    var pill = document.createElement('div');
+                    pill.className = 'qf-mm-edge-pill ' + severityClass(edgeObj.severity);
+                    pill.setAttribute('data-edge-id', edgeObj.id);
+                    pill.style.left = gObj.midX.toFixed(1) + 'px';
+                    pill.style.top = gObj.midY.toFixed(1) + 'px';
 
-                var waitVal = self._getEdgeMetricVal(edgeObj);
-                pill.innerHTML =
-                    'รอ ' + escapeHtml(fmtNum(waitVal, 1)) + ' น. • ' +
-                    escapeHtml(fmtInt(edgeObj.transition_count)) + ' คน';
+                    var waitVal = self._getEdgeMetricVal(edgeObj);
+                    var waitStr = waitVal !== null ? ('รอ ' + fmtNum(waitVal, 1) + ' น.') : (edgeObj.label || 'เชื่อมต่อ');
+                    pill.innerHTML =
+                        '<span class="qf-mm-pill-main">' + escapeHtml(waitStr) + '</span>' +
+                        (edgeObj.transition_count > 0
+                            ? '<span class="qf-mm-pill-cnt">' + escapeHtml(fmtInt(edgeObj.transition_count)) + ' คน</span>'
+                            : '');
 
-                pill.addEventListener('click', onClick);
-                pill.addEventListener('mouseenter', onEnter);
-                pill.addEventListener('mousemove', onMove);
-                pill.addEventListener('mouseleave', onLeave);
+                    pill.addEventListener('click', onClick);
+                    pill.addEventListener('mouseenter', onEnter);
+                    pill.addEventListener('mousemove', onMove);
+                    pill.addEventListener('mouseleave', onLeave);
 
-                self.edgePillLayer.appendChild(pill);
-            })(edge);
+                    self.edgePillLayer.appendChild(pill);
+                }
+            })(edge, geom);
 
             edgeGroup.appendChild(pathEl);
             edgeGroup.appendChild(hitEl);
         }
 
         // Render nodes
-        var modeLbl = this._metricModeShort();
-        for (var ni = 0; ni < this.nodes.length; ni++) {
-            var node = this.nodes[ni];
+        for (var ni = 0; ni < this.renderedNodes.length; ni++) {
+            var node = this.renderedNodes[ni];
             var pos = this.positions[node.id];
             if (!pos) continue;
 
-            var card = document.createElement('div');
-            var laneCls = 'lane-' + (node.lane || 'one_stop');
-            card.className = 'qf-mm-node ' + laneCls + ' ' + severityClass(node.severity);
-            card.setAttribute('data-node-id', node.id);
-            card.style.left = pos.x + 'px';
-            card.style.top = pos.y + 'px';
+            var card = this._createNodeCard(node, pos);
+            this.nodeLayer.appendChild(card);
+        }
+    };
 
-            var isRoot = node.lane === 'root';
-            var svcVal = this._getNodeMetricVal(node, 'service');
-            var waitValNode = this._getNodeMetricVal(node, 'wait');
-            var peakTxt = node.peak_slot ? ('พีค ' + node.peak_slot) : '—';
+    QueueFlowMindMap.prototype._createNodeCard = function (node, pos) {
+        var self = this;
+        var card = document.createElement('div');
+        var kind = node._cardKind || 'flow';
+        var laneCls = 'lane-' + (node.lane || 'one_stop');
+        card.className = 'qf-mm-node ' + laneCls + ' kind-' + kind + ' ' + severityClass(node.severity);
+        card.setAttribute('data-node-id', node.id);
+        card.style.left = pos.x + 'px';
+        card.style.top = pos.y + 'px';
+        card.style.width = pos.w + 'px';
+        card.style.minHeight = pos.h + 'px';
 
-            var metricsHtml = isRoot
-                ? '<div class="qf-mm-node-metrics">' +
-                      '<div><div class="qf-mm-node-metric-lbl">จำนวน Visit</div>' +
-                      '<div class="qf-mm-node-metric-val">' + escapeHtml(fmtInt(node.visit_count)) + '</div></div>' +
-                      '<div><div class="qf-mm-node-metric-lbl">เวลารวมเฉลี่ย</div>' +
-                      '<div class="qf-mm-node-metric-val">' + escapeHtml(fmtNum(node.avg_total_visit_min, 1)) + ' น.</div></div>' +
-                  '</div>'
-                : '<div class="qf-mm-node-metrics">' +
-                      '<div><div class="qf-mm-node-metric-lbl">บริการ (' + escapeHtml(modeLbl) + ')</div>' +
-                      '<div class="qf-mm-node-metric-val">' + escapeHtml(fmtNum(svcVal, 1)) + ' น.</div></div>' +
-                      '<div><div class="qf-mm-node-metric-lbl">รอเข้าจุด (' + escapeHtml(modeLbl) + ')</div>' +
-                      '<div class="qf-mm-node-metric-val">' + escapeHtml(fmtNum(waitValNode, 1)) + ' น.</div></div>' +
-                  '</div>';
+        var modeLbl = this._metricModeShort();
+        var svcVal = this._getNodeMetricVal(node, 'service');
+        var waitVal = this._getNodeMetricVal(node, 'wait');
+        var totalVal = toNum(node.avg_total_visit_min);
 
-            var subText = node.sublabel || '';
-            var codePill = node.code ? '<span class="qf-mm-code-pill">' + escapeHtml(node.code) + '</span>' : '';
-            var shareStr = toNum(node.share_pct) !== null ? (fmtNum(node.share_pct, 1) + '%') : '';
+        if (kind === 'root') {
+            var avgT = toNum(this.summary.avg_total_min) || totalVal || 0;
+            var passPct = toNum(this.summary.within_120_pct);
+            var passOk = avgT <= this.targetMin;
+            card.innerHTML =
+                '<div class="qf-mm-root-kicker"><i class="fas fa-play-circle"></i> จุดเริ่มต้นทั้งระบบ</div>' +
+                '<div class="qf-mm-node-title qf-mm-root-title">' + escapeHtml(node.label || 'เปิด Visit') + '</div>' +
+                '<div class="qf-mm-root-big">' + escapeHtml(fmtInt(node.visit_count)) + ' <span>Visit</span></div>' +
+                '<div class="qf-mm-root-stats">' +
+                    '<div><span>เฉลี่ยกลับบ้าน</span><strong>' + escapeHtml(fmtNum(avgT, 1)) + ' น.</strong></div>' +
+                    '<div><span>ผ่าน ≤' + escapeHtml(String(this.targetMin)) + ' น.</span><strong class="' + (passOk ? 'is-ok' : 'is-crit') + '">' +
+                        escapeHtml(passPct !== null ? (fmtNum(passPct, 1) + '%') : '—') + '</strong></div>' +
+                '</div>';
+        } else if (kind === 'goal') {
+            var gAvg = toNum(this.summary.avg_total_min) || 0;
+            var gPass = toNum(this.summary.within_120_pct);
+            var gOver = toNum(this.summary.over_120_count) || 0;
+            var gDiff = gAvg - this.targetMin;
+            var gPassed = gAvg <= this.targetMin;
+            card.innerHTML =
+                '<div class="qf-mm-goal-kicker"><i class="fas fa-flag-checkered"></i> เป้าหมาย ≤ ' + escapeHtml(String(this.targetMin)) + ' นาที</div>' +
+                '<div class="qf-mm-node-title qf-mm-goal-title">กลับบ้าน / เสร็จสิ้น</div>' +
+                '<div class="qf-mm-goal-big ' + (gPassed ? 'is-ok' : 'is-crit') + '">' +
+                    escapeHtml(fmtNum(gAvg, 1)) + ' <span>นาทีเฉลี่ย</span>' +
+                '</div>' +
+                '<div class="qf-mm-goal-diff ' + (gPassed ? 'is-ok' : 'is-crit') + '">' +
+                    (gPassed
+                        ? ('✓ ต่ำกว่าเป้า ' + escapeHtml(fmtNum(Math.abs(gDiff), 1)) + ' น.')
+                        : ('✕ เกินเป้า +' + escapeHtml(fmtNum(gDiff, 1)) + ' น.')) +
+                '</div>' +
+                '<div class="qf-mm-goal-foot">' +
+                    '<span>ผ่าน: <strong>' + escapeHtml(gPass !== null ? (fmtNum(gPass, 1) + '%') : '—') + '</strong></span>' +
+                    '<span>เกินเป้า: <strong>' + escapeHtml(fmtInt(gOver)) + ' ราย</strong></span>' +
+                '</div>';
+        } else if (kind === 'lab') {
+            var ld = this.labDetail || {};
+            var lRec = ld.wait_receive ? toNum(ld.wait_receive.avg_min) : null;
+            var lProc = ld.process_report ? toNum(ld.process_report.avg_min) : null;
+            var lTot = ld.total_turnaround ? toNum(ld.total_turnaround.avg_min) : svcVal;
+            card.innerHTML =
+                '<div class="qf-mm-node-head">' +
+                    '<span class="qf-mm-step-badge is-lab"><i class="fas fa-flask"></i> LAB</span>' +
+                    '<div class="qf-mm-node-title">' + escapeHtml(node.label) + '</div>' +
+                    '<span class="qf-mm-code-pill">' + escapeHtml(fmtInt(node.visit_count)) + ' คน</span>' +
+                '</div>' +
+                '<div class="qf-mm-lab-steps">' +
+                    '<div><span>รอเจาะ/รับ</span><strong>' + escapeHtml(fmtNum(lRec, 1)) + ' น.</strong></div>' +
+                    '<div class="qf-mm-lab-arrow">→</div>' +
+                    '<div><span>ตรวจ/ออกผล</span><strong>' + escapeHtml(fmtNum(lProc, 1)) + ' น.</strong></div>' +
+                    '<div class="qf-mm-lab-arrow">=</div>' +
+                    '<div class="is-total"><span>รวมแลป</span><strong>' + escapeHtml(fmtNum(lTot, 1)) + ' น.</strong></div>' +
+                '</div>' +
+                '<div class="qf-mm-node-foot">' +
+                    '<span>สัดส่วนมีแลป ' + escapeHtml(fmtNum(node.share_pct, 1)) + '%</span>' +
+                    '<span>คลิกดูรายละเอียด <i class="fas fa-chevron-right"></i></span>' +
+                '</div>';
+        } else if (kind === 'onestop') {
+            var overTarget = totalVal !== null && totalVal > this.targetMin;
+            var targetBadgeHtml = totalVal !== null
+                ? (overTarget
+                    ? '<span class="qf-mm-target-chip is-crit">เกินเป้า ' + escapeHtml(String(this.targetMin)) + ' น.</span>'
+                    : '<span class="qf-mm-target-chip is-ok">ผ่าน ≤' + escapeHtml(String(this.targetMin)) + ' น.</span>')
+                : '';
 
             card.innerHTML =
                 '<div class="qf-mm-node-head">' +
                     '<div class="qf-mm-node-title">' + escapeHtml(node.label) + '</div>' +
-                    codePill +
+                    '<span class="qf-mm-code-pill">' + escapeHtml(node.code || '') + '</span>' +
                 '</div>' +
-                '<div class="qf-mm-node-sub" title="' + escapeHtml(subText) + '">' + escapeHtml(subText || '\u00A0') + '</div>' +
-                metricsHtml +
+                '<div class="qf-mm-onestop-grid">' +
+                    '<div><span>รอเข้าจุด</span><strong>' + escapeHtml(fmtNum(waitVal, 1)) + ' น.</strong></div>' +
+                    '<div><span>เวลาบริการ</span><strong>' + escapeHtml(fmtNum(svcVal, 1)) + ' น.</strong></div>' +
+                    '<div class="' + (overTarget ? 'is-crit' : 'is-ok') + '"><span>รวมกลับบ้าน</span><strong>' + escapeHtml(fmtNum(totalVal, 1)) + ' น.</strong></div>' +
+                '</div>' +
+                '<div class="qf-mm-node-foot">' +
+                    '<span><i class="fas fa-users" style="font-size:10px;margin-right:4px;"></i>' + escapeHtml(fmtInt(node.visit_count)) + ' คน (' + escapeHtml(fmtNum(node.share_pct, 1)) + '%)</span>' +
+                    targetBadgeHtml +
+                '</div>';
+        } else {
+            // Spine card or Flow card
+            var stepBadge = node._stepNo
+                ? '<span class="qf-mm-step-badge">' + escapeHtml(String(node._stepNo)) + '</span>'
+                : '';
+            var subCount = Array.isArray(node.sub_items) ? node.sub_items.length : 0;
+            var subHint = subCount > 1
+                ? ('มี ' + subCount + ' จุดย่อย (คลิกดู)')
+                : (node.sublabel || '');
+
+            card.innerHTML =
+                '<div class="qf-mm-node-head">' +
+                    stepBadge +
+                    '<div class="qf-mm-node-title">' + escapeHtml(node.label) + '</div>' +
+                    (node.code ? '<span class="qf-mm-code-pill">' + escapeHtml(node.code) + '</span>' : '') +
+                '</div>' +
+                '<div class="qf-mm-node-sub" title="' + escapeHtml(subHint) + '">' + escapeHtml(subHint || '\u00A0') + '</div>' +
+                '<div class="qf-mm-node-metrics">' +
+                    '<div><div class="qf-mm-node-metric-lbl">บริการ (' + escapeHtml(modeLbl) + ')</div>' +
+                    '<div class="qf-mm-node-metric-val">' + escapeHtml(fmtNum(svcVal, 1)) + ' น.</div></div>' +
+                    '<div><div class="qf-mm-node-metric-lbl">รอเข้าจุด (' + escapeHtml(modeLbl) + ')</div>' +
+                    '<div class="qf-mm-node-metric-val">' + escapeHtml(fmtNum(waitVal, 1)) + ' น.</div></div>' +
+                '</div>' +
                 '<div class="qf-mm-node-foot">' +
                     '<span><i class="fas fa-users" style="font-size:10px;margin-right:4px;"></i>' +
-                    escapeHtml(fmtInt(node.visit_count)) + (shareStr ? ' (' + escapeHtml(shareStr) + ')' : '') + '</span>' +
-                    '<span>' + escapeHtml(peakTxt) + '</span>' +
+                        escapeHtml(fmtInt(node.visit_count)) + ' (' + escapeHtml(fmtNum(node.share_pct, 1)) + '%)</span>' +
+                    '<span>พีค ' + escapeHtml(node.peak_slot || '—') + '</span>' +
                 '</div>';
-
-            (function (nodeObj) {
-                card.addEventListener('click', function (ev) {
-                    ev.stopPropagation();
-                    self._selectNode(nodeObj.id);
-                });
-                card.addEventListener('mouseenter', function (ev) {
-                    self._showNodeTooltip(nodeObj, ev);
-                });
-                card.addEventListener('mousemove', function (ev) {
-                    self._positionTooltip(ev);
-                });
-                card.addEventListener('mouseleave', function () {
-                    self._hideTooltip();
-                });
-            })(node);
-
-            this.nodeLayer.appendChild(card);
         }
+
+        card.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            self._selectNode(node.id);
+        });
+        card.addEventListener('mouseenter', function (ev) {
+            self._showNodeTooltip(node, ev);
+        });
+        card.addEventListener('mousemove', function (ev) {
+            self._positionTooltip(ev);
+        });
+        card.addEventListener('mouseleave', function () {
+            self._hideTooltip();
+        });
+
+        return card;
     };
 
     QueueFlowMindMap.prototype._renderLaneBands = function () {
@@ -735,114 +1189,242 @@
 
         var bandGroup = document.createElementNS(SVG_NS, 'g');
 
-        // OPD Spine subtle guide band
-        var spineBand = document.createElementNS(SVG_NS, 'rect');
-        spineBand.setAttribute('class', 'qf-mm-lane-band');
-        spineBand.setAttribute('x', String(lm.spineStartX - 18));
-        spineBand.setAttribute('y', String(lm.spineY - 28));
-        spineBand.setAttribute('width', String(Math.max(300, lm.spineEndX - lm.spineStartX + 36)));
-        spineBand.setAttribute('height', String(NODE_H + 46));
-        bandGroup.appendChild(spineBand);
+        if (lm.mode === 'tree') {
+            var opdBand = document.createElementNS(SVG_NS, 'rect');
+            opdBand.setAttribute('class', 'qf-mm-lane-band');
+            opdBand.setAttribute('x', String(lm.opdX));
+            opdBand.setAttribute('y', String(lm.opdY));
+            opdBand.setAttribute('width', String(Math.max(300, lm.opdW)));
+            opdBand.setAttribute('height', String(Math.max(200, lm.opdH)));
+            bandGroup.appendChild(opdBand);
 
-        var spineLbl = document.createElementNS(SVG_NS, 'text');
-        spineLbl.setAttribute('class', 'qf-mm-lane-label');
-        spineLbl.setAttribute('x', String(lm.spineStartX - 6));
-        spineLbl.setAttribute('y', String(lm.spineY - 10));
-        spineLbl.textContent = 'เส้นทางหลักผู้ป่วยนอก (Main OPD Spine)';
-        bandGroup.appendChild(spineLbl);
+            var opdLbl = document.createElementNS(SVG_NS, 'text');
+            opdLbl.setAttribute('class', 'qf-mm-lane-label');
+            opdLbl.setAttribute('x', String(lm.opdX + 16));
+            opdLbl.setAttribute('y', String(lm.opdY + 22));
+            opdLbl.textContent = 'กิ่งที่ 1: เส้นทางหลักผู้ป่วยนอก (OPD ตั้งแต่เริ่มกิจกรรม → กลับบ้าน เป้าหมาย ≤ ' + this.targetMin + ' นาที)';
+            bandGroup.appendChild(opdLbl);
 
-        // One-Stop & Specialized Clinics Lane
-        if (lm.hasOneStop) {
-            var osBand = document.createElementNS(SVG_NS, 'rect');
-            osBand.setAttribute('class', 'qf-mm-lane-band qf-mm-lane-band-onestop');
-            osBand.setAttribute('x', String(lm.spineStartX - 18));
-            osBand.setAttribute('y', String(lm.oneStopStartY - 32));
-            osBand.setAttribute('width', String(Math.max(320, lm.oneStopEndX - lm.spineStartX + 36)));
-            osBand.setAttribute('height', String(lm.oneStopEndY - lm.oneStopStartY + 50));
-            bandGroup.appendChild(osBand);
+            if (lm.hasOneStop) {
+                var osBand = document.createElementNS(SVG_NS, 'rect');
+                osBand.setAttribute('class', 'qf-mm-lane-band qf-mm-lane-band-onestop');
+                osBand.setAttribute('x', String(lm.osX));
+                osBand.setAttribute('y', String(lm.osY));
+                osBand.setAttribute('width', String(Math.max(320, lm.osW)));
+                osBand.setAttribute('height', String(Math.max(160, lm.osH)));
+                bandGroup.appendChild(osBand);
 
-            var osLbl = document.createElementNS(SVG_NS, 'text');
-            osLbl.setAttribute('class', 'qf-mm-lane-label');
-            osLbl.setAttribute('x', String(lm.spineStartX - 6));
-            osLbl.setAttribute('y', String(lm.oneStopStartY - 12));
-            osLbl.textContent = 'จุดบริการ One-Stop และคลินิกเฉพาะทาง (Dynamic จากข้อมูลจริง)';
-            bandGroup.appendChild(osLbl);
+                var osLbl = document.createElementNS(SVG_NS, 'text');
+                osLbl.setAttribute('class', 'qf-mm-lane-label');
+                osLbl.setAttribute('x', String(lm.osX + 16));
+                osLbl.setAttribute('y', String(lm.osY + 22));
+                osLbl.textContent = 'กิ่งที่ 2: จุดบริการ One-Stop และคลินิกเฉพาะทาง (แสดงเวลารอเข้าจุด • เวลาบริการ • เวลารวมกลับบ้านเทียบเป้า ' + this.targetMin + ' น.)';
+                bandGroup.appendChild(osLbl);
+            }
+        } else {
+            var spineBand = document.createElementNS(SVG_NS, 'rect');
+            spineBand.setAttribute('class', 'qf-mm-lane-band');
+            spineBand.setAttribute('x', String(lm.spineStartX - 18));
+            spineBand.setAttribute('y', String(lm.spineY - 28));
+            spineBand.setAttribute('width', String(Math.max(300, lm.spineEndX - lm.spineStartX + 36)));
+            spineBand.setAttribute('height', String(FLOW_NODE_H + 46));
+            bandGroup.appendChild(spineBand);
+
+            var spineLbl = document.createElementNS(SVG_NS, 'text');
+            spineLbl.setAttribute('class', 'qf-mm-lane-label');
+            spineLbl.setAttribute('x', String(lm.spineStartX - 6));
+            spineLbl.setAttribute('y', String(lm.spineY - 10));
+            spineLbl.textContent = 'เส้นทางหลักผู้ป่วยนอก (Main OPD Spine — แสดงเฉพาะเส้นทาง ≥ 3 คน เพื่อลดความซับซ้อน)';
+            bandGroup.appendChild(spineLbl);
+
+            if (lm.hasOneStop) {
+                var osB = document.createElementNS(SVG_NS, 'rect');
+                osB.setAttribute('class', 'qf-mm-lane-band qf-mm-lane-band-onestop');
+                osB.setAttribute('x', String(lm.spineStartX - 18));
+                osB.setAttribute('y', String(lm.oneStopStartY - 32));
+                osB.setAttribute('width', String(Math.max(320, lm.oneStopEndX - lm.spineStartX + 36)));
+                osB.setAttribute('height', String(lm.oneStopEndY - lm.oneStopStartY + 50));
+                bandGroup.appendChild(osB);
+
+                var osL = document.createElementNS(SVG_NS, 'text');
+                osL.setAttribute('class', 'qf-mm-lane-label');
+                osL.setAttribute('x', String(lm.spineStartX - 6));
+                osL.setAttribute('y', String(lm.oneStopStartY - 12));
+                osL.textContent = 'จุดบริการ One-Stop และคลินิกเฉพาะทาง (คลิกที่จุดเพื่อดูเส้นทางเชื่อมต่อทั้งหมด)';
+                bandGroup.appendChild(osL);
+            }
         }
 
         this.svgEl.appendChild(bandGroup);
     };
 
-    QueueFlowMindMap.prototype._computeEdgeCurve = function (pFrom, pTo, biDir) {
-        var fromCx = pFrom.x + NODE_W / 2;
-        var fromCy = pFrom.y + NODE_H / 2;
-        var toCx = pTo.x + NODE_W / 2;
-        var toCy = pTo.y + NODE_H / 2;
+    QueueFlowMindMap.prototype._computeEdgeGeom = function (pFrom, pTo, curveKind, biDir) {
+        var x1, y1, x2, y2, cx1, cy1, cx2, cy2, midX, midY;
+
+        if (curveKind === 'lab_up') {
+            x1 = pFrom.x + pFrom.w * 0.55;
+            y1 = pFrom.y;
+            x2 = pTo.x;
+            y2 = pTo.y + pTo.h * 0.52;
+            cx1 = x1;
+            cy1 = y2;
+            cx2 = x2 - 44;
+            cy2 = y2;
+            midX = x1 + (x2 - x1) * 0.42;
+            midY = y2 - 14;
+            return {
+                d: 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+                    ' C ' + cx1.toFixed(1) + ' ' + cy1.toFixed(1) + ', ' +
+                    cx2.toFixed(1) + ' ' + cy2.toFixed(1) + ', ' +
+                    x2.toFixed(1) + ' ' + y2.toFixed(1),
+                midX: midX,
+                midY: midY
+            };
+        }
+
+        if (curveKind === 'lab_down') {
+            x1 = pFrom.x + pFrom.w;
+            y1 = pFrom.y + pFrom.h * 0.52;
+            x2 = pTo.x + pTo.w * 0.45;
+            y2 = pTo.y;
+            cx1 = x2;
+            cy1 = y1;
+            cx2 = x2;
+            cy2 = y2 - 36;
+            midX = x1 + (x2 - x1) * 0.58;
+            midY = y1 - 14;
+            return {
+                d: 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+                    ' C ' + cx1.toFixed(1) + ' ' + cy1.toFixed(1) + ', ' +
+                    cx2.toFixed(1) + ' ' + cy2.toFixed(1) + ', ' +
+                    x2.toFixed(1) + ' ' + y2.toFixed(1),
+                midX: midX,
+                midY: midY
+            };
+        }
+
+        if (curveKind === 'trunk_branch') {
+            x1 = pFrom.x + pFrom.w * 0.5;
+            y1 = pFrom.y + pFrom.h;
+            x2 = pTo.x;
+            y2 = pTo.y + pTo.h * 0.5;
+            cx1 = x1;
+            cy1 = y2;
+            cx2 = x2 - 48;
+            cy2 = y2;
+            return {
+                d: 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+                    ' C ' + cx1.toFixed(1) + ' ' + cy1.toFixed(1) + ', ' +
+                    cx2.toFixed(1) + ' ' + cy2.toFixed(1) + ', ' +
+                    x2.toFixed(1) + ' ' + y2.toFixed(1),
+                midX: (x1 + x2) / 2,
+                midY: y2
+            };
+        }
+
+        if (curveKind === 'straight' || curveKind === 'split_top' || curveKind === 'split_bottom' ||
+            curveKind === 'join_top' || curveKind === 'join_bottom') {
+            x1 = pFrom.x + pFrom.w;
+            y1 = pFrom.y + pFrom.h * 0.5;
+            x2 = pTo.x;
+            y2 = pTo.y + pTo.h * 0.5;
+            var spanX = Math.max(32, (x2 - x1) * 0.5);
+            cx1 = x1 + spanX;
+            cy1 = y1;
+            cx2 = x2 - spanX;
+            cy2 = y2;
+            midX = (x1 + x2) / 2;
+            midY = (y1 + y2) / 2;
+            if (curveKind === 'split_top') midY -= 12;
+            if (curveKind === 'split_bottom') midY += 12;
+            return {
+                d: 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+                    ' C ' + cx1.toFixed(1) + ' ' + cy1.toFixed(1) + ', ' +
+                    cx2.toFixed(1) + ' ' + cy2.toFixed(1) + ', ' +
+                    x2.toFixed(1) + ' ' + y2.toFixed(1),
+                midX: midX,
+                midY: midY
+            };
+        }
+
+        // General Flow Graph Bezier
+        var fromCx = pFrom.x + pFrom.w / 2;
+        var fromCy = pFrom.y + pFrom.h / 2;
+        var toCx = pTo.x + pTo.w / 2;
+        var toCy = pTo.y + pTo.h / 2;
         var dx = toCx - fromCx;
         var dy = toCy - fromCy;
 
-        var x1, y1, x2, y2, cx1, cy1, cx2, cy2;
-
-        if (Math.abs(dy) > Math.abs(dx) * 0.85) {
-            // Predominantly vertical branch (e.g., to Lab above or One-Stop below)
-            var goingDown = dy > 0;
-            x1 = fromCx + biDir * 24;
-            y1 = goingDown ? (pFrom.y + NODE_H) : pFrom.y;
-            x2 = toCx + biDir * 24;
-            y2 = goingDown ? pTo.y : (pTo.y + NODE_H);
-            var ctrlY = Math.max(48, Math.abs(y2 - y1) * 0.45);
-            cx1 = x1;
-            cy1 = goingDown ? y1 + ctrlY : y1 - ctrlY;
-            cx2 = x2;
-            cy2 = goingDown ? y2 - ctrlY : y2 + ctrlY;
-        } else if (dx >= 0) {
-            // Left-to-right flow
-            var yOff = biDir * 20;
-            x1 = pFrom.x + NODE_W;
-            y1 = fromCy + yOff;
+        if (Math.abs(dy) < 28 && dx > 0) {
+            x1 = pFrom.x + pFrom.w;
+            y1 = fromCy + biDir * 14;
             x2 = pTo.x;
-            y2 = toCy + yOff;
-            var span = Math.max(55, Math.abs(x2 - x1) * 0.45);
-            cx1 = x1 + span;
-            cy1 = y1 + biDir * 22;
-            cx2 = x2 - span;
-            cy2 = y2 + biDir * 22;
-        } else {
-            // Right-to-left (reverse / return flow, e.g., Pharmacy -> Finance or Lab return)
-            var yOffRev = (biDir || 1) * 24;
+            y2 = toCy + biDir * 14;
+            var isLongJump = dx > (FLOW_NODE_W + 120);
+            var arch = isLongJump ? -Math.min(115, 42 + dx * 0.08) : (biDir * 28);
+            cx1 = x1 + (x2 - x1) * 0.35;
+            cy1 = y1 + arch;
+            cx2 = x1 + (x2 - x1) * 0.65;
+            cy2 = y2 + arch;
+        } else if (Math.abs(dy) < 28 && dx < 0) {
             x1 = pFrom.x;
-            y1 = fromCy + yOffRev;
-            x2 = pTo.x + NODE_W;
-            y2 = toCy + yOffRev;
-            var spanRev = Math.max(55, Math.abs(x1 - x2) * 0.45);
-            cx1 = x1 - spanRev;
-            cy1 = y1 + yOffRev * 1.4;
-            cx2 = x2 + spanRev;
-            cy2 = y2 + yOffRev * 1.4;
+            y1 = fromCy + (biDir !== 0 ? biDir * 16 : 22);
+            x2 = pTo.x + pTo.w;
+            y2 = toCy + (biDir !== 0 ? biDir * 16 : 22);
+            var lowArch = Math.min(110, 48 + Math.abs(dx) * 0.06);
+            cx1 = x1 + (x2 - x1) * 0.35;
+            cy1 = y1 + lowArch;
+            cx2 = x1 + (x2 - x1) * 0.65;
+            cy2 = y2 + lowArch;
+        } else if (dy > 0) {
+            x1 = fromCx + (dx >= 0 ? 18 : -18) + biDir * 12;
+            y1 = pFrom.y + pFrom.h;
+            x2 = toCx - (dx >= 0 ? 18 : -18) + biDir * 12;
+            y2 = pTo.y;
+            cx1 = x1;
+            cy1 = y1 + Math.max(46, dy * 0.45);
+            cx2 = x2;
+            cy2 = y2 - Math.max(46, dy * 0.45);
+        } else {
+            x1 = fromCx + (dx >= 0 ? 18 : -18) + biDir * 12;
+            y1 = pFrom.y;
+            x2 = toCx - (dx >= 0 ? 18 : -18) + biDir * 12;
+            y2 = pTo.y + pTo.h;
+            cx1 = x1;
+            cy1 = y1 - Math.max(46, Math.abs(dy) * 0.45);
+            cx2 = x2;
+            cy2 = y2 + Math.max(46, Math.abs(dy) * 0.45);
         }
 
-        // Cubic Bezier midpoint at t = 0.5
-        var midX = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
-        var midY = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
+        midX = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
+        midY = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
 
         return {
             d: 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
-                ' C ' + cx1.toFixed(1) + ' ' + cy1.toFixed(1) +
-                ', ' + cx2.toFixed(1) + ' ' + cy2.toFixed(1) +
-                ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1),
+                ' C ' + cx1.toFixed(1) + ' ' + cy1.toFixed(1) + ', ' +
+                cx2.toFixed(1) + ' ' + cy2.toFixed(1) + ', ' +
+                x2.toFixed(1) + ' ' + y2.toFixed(1),
             midX: midX,
             midY: midY
         };
     };
 
-    QueueFlowMindMap.prototype._findEdge = function (edgeId) {
-        for (var i = 0; i < this.edges.length; i++) {
-            if (this.edges[i].id === edgeId) return this.edges[i];
+    QueueFlowMindMap.prototype._findRenderedNode = function (id) {
+        for (var i = 0; i < this.renderedNodes.length; i++) {
+            if (this.renderedNodes[i].id === id) return this.renderedNodes[i];
+        }
+        return null;
+    };
+
+    QueueFlowMindMap.prototype._findRenderedEdge = function (id) {
+        for (var i = 0; i < this.renderedEdges.length; i++) {
+            if (this.renderedEdges[i].id === id) return this.renderedEdges[i];
         }
         return null;
     };
 
     QueueFlowMindMap.prototype._selectNode = function (nodeId) {
-        var node = this.nodeMap[nodeId];
+        var node = this._findRenderedNode(nodeId) || this.nodeMap[nodeId];
         if (!node) return;
         this.selection = { type: 'node', id: nodeId };
         this._applyVisualStates();
@@ -850,10 +1432,10 @@
         if (typeof this.options.onSelect === 'function') {
             var incoming = [];
             var outgoing = [];
+            // Always surface ALL real transitions in the Inspector Drawer!
             for (var i = 0; i < this.edges.length; i++) {
-                var e = this.edges[i];
-                if (e.to === nodeId) incoming.push(e);
-                if (e.from === nodeId) outgoing.push(e);
+                if (this.edges[i].to === nodeId) incoming.push(this.edges[i]);
+                if (this.edges[i].from === nodeId) outgoing.push(this.edges[i]);
             }
             this.options.onSelect({
                 type: 'node',
@@ -865,7 +1447,7 @@
     };
 
     QueueFlowMindMap.prototype._selectEdge = function (edgeId) {
-        var edge = this._findEdge(edgeId);
+        var edge = this._findRenderedEdge(edgeId);
         if (!edge) return;
         this.selection = { type: 'edge', id: edgeId };
         this._applyVisualStates();
@@ -873,125 +1455,122 @@
         if (typeof this.options.onSelect === 'function') {
             this.options.onSelect({
                 type: 'edge',
-                edge: edge,
-                fromNode: this.nodeMap[edge.from] || null,
-                toNode: this.nodeMap[edge.to] || null
+                edge: edge._realEdge || edge,
+                fromNode: this._findRenderedNode(edge.from) || this.nodeMap[edge.from] || null,
+                toNode: this._findRenderedNode(edge.to) || this.nodeMap[edge.to] || null
             });
         }
     };
 
     QueueFlowMindMap.prototype._applyVisualStates = function () {
-        var activeNodeIds = {};
-        var connectedNodeIds = {};
-        var activeEdgeIds = {};
-        var hasSelection = !!this.selection;
+        var q = this.searchQuery;
+        var sel = this.selection;
 
-        if (this.selection) {
-            if (this.selection.type === 'node') {
-                var nid = this.selection.id;
-                activeNodeIds[nid] = true;
-                for (var i = 0; i < this.edges.length; i++) {
-                    var ed = this.edges[i];
-                    if (ed.from === nid || ed.to === nid) {
-                        activeEdgeIds[ed.id] = true;
-                        connectedNodeIds[ed.from] = true;
-                        connectedNodeIds[ed.to] = true;
+        var activeNodeIds = {};
+        var activeEdgeIds = {};
+        var hasHighlight = false;
+
+        if (sel) {
+            hasHighlight = true;
+            if (sel.type === 'node') {
+                activeNodeIds[sel.id] = true;
+                for (var i = 0; i < this.renderedEdges.length; i++) {
+                    var e = this.renderedEdges[i];
+                    if (e.from === sel.id || e.to === sel.id) {
+                        activeEdgeIds[e.id] = true;
+                        activeNodeIds[e.from] = true;
+                        activeNodeIds[e.to] = true;
                     }
                 }
-            } else if (this.selection.type === 'edge') {
-                var edgeObj = this._findEdge(this.selection.id);
-                if (edgeObj) {
-                    activeEdgeIds[edgeObj.id] = true;
-                    connectedNodeIds[edgeObj.from] = true;
-                    connectedNodeIds[edgeObj.to] = true;
+            } else if (sel.type === 'edge') {
+                var ed = this._findRenderedEdge(sel.id);
+                if (ed) {
+                    activeEdgeIds[ed.id] = true;
+                    activeNodeIds[ed.from] = true;
+                    activeNodeIds[ed.to] = true;
                 }
             }
         }
 
-        // Search highlight set
-        var q = this.searchQuery;
-        var searchHits = {};
-        var hasSearch = q.length > 0;
-        if (hasSearch) {
-            for (var n = 0; n < this.nodes.length; n++) {
-                var node = this.nodes[n];
-                var hay = [
-                    node.label || '',
-                    node.sublabel || '',
-                    node.code || '',
-                    Array.isArray(node.depcodes) ? node.depcodes.join(' ') : ''
-                ].join(' ').toLowerCase();
-                if (Array.isArray(node.sub_items)) {
-                    for (var si = 0; si < node.sub_items.length; si++) {
-                        hay += ' ' + String(node.sub_items[si].depcode || '') + ' ' +
-                            String(node.sub_items[si].name || '') + ' ' +
-                            String(node.sub_items[si].type_label || '');
+        var searchMatchIds = {};
+        if (q) {
+            for (var ni = 0; ni < this.renderedNodes.length; ni++) {
+                var nd = this.renderedNodes[ni];
+                var hay = [nd.label || '', nd.sublabel || '', nd.code || '', nd.id || ''].join(' ').toLowerCase();
+                if (Array.isArray(nd.depcodes)) {
+                    hay += ' ' + nd.depcodes.join(' ').toLowerCase();
+                }
+                if (Array.isArray(nd.sub_items)) {
+                    for (var si = 0; si < nd.sub_items.length; si++) {
+                        hay += ' ' + String(nd.sub_items[si].name || '').toLowerCase() +
+                            ' ' + String(nd.sub_items[si].depcode || '').toLowerCase();
                     }
-                    hay = hay.toLowerCase();
                 }
                 if (hay.indexOf(q) !== -1) {
-                    searchHits[node.id] = true;
+                    searchMatchIds[nd.id] = true;
                 }
             }
         }
 
-        // Update node cards
         var nodeEls = this.nodeLayer.querySelectorAll('.qf-mm-node');
-        for (var k = 0; k < nodeEls.length; k++) {
-            var el = nodeEls[k];
-            var id = el.getAttribute('data-node-id');
-            el.classList.toggle('is-active', !!activeNodeIds[id]);
-            el.classList.toggle('is-connected', !activeNodeIds[id] && !!connectedNodeIds[id]);
-            el.classList.toggle('is-search-hit', !!searchHits[id]);
+        for (var nIdx = 0; nIdx < nodeEls.length; nIdx++) {
+            var el = nodeEls[nIdx];
+            var nid = el.getAttribute('data-node-id');
+            var isSel = sel && sel.type === 'node' && sel.id === nid;
+            var isMatch = q ? !!searchMatchIds[nid] : false;
+            var isDimmed = (hasHighlight && !activeNodeIds[nid]) || (q && !isMatch && !hasHighlight);
 
-            var shouldDim = false;
-            if (hasSelection && !activeNodeIds[id] && !connectedNodeIds[id]) {
-                shouldDim = true;
-            } else if (!hasSelection && hasSearch && !searchHits[id]) {
-                shouldDim = true;
-            }
-            el.classList.toggle('is-dimmed', shouldDim);
+            el.classList.toggle('is-selected', !!isSel);
+            el.classList.toggle('is-search-match', !!isMatch);
+            el.classList.toggle('is-dimmed', !!isDimmed);
         }
 
-        // Update SVG edges & edge pills
-        var edgeEls = this.svgEl.querySelectorAll('.qf-mm-edge-path');
-        for (var j = 0; j < edgeEls.length; j++) {
-            var ep = edgeEls[j];
-            var eid = ep.getAttribute('data-edge-id');
+        var pathEls = this.svgEl.querySelectorAll('.qf-mm-edge-path');
+        for (var pIdx = 0; pIdx < pathEls.length; pIdx++) {
+            var pel = pathEls[pIdx];
+            var eid = pel.getAttribute('data-edge-id');
             var isAct = !!activeEdgeIds[eid];
-            ep.classList.toggle('is-active', isAct);
-            ep.classList.toggle('is-dimmed', hasSelection && !isAct);
+            pel.classList.toggle('is-active', isAct);
+            pel.classList.toggle('is-dimmed', hasHighlight && !isAct);
         }
 
         var pillEls = this.edgePillLayer.querySelectorAll('.qf-mm-edge-pill');
-        for (var p = 0; p < pillEls.length; p++) {
-            var pe = pillEls[p];
-            var peid = pe.getAttribute('data-edge-id');
-            var isPillAct = !!activeEdgeIds[peid];
-            pe.classList.toggle('is-active', isPillAct);
-            pe.classList.toggle('is-dimmed', hasSelection && !isPillAct);
+        for (var plIdx = 0; plIdx < pillEls.length; plIdx++) {
+            var pillEl = pillEls[plIdx];
+            var peid = pillEl.getAttribute('data-edge-id');
+            var isPAct = !!activeEdgeIds[peid];
+            pillEl.classList.toggle('is-active', isPAct);
+            pillEl.classList.toggle('is-dimmed', hasHighlight && !isPAct);
         }
     };
 
     QueueFlowMindMap.prototype._showNodeTooltip = function (node, ev) {
         if (!this.tooltipEl) return;
         var html =
-            '<div class="qf-tooltip-title">' +
-                escapeHtml(node.label) +
-                (node.code ? ' <span style="opacity:.75;font-weight:600;">(' + escapeHtml(node.code) + ')</span>' : '') +
-            '</div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">จำนวนผู้รับบริการ</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(fmtInt(node.visit_count)) + ' Visit (' + escapeHtml(fmtNum(node.share_pct, 1)) + '%)</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">เวลาบริการ (Mean / Med / P90)</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(fmtNum(node.avg_service_min, 1)) + ' / ' +
-                escapeHtml(fmtNum(node.median_service_min, 1)) + ' / ' + escapeHtml(fmtNum(node.p90_service_min, 1)) + ' น.</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">รอเข้าจุด (Mean / Med / P90)</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(fmtNum(node.avg_wait_in_min, 1)) + ' / ' +
-                escapeHtml(fmtNum(node.median_wait_in_min, 1)) + ' / ' + escapeHtml(fmtNum(node.p90_wait_in_min, 1)) + ' น.</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">ช่วงเวลาหนาแน่นสุด</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(node.peak_slot || '—') + '</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">สถานะ SLA</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(severityLabelTh(node.severity)) + '</span></div>';
+            '<div class="qf-tt-title">' + escapeHtml(node.label) +
+            (node.code ? ' (' + escapeHtml(node.code) + ')' : '') + '</div>';
+
+        if (node.isVirtualGoal) {
+            html +=
+                '<div class="qf-tt-row"><span>เกณฑ์เป้าหมายทั้งระบบ</span><strong>≤ ' + escapeHtml(String(this.targetMin)) + ' น.</strong></div>' +
+                '<div class="qf-tt-row"><span>เวลารวมเฉลี่ย (Mean)</span><strong>' + escapeHtml(fmtNum(this.summary.avg_total_min, 1)) + ' น.</strong></div>' +
+                '<div class="qf-tt-row"><span>มัธยฐาน (Median) / P90</span><strong>' + escapeHtml(fmtNum(this.summary.median_total_min, 1)) + ' / ' + escapeHtml(fmtNum(this.summary.p90_total_min, 1)) + ' น.</strong></div>' +
+                '<div class="qf-tt-row"><span>ผ่านเกณฑ์ ≤ ' + escapeHtml(String(this.targetMin)) + ' น.</span><strong>' + escapeHtml(fmtNum(this.summary.within_120_pct, 1)) + '%</strong></div>' +
+                '<div class="qf-tt-row"><span>เกินเกณฑ์ &gt; ' + escapeHtml(String(this.targetMin)) + ' น.</span><strong>' + escapeHtml(fmtInt(this.summary.over_120_count)) + ' ราย</strong></div>';
+        } else {
+            html +=
+                '<div class="qf-tt-row"><span>จำนวน Visit</span><strong>' + escapeHtml(fmtInt(node.visit_count)) + ' (' + escapeHtml(fmtNum(node.share_pct, 1)) + '%)</strong></div>' +
+                '<div class="qf-tt-row"><span>บริการ Mean / Med / P90</span><strong>' +
+                    escapeHtml(fmtNum(node.avg_service_min, 1)) + ' / ' +
+                    escapeHtml(fmtNum(node.median_service_min, 1)) + ' / ' +
+                    escapeHtml(fmtNum(node.p90_service_min, 1)) + ' น.</strong></div>' +
+                '<div class="qf-tt-row"><span>รอเข้าจุด Mean / Med / P90</span><strong>' +
+                    escapeHtml(fmtNum(node.avg_wait_in_min, 1)) + ' / ' +
+                    escapeHtml(fmtNum(node.median_wait_in_min, 1)) + ' / ' +
+                    escapeHtml(fmtNum(node.p90_wait_in_min, 1)) + ' น.</strong></div>' +
+                '<div class="qf-tt-row"><span>เวลารวมทั้ง Visit เฉลี่ย</span><strong>' + escapeHtml(fmtNum(node.avg_total_visit_min, 1)) + ' น.</strong></div>' +
+                '<div class="qf-tt-row"><span>ช่วงพีค / สถานะ</span><strong>' + escapeHtml(node.peak_slot || '—') + ' • ' + escapeHtml(severityLabelTh(node.severity)) + '</strong></div>';
+        }
 
         this.tooltipEl.innerHTML = html;
         this.tooltipEl.classList.add('is-show');
@@ -1000,44 +1579,36 @@
 
     QueueFlowMindMap.prototype._showEdgeTooltip = function (edge, ev) {
         if (!this.tooltipEl) return;
-        var fromLabel = this.nodeMap[edge.from] ? this.nodeMap[edge.from].label : edge.from;
-        var toLabel = this.nodeMap[edge.to] ? this.nodeMap[edge.to].label : edge.to;
+        var fromN = this._findRenderedNode(edge.from) || this.nodeMap[edge.from];
+        var toN = this._findRenderedNode(edge.to) || this.nodeMap[edge.to];
+        var title = (fromN ? fromN.label : edge.from) + ' → ' + (toN ? toN.label : edge.to);
 
-        var html =
-            '<div class="qf-tooltip-title">' +
-                escapeHtml(fromLabel) + ' → ' + escapeHtml(toLabel) +
-            '</div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">จำนวนการส่งต่อ</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(fmtInt(edge.transition_count)) + ' คน (' + escapeHtml(fmtNum(edge.share_pct, 1)) + '%)</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">รอเฉลี่ย (Mean)</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(fmtNum(edge.avg_wait_min, 1)) + ' นาที</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">มัธยฐาน (Median)</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(fmtNum(edge.median_wait_min, 1)) + ' นาที</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">เปอร์เซ็นไทล์ที่ 90 (P90)</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(fmtNum(edge.p90_wait_min, 1)) + ' นาที</span></div>' +
-            '<div class="qf-tooltip-row"><span class="qf-tooltip-lbl">ระดับคอขวด</span>' +
-                '<span class="qf-tooltip-val">' + escapeHtml(severityLabelTh(edge.severity)) + '</span></div>';
+        this.tooltipEl.innerHTML =
+            '<div class="qf-tt-title">' + escapeHtml(title) + '</div>' +
+            '<div class="qf-tt-row"><span>จำนวนผ่านเส้นทาง</span><strong>' + escapeHtml(fmtInt(edge.transition_count)) + ' คน (' + escapeHtml(fmtNum(edge.share_pct, 1)) + '%)</strong></div>' +
+            '<div class="qf-tt-row"><span>รอเฉลี่ย (Mean)</span><strong>' + escapeHtml(fmtNum(edge.avg_wait_min, 1)) + ' นาที</strong></div>' +
+            '<div class="qf-tt-row"><span>มัธยฐาน (Median)</span><strong>' + escapeHtml(fmtNum(edge.median_wait_min, 1)) + ' นาที</strong></div>' +
+            '<div class="qf-tt-row"><span>P90</span><strong>' + escapeHtml(fmtNum(edge.p90_wait_min, 1)) + ' นาที</strong></div>' +
+            '<div class="qf-tt-row"><span>ระดับคอขวด</span><strong>' + escapeHtml(severityLabelTh(edge.severity)) + '</strong></div>';
 
-        this.tooltipEl.innerHTML = html;
         this.tooltipEl.classList.add('is-show');
         this._positionTooltip(ev);
     };
 
     QueueFlowMindMap.prototype._positionTooltip = function (ev) {
-        if (!this.tooltipEl) return;
+        if (!this.tooltipEl || !ev) return;
         var pad = 14;
         var rect = this.tooltipEl.getBoundingClientRect();
-        var left = ev.clientX + pad;
-        var top = ev.clientY + pad;
-
-        if (left + rect.width > window.innerWidth - 10) {
-            left = ev.clientX - rect.width - pad;
+        var x = ev.clientX + pad;
+        var y = ev.clientY + pad;
+        if (x + rect.width > window.innerWidth - 10) {
+            x = Math.max(10, ev.clientX - rect.width - pad);
         }
-        if (top + rect.height > window.innerHeight - 10) {
-            top = ev.clientY - rect.height - pad;
+        if (y + rect.height > window.innerHeight - 10) {
+            y = Math.max(10, ev.clientY - rect.height - pad);
         }
-        this.tooltipEl.style.left = Math.max(8, left) + 'px';
-        this.tooltipEl.style.top = Math.max(8, top) + 'px';
+        this.tooltipEl.style.left = x + 'px';
+        this.tooltipEl.style.top = y + 'px';
     };
 
     QueueFlowMindMap.prototype._hideTooltip = function () {

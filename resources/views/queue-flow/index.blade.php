@@ -7,8 +7,9 @@
     $qfSla = $sla ?? [
         'wait_between_points' => ['ok' => 15, 'warn' => 30],
         'lab_turnaround' => ['ok' => 45, 'warn' => 60],
-        'total_visit' => ['ok' => 60, 'warn' => 90],
+        'total_visit' => ['ok' => 90, 'warn' => 120, 'target' => 120],
     ];
+    $qfTargetMin = (int) ($qfSla['total_visit']['target'] ?? $qfSla['total_visit']['warn'] ?? 120);
     $qfCssVer = file_exists(public_path('css/queue-flow.css')) ? filemtime(public_path('css/queue-flow.css')) : time();
     $qfMmVer = file_exists(public_path('js/queue-flow-mindmap.js')) ? filemtime(public_path('js/queue-flow-mindmap.js')) : time();
     $qfJsVer = file_exists(public_path('js/queue-flow-dashboard.js')) ? filemtime(public_path('js/queue-flow-dashboard.js')) : time();
@@ -137,6 +138,67 @@
         </div>
     </section>
 
+    {{-- ===== Section B0: Hero 120-Minute Target Scorecard (เริ่มกิจกรรม → กลับบ้าน) ===== --}}
+    <section class="qf-goal-banner" id="qfGoalBanner" aria-label="เกณฑ์เป้าหมายระยะเวลารับบริการไม่เกิน 120 นาที">
+        <div class="qf-goal-left">
+            <div class="qf-goal-badge">
+                <i class="fas fa-bullseye"></i> เป้าหมายบริการทั้งระบบ: เริ่มกิจกรรม → กลับบ้าน ≤ {{ $qfTargetMin }} นาที
+            </div>
+            <div class="qf-goal-pass-row">
+                <div class="qf-goal-pct qf-num" id="qfGoalPassPct">—</div>
+                <div class="qf-goal-pass-meta">
+                    <div class="qf-goal-pass-title">ผ่านเกณฑ์เป้าหมาย (≤ {{ $qfTargetMin }} นาที)</div>
+                    <div class="qf-goal-pass-counts" id="qfGoalCounts">กำลังคำนวณ...</div>
+                </div>
+            </div>
+            <div class="qf-goal-actions">
+                <span class="qf-goal-status-pill" id="qfGoalStatusPill">รอโหลดข้อมูล...</span>
+                <button type="button" class="qf-btn qf-btn-danger-soft qf-btn-sm" id="qfBtnFilterOver120">
+                    <i class="fas fa-exclamation-triangle"></i> ดูเฉพาะเคสเกิน {{ $qfTargetMin }} นาที (<span id="qfGoalOver120BtnCount">0</span> ราย)
+                </button>
+            </div>
+        </div>
+
+        <div class="qf-goal-right">
+            <div class="qf-goal-ruler-head">
+                <span class="qf-goal-ruler-title">เปรียบเทียบเวลารวมทั้งระบบกับเส้นเป้าหมาย {{ $qfTargetMin }} นาที</span>
+                <span class="qf-goal-diff-text" id="qfGoalDiffText">—</span>
+            </div>
+
+            <div class="qf-goal-ruler" id="qfGoalRuler">
+                <div class="qf-ruler-track">
+                    <div class="qf-ruler-zone qf-ruler-zone-ok" style="width:50%;"></div>
+                    <div class="qf-ruler-zone qf-ruler-zone-warn" style="width:16.67%;"></div>
+                    <div class="qf-ruler-zone qf-ruler-zone-crit" style="width:33.33%;"></div>
+                    <div class="qf-ruler-target-line" style="left:66.67%;">
+                        <span class="qf-ruler-target-tag">เป้า {{ $qfTargetMin }} น.</span>
+                    </div>
+                    <div class="qf-ruler-pin qf-ruler-pin-med" id="qfRulerPinMed" style="left:0%;display:none;" title="มัธยฐาน">
+                        <span class="qf-ruler-pin-label" id="qfRulerLblMed">Med</span>
+                    </div>
+                    <div class="qf-ruler-pin qf-ruler-pin-mean" id="qfRulerPinMean" style="left:0%;display:none;" title="ค่าเฉลี่ย">
+                        <span class="qf-ruler-pin-label" id="qfRulerLblMean">เฉลี่ย</span>
+                    </div>
+                    <div class="qf-ruler-pin qf-ruler-pin-p90" id="qfRulerPinP90" style="left:0%;display:none;" title="P90">
+                        <span class="qf-ruler-pin-label" id="qfRulerLblP90">P90</span>
+                    </div>
+                </div>
+                <div class="qf-ruler-ticks">
+                    <span>0 น.</span>
+                    <span>60 น.</span>
+                    <span>90 น.</span>
+                    <strong class="qf-ruler-tick-target">{{ $qfTargetMin }} น.</strong>
+                    <span>180+ น.</span>
+                </div>
+            </div>
+
+            <div class="qf-goal-bands-wrap">
+                <div class="qf-goal-bands-bar" id="qfGoalBandsBar"></div>
+                <div class="qf-goal-bands-legend" id="qfGoalBandsLegend"></div>
+            </div>
+        </div>
+    </section>
+
     {{-- ===== Section B: Executive KPI Strip (6 Cards) ===== --}}
     <section class="qf-kpi-grid" aria-label="ตัวชี้วัดหลัก">
         <article class="qf-kpi-card" style="--qf-kpi-accent:#2563eb;">
@@ -196,7 +258,7 @@
 
         <article class="qf-kpi-card" style="--qf-kpi-accent:#059669;">
             <div class="qf-kpi-top">
-                <span class="qf-kpi-label">สัดส่วนเสร็จในเกณฑ์ (≤60 น.)</span>
+                <span class="qf-kpi-label">ผ่านเกณฑ์เป้าหมาย (≤{{ $qfTargetMin }} น.)</span>
                 <span class="qf-kpi-icon" style="background:#ecfdf5;color:#059669;"><i class="fas fa-check-circle"></i></span>
             </div>
             <div class="qf-kpi-value qf-num" id="qfKpiSlaPct">—</div>
@@ -223,6 +285,14 @@
 
         <div class="qf-mindmap-toolbar">
             <div class="qf-mm-toolbar-left">
+                <div class="qf-segmented" role="group" aria-label="รูปแบบแผนผัง">
+                    <button type="button" class="qf-seg-btn is-active" data-mm-layout="tree">
+                        <i class="fas fa-sitemap"></i> มายแมพเข้าใจง่าย
+                    </button>
+                    <button type="button" class="qf-seg-btn" data-mm-layout="flow">
+                        <i class="fas fa-project-diagram"></i> เส้นทางไหลจริง
+                    </button>
+                </div>
                 <div class="qf-segmented" role="group" aria-label="ค่าสถิติที่แสดงบนแผนผัง">
                     <button type="button" class="qf-seg-btn is-active" data-mm-metric="mean">Mean (เฉลี่ย)</button>
                     <button type="button" class="qf-seg-btn" data-mm-metric="median">Median</button>
@@ -403,13 +473,14 @@
                             <th class="qf-sortable is-right" data-sort="avg_wait_in_min">รอเข้าจุด (น.) <i class="fas fa-sort qf-sort-icon"></i></th>
                             <th class="qf-sortable is-right" data-sort="avg_service_min">เวลาบริการ (น.) <i class="fas fa-sort qf-sort-icon"></i></th>
                             <th class="qf-sortable is-right" data-sort="avg_total_visit_min">รวมทั้ง Visit (น.) <i class="fas fa-sort qf-sort-icon"></i></th>
+                            <th class="qf-sortable is-right" data-sort="within_120_pct">ผ่านเป้า ≤{{ $qfTargetMin }} น. <i class="fas fa-sort qf-sort-icon"></i></th>
                             <th class="qf-sortable is-center" data-sort="peak_slot">ช่วงพีค <i class="fas fa-sort qf-sort-icon"></i></th>
                             <th class="is-center">สถานะ</th>
                             <th class="is-center">เจาะดู</th>
                         </tr>
                     </thead>
                     <tbody id="qfDeptTableBody">
-                        <tr><td colspan="9" class="qf-empty-row">กำลังโหลดข้อมูลแผนก...</td></tr>
+                        <tr><td colspan="10" class="qf-empty-row">กำลังโหลดข้อมูลแผนก...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -436,6 +507,9 @@
                         <option value="all">ทุกแผนก / จุดบริการ</option>
                     </select>
                     <input type="number" id="qfVisitMinWait" class="qf-input" style="width:155px;height:36px;" min="0" step="5" placeholder="เวลารวมขั้นต่ำ (น.)">
+                    <button type="button" class="qf-btn qf-btn-danger-soft qf-btn-sm" id="qfVisitOver120QuickBtn" title="กรองเฉพาะผู้ป่วยที่ใช้เวลารวมเกิน 120 นาที">
+                        <i class="fas fa-clock"></i> เฉพาะเกิน {{ $qfTargetMin }} น.
+                    </button>
                 </div>
                 <div class="qf-table-toolbar-right">
                     <select id="qfVisitSort" class="qf-select" style="width:190px;height:36px;">

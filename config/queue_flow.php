@@ -18,8 +18,9 @@ return [
             'warn' => 60,
         ],
         'total_visit' => [
-            'ok' => 60,
-            'warn' => 90,
+            'ok' => 90,
+            'warn' => 120,
+            'target' => 120,
         ],
     ],
 

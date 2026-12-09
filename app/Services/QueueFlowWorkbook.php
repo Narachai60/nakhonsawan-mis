@@ -251,7 +251,8 @@ class QueueFlowWorkbook
             ['label' => 'เวลารวมทั้งระบบสูงสุด (Max)', 'value' => $hasVisits ? $this->numericOrNull($summary['max_total_min'] ?? null) : null, 'unit' => 'นาที', 'format' => '0.00', 'note' => '', 'severity' => null],
             ['label' => 'สัดส่วนเสร็จสิ้นภายใน 60 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['within_60_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => '', 'severity' => null],
             ['label' => 'สัดส่วนเสร็จสิ้นภายใน 90 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['within_90_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => '', 'severity' => null],
-            ['label' => 'สัดส่วนเกิน 90 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['over_90_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => '', 'severity' => null],
+            ['label' => 'ผ่านเกณฑ์เป้าหมาย ≤ 120 นาที (เริ่มกิจกรรม→กลับบ้าน)', 'value' => $hasVisits ? $this->numericOrNull($summary['within_120_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['within_120_count']) ? ((int) $summary['within_120_count'] . ' Visit') : '', 'severity' => $hasVisits ? ((($summary['avg_total_min'] ?? 0) <= 120) ? 'ok' : 'critical') : null],
+            ['label' => 'เกินเกณฑ์เป้าหมาย > 120 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['over_120_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['over_120_count']) ? ((int) $summary['over_120_count'] . ' Visit') : '', 'severity' => $hasVisits && ((float) ($summary['over_120_pct'] ?? 0) > 20) ? 'critical' : null],
             ['label' => 'คอขวดอันดับ 1', 'value' => $bottleneckValue, 'unit' => '', 'format' => null, 'note' => $bottleneckNote, 'severity' => $bottleneckSeverity],
             ['label' => 'ช่วงเวลาหนาแน่นสูงสุด (Peak Slot)', 'value' => $peakValue, 'unit' => '', 'format' => null, 'note' => $peakNote, 'severity' => null],
             ['label' => 'เคสผิดปกติที่ตัดออก (>12 ชม.)', 'value' => $excludedSegments, 'unit' => 'ช่วง', 'format' => '#,##0', 'note' => "{$excludedVisits} Visit", 'severity' => null],
@@ -360,6 +361,7 @@ class QueueFlowWorkbook
             'avg_total_visit_min' => ['เวลารวม Visit เฉลี่ย (น.)', 17, '0.00'],
             'median_total_visit_min' => ['เวลารวม Visit Med (น.)', 17, '0.00'],
             'p90_total_visit_min' => ['เวลารวม Visit P90 (น.)', 17, '0.00'],
+            'within_120_pct' => ['ผ่านเป้า ≤120 น. (%)', 16, '0.00%'],
             'peak_slot_display' => ['ช่วงพีค', 18, null],
             'severity' => ['สถานะ', 14, 'severity'],
         ];
@@ -393,6 +395,7 @@ class QueueFlowWorkbook
                 'avg_total_visit_min' => $this->numericOrNull($dept['avg_total_visit_min'] ?? null),
                 'median_total_visit_min' => $this->numericOrNull($dept['median_total_visit_min'] ?? null),
                 'p90_total_visit_min' => $this->numericOrNull($dept['p90_total_visit_min'] ?? null),
+                'within_120_pct' => $this->numericOrNull($dept['within_120_pct'] ?? null),
                 'peak_slot_display' => $peakDisplay,
                 'severity' => $this->normalizeSeverity($dept['severity'] ?? null),
             ];
