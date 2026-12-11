@@ -572,7 +572,7 @@ summary_out AS (
             'excluded_outlier_segments', (SELECT count(*) FROM cleaned_events ce WHERE ce.is_outlier_segment),
             'excluded_outlier_visits', count(DISTINCT vm.vn) FILTER (WHERE vm.is_outlier_visit),
             'excluded_annual_blood_visits', (
-                SELECT CASE WHEN p.exclude_annual_blood = 1 THEN count(DISTINCT bv.vn) ELSE 0 END
+                SELECT count(DISTINCT bv.vn) FILTER (WHERE p.exclude_annual_blood = 1)
                 FROM base_visits bv
                 CROSS JOIN params p
                 WHERE bv.open_ts IS NOT NULL
