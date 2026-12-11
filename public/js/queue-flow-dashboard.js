@@ -1581,9 +1581,11 @@
                 var isExcludedStep = !!(st.is_batch_billing || st.is_audit_anomaly);
                 var stepNoteBadge = st.is_batch_billing
                     ? ' <span class="qf-badge qf-badge-warn" style="font-size:11px;margin-left:6px;"><i class="fas fa-receipt"></i> ปิดบิลย้อนหลังหลังรับยา (ไม่นับรวมเวลากลับบ้าน)</span>'
-                    : (st.is_audit_anomaly
-                        ? ' <span class="qf-badge qf-badge-warn" style="font-size:11px;margin-left:6px;"><i class="fas fa-history"></i> บันทึกย้อนหลัง/ข้ามวัน (ไม่นับรวม)</span>'
-                        : '');
+                    : (st.is_retroactive_rx
+                        ? ' <span class="qf-badge qf-badge-warn" style="font-size:11px;margin-left:6px;"><i class="fas fa-pills"></i> กดยืนยันจ่ายยาย้อนหลัง (ไม่นับรวมเวลากลับบ้าน)</span>'
+                        : (st.is_audit_anomaly
+                            ? ' <span class="qf-badge qf-badge-warn" style="font-size:11px;margin-left:6px;"><i class="fas fa-history"></i> บันทึกย้อนหลัง/ข้ามวัน (ไม่นับรวม)</span>'
+                            : ''));
                 html += '<div class="qf-tl-step"' + (isExcludedStep ? ' style="opacity:0.72;border-style:dashed;background:#fffbeb;"' : '') + '>' +
                     '<span class="qf-tl-step-dot"></span>' +
                     '<div class="qf-tl-step-head">' +

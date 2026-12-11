@@ -172,7 +172,7 @@ check(!preg_match('/\bhn\b/i', $visitsFinalSelect), 'Visits SQL final SELECT nev
 $serviceSource = (string) file_get_contents($root . '/app/Services/QueueFlowService.php');
 check(!str_contains($visitsSql, "interval '543 years'"), 'Visits SQL avoids leap-day interval 543 years bug');
 check(!str_contains($serviceSource, "interval '543 years'"), 'QueueFlowService avoids leap-day interval 543 years bug');
-check(str_contains($serviceSource, 'queue_flow_v5:'), 'QueueFlowService cache key bumped to queue_flow_v5:');
+check(str_contains($serviceSource, 'queue_flow_v6:'), 'QueueFlowService cache key bumped to queue_flow_v6:');
 
 /* ============================================================================
  * 3. QueueFlowService Unit Tests (Timing, SLA, OPD Groups, Node Mapping)
@@ -712,5 +712,32 @@ $tlPayload = $service->buildVisitTimelinePayload(
 checkApprox((float) $tlPayload['visit']['total_min'], 60.0, 0.01, 'Visit Timeline total_min excludes post-dispense batch billing (60 min)');
 check(($tlPayload['steps'][3]['is_batch_billing'] ?? false) === true, 'Visit Timeline flags late 20:02 finance step as is_batch_billing=true');
 check($tlPayload['steps'][3]['wait_before_min'] === null, 'Visit Timeline does not show bogus wait_before_min on batch billing step');
+
+// Model VN 691112071022: Finance done at 11:00:54, then pharmacist batch-confirmed RX-DISPENSE at 16:10:44 (+309.8m later!)
+$retroRxEvents = [
+    ['vn' => 'RX01', 'depcode' => '006', 'ovst_service_time_type_code' => 'OPD-NEW-VISIT', 'service_begin_datetime' => '2026-11-12 07:10:25', 'service_end_datetime' => '2026-11-12 07:10:38', 'service_time_second' => 13],
+    ['vn' => 'RX01', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-11-12 08:05:08', 'service_end_datetime' => '2026-11-12 08:09:16', 'service_time_second' => 248],
+    ['vn' => 'RX01', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-11-12 10:21:32', 'service_end_datetime' => '2026-11-12 10:25:06', 'service_time_second' => 214],
+    ['vn' => 'RX01', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-ENTRY', 'service_begin_datetime' => '2026-11-12 10:34:16', 'service_end_datetime' => '2026-11-12 10:35:14', 'service_time_second' => 58],
+    ['vn' => 'RX01', 'depcode' => '007', 'ovst_service_time_type_code' => 'OPD-FINANCE', 'service_begin_datetime' => '2026-11-12 11:00:21', 'service_end_datetime' => '2026-11-12 11:00:54', 'service_time_second' => 33],
+    ['vn' => 'RX01', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-11-12 16:10:44', 'service_end_datetime' => '2026-11-12 16:10:51', 'service_time_second' => 7],
+];
+$retroRep = $service->analyzeRawData(
+    [['vn' => 'RX01', 'hn' => 'HR1', 'vstdate' => '2026-11-12', 'vsttime' => '07:10:22', 'main_dep' => '031', 'spclty' => '01']],
+    $retroRxEvents,
+    [],
+    [],
+    ['start_date' => '2026-11-12', 'end_date' => '2026-11-12']
+);
+check((int) $retroRep['summary']['excluded_audit_events'] === 1, 'Retroactive 16:10 RX-DISPENSE after 11:00 Finance is excluded');
+checkApprox((float) $retroRep['summary']['avg_total_min'], 230.53, 0.1, 'RX01 total stops at 11:00:54 (~230.5m), NOT 16:10:51 (540.5m)');
+
+$retroTl = $service->buildVisitTimelinePayload(
+    ['vn' => 'RX01', 'oqueue' => '25', 'vstdate' => '2026-11-12', 'vstdate_th' => '12/11/2569', 'open_time' => '07:10:22', 'main_department' => '031 แผนกผู้ป่วยนอก'],
+    $retroRxEvents,
+    []
+);
+check(($retroTl['steps'][5]['is_retroactive_rx'] ?? false) === true, 'Timeline flags 16:10 RX-DISPENSE as is_retroactive_rx=true');
+checkApprox((float) $retroTl['visit']['total_min'], 230.53, 0.1, 'Timeline total_min stops at 11:00:54 (~230.5m)');
 
 echo "PASS: All {$assertions} Queue-Flow OPD-only unit, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";

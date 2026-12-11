@@ -221,31 +221,55 @@ all_events_raw AS MATERIALIZED (
     UNION ALL
     SELECT * FROM rcpt_fallback
 ),
-rx_dispense_bounds AS (
+visit_anchor_bounds AS (
     SELECT
         vn,
-        max(effective_end_ts) AS rx_dispense_end_ts
+        max(effective_end_ts) FILTER (WHERE type_code = 'OPD-RX-DISPENSE') AS rx_dispense_end_ts,
+        min(effective_end_ts) FILTER (WHERE type_code = 'OPD-DOCTOR' OR depcode = '009') AS first_doctor_end_ts,
+        min(effective_end_ts) FILTER (WHERE type_code = 'OPD-FINANCE' OR depcode IN ('007', '039')) AS first_finance_end_ts,
+        min(effective_end_ts) FILTER (WHERE type_code = 'OPD-RX-ENTRY') AS first_rx_entry_end_ts
     FROM all_events_raw
-    WHERE type_code = 'OPD-RX-DISPENSE'
     GROUP BY vn
+),
+ordered_raw_events AS (
+    SELECT
+        e.*,
+        LAG(e.effective_end_ts) OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS raw_prev_end_ts
+    FROM all_events_raw e
 ),
 tagged_events AS MATERIALIZED (
     SELECT
         e.*,
         (
             (e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039'))
-            AND rdb.rx_dispense_end_ts IS NOT NULL
-            AND e.begin_ts > (rdb.rx_dispense_end_ts + interval '30 minutes')
+            AND vab.rx_dispense_end_ts IS NOT NULL
+            AND e.begin_ts > (vab.rx_dispense_end_ts + interval '30 minutes')
         ) AS is_batch_billing,
         (
             e.begin_ts < (e.open_ts - interval '5 minutes')
             OR (
                 e.begin_ts::date > e.open_ts::date
-                AND extract(epoch FROM (e.begin_ts - e.open_ts)) > 43200
+                AND extract(epoch FROM (e.begin_ts - e.open_ts)) > 14400
+            )
+            OR (
+                e.type_code IN ('OPD-RX-DISPENSE', 'OPD-RX-CHECK')
+                AND (
+                    (vab.first_finance_end_ts IS NOT NULL AND e.begin_ts > (vab.first_finance_end_ts + interval '60 minutes'))
+                    OR (vab.first_rx_entry_end_ts IS NOT NULL AND e.begin_ts > (vab.first_rx_entry_end_ts + interval '150 minutes'))
+                )
+            )
+            OR (
+                e.raw_prev_end_ts IS NOT NULL
+                AND e.begin_ts > (e.raw_prev_end_ts + interval '120 minutes')
+                AND (
+                    (vab.first_doctor_end_ts IS NOT NULL AND e.begin_ts > vab.first_doctor_end_ts)
+                    OR (vab.first_finance_end_ts IS NOT NULL AND e.begin_ts > vab.first_finance_end_ts)
+                    OR (vab.rx_dispense_end_ts IS NOT NULL AND e.begin_ts > vab.rx_dispense_end_ts)
+                )
             )
         ) AS is_audit_anomaly
-    FROM all_events_raw e
-    LEFT JOIN rx_dispense_bounds rdb ON rdb.vn = e.vn
+    FROM ordered_raw_events e
+    LEFT JOIN visit_anchor_bounds vab ON vab.vn = e.vn
 ),
 sequenced_events AS MATERIALIZED (
     SELECT

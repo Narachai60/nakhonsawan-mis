@@ -322,7 +322,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v5:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v6:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -612,29 +612,44 @@ SQL
             return strcmp((string) ($a['service_begin_datetime'] ?? ''), (string) ($b['service_begin_datetime'] ?? ''));
         });
 
-        // Detect latest OPD-RX-DISPENSE end time to flag post-dispense batch billing (>30 min after dispense).
+        // Detect anchor timestamps to flag ALL retroactive / batch logging (billing, late rx dispense, post-doctor audit edits, cross-day edits).
         $rxDispenseEndTs = null;
+        $firstDoctorEndTs = null;
+        $firstFinanceEndTs = null;
+        $firstRxEntryEndTs = null;
         foreach ($rawEvents as $evCheck) {
-            $tcCheck = strtoupper(trim((string) ($evCheck['type_code'] ?? $evCheck['ovst_service_time_type_code'] ?? '')));
-            if ($tcCheck !== 'OPD-RX-DISPENSE') {
-                continue;
-            }
             $bStr = (string) ($evCheck['service_begin_datetime'] ?? '');
             if ($bStr === '') {
                 continue;
             }
+            $tcCheck = strtoupper(trim((string) ($evCheck['type_code'] ?? $evCheck['ovst_service_time_type_code'] ?? '')));
+            $dcCheck = $this->padDepcode((string) ($evCheck['depcode'] ?? ''));
             $tCheck = $this->computeEventTiming(
                 $bStr,
                 $evCheck['service_end_datetime'] ?? null,
                 isset($evCheck['service_time_second']) ? (int) $evCheck['service_time_second'] : null
             );
-            if ($tCheck['effective_end_ts'] !== null && ($rxDispenseEndTs === null || $tCheck['effective_end_ts'] > $rxDispenseEndTs)) {
-                $rxDispenseEndTs = $tCheck['effective_end_ts'];
+            $effEnd = $tCheck['effective_end_ts'];
+            if ($effEnd === null) {
+                continue;
+            }
+            if ($tcCheck === 'OPD-RX-DISPENSE' && ($rxDispenseEndTs === null || $effEnd > $rxDispenseEndTs)) {
+                $rxDispenseEndTs = $effEnd;
+            }
+            if (($tcCheck === 'OPD-DOCTOR' || $dcCheck === '009') && ($firstDoctorEndTs === null || $effEnd < $firstDoctorEndTs)) {
+                $firstDoctorEndTs = $effEnd;
+            }
+            if (($tcCheck === 'OPD-FINANCE' || in_array($dcCheck, ['007', '039'], true)) && ($firstFinanceEndTs === null || $effEnd < $firstFinanceEndTs)) {
+                $firstFinanceEndTs = $effEnd;
+            }
+            if ($tcCheck === 'OPD-RX-ENTRY' && ($firstRxEntryEndTs === null || $effEnd < $firstRxEntryEndTs)) {
+                $firstRxEntryEndTs = $effEnd;
             }
         }
 
         $steps = [];
         $prevEndTs = $openTs;
+        $rawPrevEndTs = null;
         $lastEndTs = $openTs;
         $stepIndex = 0;
 
@@ -658,13 +673,29 @@ SQL
                 && $timing['begin_ts'] !== null
                 && ($timing['begin_ts'] - $rxDispenseEndTs) > 1800;
 
-            $isAuditAnomaly = $openTs !== null && $timing['begin_ts'] !== null && (
+            $isRetroactiveRx = in_array($typeCode, ['OPD-RX-DISPENSE', 'OPD-RX-CHECK'], true)
+                && $timing['begin_ts'] !== null
+                && (
+                    ($firstFinanceEndTs !== null && ($timing['begin_ts'] - $firstFinanceEndTs) > 3600)
+                    || ($firstRxEntryEndTs !== null && ($timing['begin_ts'] - $firstRxEntryEndTs) > 9000)
+                );
+
+            $isPostDoctorLateLog = $rawPrevEndTs !== null
+                && $timing['begin_ts'] !== null
+                && ($timing['begin_ts'] - $rawPrevEndTs) > 7200
+                && (
+                    ($firstDoctorEndTs !== null && $timing['begin_ts'] > $firstDoctorEndTs)
+                    || ($firstFinanceEndTs !== null && $timing['begin_ts'] > $firstFinanceEndTs)
+                    || ($rxDispenseEndTs !== null && $timing['begin_ts'] > $rxDispenseEndTs)
+                );
+
+            $isAuditAnomaly = ($openTs !== null && $timing['begin_ts'] !== null && (
                 $timing['begin_ts'] < ($openTs - 300)
                 || (
                     date('Y-m-d', $timing['begin_ts']) > date('Y-m-d', $openTs)
-                    && ($timing['begin_ts'] - $openTs) > 43200
+                    && ($timing['begin_ts'] - $openTs) > 14400
                 )
-            );
+            )) || $isRetroactiveRx || $isPostDoctorLateLog;
 
             $excludedFromTotal = $isBatchBilling || $isAuditAnomaly;
             $waitBefore = null;
@@ -686,8 +717,12 @@ SQL
                 'wait_severity' => $this->classifySeverity($waitBefore, 'wait_between_points'),
                 'is_batch_billing' => $isBatchBilling,
                 'is_audit_anomaly' => $isAuditAnomaly,
+                'is_retroactive_rx' => $isRetroactiveRx,
             ];
 
+            if ($timing['effective_end_ts'] !== null) {
+                $rawPrevEndTs = $timing['effective_end_ts'];
+            }
             if (!$excludedFromTotal && $timing['effective_end_ts'] !== null) {
                 $prevEndTs = $timing['effective_end_ts'];
                 if ($lastEndTs === null || $timing['effective_end_ts'] > $lastEndTs) {
@@ -1894,21 +1929,36 @@ SQL
             $lastEventEndTs = null;
 
             $rxDispenseEndTs = null;
+            $firstDoctorEndTs = null;
+            $firstFinanceEndTs = null;
+            $firstRxEntryEndTs = null;
             foreach ($rawEvs as $seCheck) {
                 $tcCheck = strtoupper(trim((string) ($seCheck['ovst_service_time_type_code'] ?? $seCheck['type_code'] ?? '')));
-                if ($tcCheck !== 'OPD-RX-DISPENSE') {
-                    continue;
-                }
+                $dcCheck = $this->padDepcode((string) ($seCheck['depcode'] ?? ''));
                 $tCheck = $this->computeEventTiming(
                     (string) $seCheck['service_begin_datetime'],
                     $seCheck['service_end_datetime'] ?? null,
                     isset($seCheck['service_time_second']) ? (int) $seCheck['service_time_second'] : null
                 );
-                if ($tCheck['effective_end_ts'] !== null && ($rxDispenseEndTs === null || $tCheck['effective_end_ts'] > $rxDispenseEndTs)) {
-                    $rxDispenseEndTs = $tCheck['effective_end_ts'];
+                $effEnd = $tCheck['effective_end_ts'];
+                if ($effEnd === null) {
+                    continue;
+                }
+                if ($tcCheck === 'OPD-RX-DISPENSE' && ($rxDispenseEndTs === null || $effEnd > $rxDispenseEndTs)) {
+                    $rxDispenseEndTs = $effEnd;
+                }
+                if (($tcCheck === 'OPD-DOCTOR' || $dcCheck === '009') && ($firstDoctorEndTs === null || $effEnd < $firstDoctorEndTs)) {
+                    $firstDoctorEndTs = $effEnd;
+                }
+                if (($tcCheck === 'OPD-FINANCE' || in_array($dcCheck, ['007', '039'], true)) && ($firstFinanceEndTs === null || $effEnd < $firstFinanceEndTs)) {
+                    $firstFinanceEndTs = $effEnd;
+                }
+                if ($tcCheck === 'OPD-RX-ENTRY' && ($firstRxEntryEndTs === null || $effEnd < $firstRxEntryEndTs)) {
+                    $firstRxEntryEndTs = $effEnd;
                 }
             }
 
+            $rawPrevEndTs = null;
             foreach ($rawEvs as $idx => $se) {
                 $depcode = $this->padDepcode((string) ($se['depcode'] ?? ''));
                 $typeCode = strtoupper(trim((string) ($se['ovst_service_time_type_code'] ?? $se['type_code'] ?? '')));
@@ -1927,6 +1977,10 @@ SQL
                 if ($timing['begin_ts'] === null) {
                     continue;
                 }
+                $thisRawPrev = $rawPrevEndTs;
+                if ($timing['effective_end_ts'] !== null) {
+                    $rawPrevEndTs = $timing['effective_end_ts'];
+                }
                 if (
                     ($typeCode === 'OPD-FINANCE' || in_array($depcode, ['007', '039'], true))
                     && $rxDispenseEndTs !== null
@@ -1935,12 +1989,26 @@ SQL
                     $excludedBatchBillingEvents++;
                     continue;
                 }
+                $isRetroRx = in_array($typeCode, ['OPD-RX-DISPENSE', 'OPD-RX-CHECK'], true)
+                    && (
+                        ($firstFinanceEndTs !== null && ($timing['begin_ts'] - $firstFinanceEndTs) > 3600)
+                        || ($firstRxEntryEndTs !== null && ($timing['begin_ts'] - $firstRxEntryEndTs) > 9000)
+                    );
+                $isPostDocLate = $thisRawPrev !== null
+                    && ($timing['begin_ts'] - $thisRawPrev) > 7200
+                    && (
+                        ($firstDoctorEndTs !== null && $timing['begin_ts'] > $firstDoctorEndTs)
+                        || ($firstFinanceEndTs !== null && $timing['begin_ts'] > $firstFinanceEndTs)
+                        || ($rxDispenseEndTs !== null && $timing['begin_ts'] > $rxDispenseEndTs)
+                    );
                 if (
                     $timing['begin_ts'] < ($v['open_ts'] - 300)
                     || (
                         date('Y-m-d', $timing['begin_ts']) > date('Y-m-d', $v['open_ts'])
-                        && ($timing['begin_ts'] - $v['open_ts']) > 43200
+                        && ($timing['begin_ts'] - $v['open_ts']) > 14400
                     )
+                    || $isRetroRx
+                    || $isPostDocLate
                 ) {
                     $excludedAuditEvents++;
                     continue;
