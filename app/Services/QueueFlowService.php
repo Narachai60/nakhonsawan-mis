@@ -293,6 +293,10 @@ class QueueFlowService
         $excludeAnnualBlood = array_key_exists('exclude_annual_blood', $input)
             ? $this->toBool($input['exclude_annual_blood'])
             : $defaultExcludeAnnualBlood;
+        $defaultExcludeLunchBreak = (bool) ($this->config['exclude_lunch_break_default'] ?? true);
+        $excludeLunchBreak = array_key_exists('exclude_lunch_break', $input)
+            ? $this->toBool($input['exclude_lunch_break'])
+            : $defaultExcludeLunchBreak;
 
         $bucketMinutes = (int) ($input['bucket_minutes'] ?? 60);
         if (!in_array($bucketMinutes, [30, 60], true)) {
@@ -309,6 +313,7 @@ class QueueFlowService
             'depcode' => $depcode,
             'opd_only' => true,
             'exclude_annual_blood' => $excludeAnnualBlood,
+            'exclude_lunch_break' => $excludeLunchBreak,
             'include_outliers' => $includeOutliers,
             'bucket_minutes' => $bucketMinutes,
             'max_segment_minutes' => $this->maxSegmentMinutes,
@@ -322,7 +327,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v6:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v7:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -338,6 +343,7 @@ class QueueFlowService
                 'lab_filter' => $filters['lab_filter'],
                 'depcode' => $filters['depcode'],
                 'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
+                'exclude_lunch_break' => $filters['exclude_lunch_break'] ? 1 : 0,
                 'include_outliers' => $filters['include_outliers'] ? 1 : 0,
                 'max_segment_minutes' => $filters['max_segment_minutes'],
                 'bucket_minutes' => $filters['bucket_minutes'],
@@ -396,6 +402,7 @@ class QueueFlowService
             'lab_filter' => $filters['lab_filter'],
             'depcode' => $filters['depcode'],
             'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
+            'exclude_lunch_break' => $filters['exclude_lunch_break'] ? 1 : 0,
             'node_id' => $nodeId,
             'include_outliers' => $filters['include_outliers'] ? 1 : 0,
             'max_segment_minutes' => $filters['max_segment_minutes'],
@@ -988,6 +995,7 @@ SQL
             'excluded_abnormal_visits' => (int) ($rawSummary['excluded_abnormal_visits'] ?? 0),
             'excluded_batch_billing_events' => (int) ($rawSummary['excluded_batch_billing_events'] ?? 0),
             'excluded_audit_events' => (int) ($rawSummary['excluded_audit_events'] ?? 0),
+            'excluded_lunch_break_visits' => (int) ($rawSummary['excluded_lunch_break_visits'] ?? 0),
             'top_bottleneck' => [
                 'label' => '-',
                 'avg_min' => 0.0,
@@ -1685,6 +1693,7 @@ SQL
         $excludedAbnormalVisits = 0;
         $excludedBatchBillingEvents = 0;
         $excludedAuditEvents = 0;
+        $excludedLunchBreakVisits = 0;
         $annualBloodCodes = array_map(
             static fn ($c): string => trim((string) $c),
             (array) ($this->config['annual_blood_spclty_codes'] ?? ['31', '031'])
@@ -1836,6 +1845,82 @@ SQL
         $waveVisits = [];
         $waveEvents = [];
         $densityCells = [];
+
+        // Pre-filter visits overlapping the 12:00-13:00 lunch break (after ignoring retroactive billing/rx/audit logs).
+        if ($filters['exclude_lunch_break']) {
+            $nonLunchVisits = [];
+            foreach ($filteredVisits as $vn => $v) {
+                $lunchStartTs = $this->parseTimestamp("{$v['vstdate']} 12:00:00");
+                $lunchEndTs = $this->parseTimestamp("{$v['vstdate']} 13:00:00");
+                if ($lunchStartTs === null || $lunchEndTs === null) {
+                    $nonLunchVisits[$vn] = $v;
+                    continue;
+                }
+                $evList = $eventsByVn[$vn] ?? [];
+                usort($evList, static function (array $a, array $b): int {
+                    return strcmp((string) ($a['service_begin_datetime'] ?? ''), (string) ($b['service_begin_datetime'] ?? ''));
+                });
+                $rxDisp = null;
+                $firstDoc = null;
+                $firstFin = null;
+                $firstRxE = null;
+                foreach ($evList as $ec) {
+                    $tc = strtoupper(trim((string) ($ec['ovst_service_time_type_code'] ?? $ec['type_code'] ?? '')));
+                    $dc = $this->padDepcode((string) ($ec['depcode'] ?? ''));
+                    $t = $this->computeEventTiming((string) $ec['service_begin_datetime'], $ec['service_end_datetime'] ?? null, isset($ec['service_time_second']) ? (int) $ec['service_time_second'] : null);
+                    $ee = $t['effective_end_ts'];
+                    if ($ee === null) {
+                        continue;
+                    }
+                    if ($tc === 'OPD-RX-DISPENSE' && ($rxDisp === null || $ee > $rxDisp)) {
+                        $rxDisp = $ee;
+                    }
+                    if (($tc === 'OPD-DOCTOR' || $dc === '009') && ($firstDoc === null || $ee < $firstDoc)) {
+                        $firstDoc = $ee;
+                    }
+                    if (($tc === 'OPD-FINANCE' || in_array($dc, ['007', '039'], true)) && ($firstFin === null || $ee < $firstFin)) {
+                        $firstFin = $ee;
+                    }
+                    if ($tc === 'OPD-RX-ENTRY' && ($firstRxE === null || $ee < $firstRxE)) {
+                        $firstRxE = $ee;
+                    }
+                }
+                $realEndTs = $v['open_ts'];
+                $rPrev = null;
+                foreach ($evList as $ec) {
+                    $dc = $this->padDepcode((string) ($ec['depcode'] ?? ''));
+                    $tc = strtoupper(trim((string) ($ec['ovst_service_time_type_code'] ?? $ec['type_code'] ?? '')));
+                    if ($dc === '' || !in_array($dc, $opdAllowedDepcodes, true) || in_array($tc, $excludedOneStopTypeCodes, true)) {
+                        continue;
+                    }
+                    $t = $this->computeEventTiming((string) $ec['service_begin_datetime'], $ec['service_end_datetime'] ?? null, isset($ec['service_time_second']) ? (int) $ec['service_time_second'] : null);
+                    if ($t['begin_ts'] === null) {
+                        continue;
+                    }
+                    $thisPrev = $rPrev;
+                    if ($t['effective_end_ts'] !== null) {
+                        $rPrev = $t['effective_end_ts'];
+                    }
+                    $isBatch = ($tc === 'OPD-FINANCE' || in_array($dc, ['007', '039'], true)) && $rxDisp !== null && ($t['begin_ts'] - $rxDisp) > 1800;
+                    $isRetro = in_array($tc, ['OPD-RX-DISPENSE', 'OPD-RX-CHECK'], true) && (($firstFin !== null && ($t['begin_ts'] - $firstFin) > 3600) || ($firstRxE !== null && ($t['begin_ts'] - $firstRxE) > 9000));
+                    $isLate = $thisPrev !== null && ($t['begin_ts'] - $thisPrev) > 7200 && (($firstDoc !== null && $t['begin_ts'] > $firstDoc) || ($firstFin !== null && $t['begin_ts'] > $firstFin) || ($rxDisp !== null && $t['begin_ts'] > $rxDisp));
+                    $isPreCross = $t['begin_ts'] < ($v['open_ts'] - 300) || (date('Y-m-d', $t['begin_ts']) > date('Y-m-d', $v['open_ts']) && ($t['begin_ts'] - $v['open_ts']) > 14400);
+                    if ($isBatch || $isRetro || $isLate || $isPreCross) {
+                        continue;
+                    }
+                    if ($t['effective_end_ts'] !== null && $t['effective_end_ts'] > $realEndTs) {
+                        $realEndTs = $t['effective_end_ts'];
+                    }
+                }
+                $isLunchOverlap = $v['open_ts'] < $lunchEndTs && ($v['open_ts'] >= $lunchStartTs || $realEndTs > $lunchStartTs);
+                if ($isLunchOverlap) {
+                    $excludedLunchBreakVisits++;
+                    continue;
+                }
+                $nonLunchVisits[$vn] = $v;
+            }
+            $filteredVisits = $nonLunchVisits;
+        }
 
         foreach ($filteredVisits as $vn => $v) {
             $patientKeys[$v['patient_key']] = true;
@@ -2475,6 +2560,7 @@ SQL
             'excluded_abnormal_visits' => $excludedAbnormalVisits,
             'excluded_batch_billing_events' => $excludedBatchBillingEvents,
             'excluded_audit_events' => $excludedAuditEvents,
+            'excluded_lunch_break_visits' => $excludedLunchBreakVisits,
         ];
 
         $stageSection = [];

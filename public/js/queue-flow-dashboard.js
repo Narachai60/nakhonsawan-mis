@@ -196,6 +196,7 @@
         var labFilterEl = document.getElementById('qfLabFilter');
         var depcodeEl = document.getElementById('qfDepcode');
         var excludeAnnualBloodEl = document.getElementById('qfExcludeAnnualBlood');
+        var excludeLunchBreakEl = document.getElementById('qfExcludeLunchBreak');
         var outliersEl = document.getElementById('qfIncludeOutliers');
 
         return {
@@ -207,6 +208,7 @@
             lab_filter: labFilterEl ? labFilterEl.value : 'all',
             depcode: depcodeEl ? depcodeEl.value : 'all',
             exclude_annual_blood: (!excludeAnnualBloodEl || excludeAnnualBloodEl.checked) ? '1' : '0',
+            exclude_lunch_break: (!excludeLunchBreakEl || excludeLunchBreakEl.checked) ? '1' : '0',
             include_outliers: outliersEl && outliersEl.checked ? '1' : '0',
             bucket_minutes: String(state.bucketMinutes)
         };
@@ -381,6 +383,19 @@
                 annualBloodBadge.classList.remove('is-hidden');
             } else {
                 annualBloodBadge.classList.add('is-hidden');
+            }
+        }
+
+        var lunchBreakBadge = document.getElementById('qfLunchBreakBadge');
+        var excludeLunchBreak = filters.exclude_lunch_break !== false;
+        if (lunchBreakBadge) {
+            if (excludeLunchBreak) {
+                var exLb = fmtInt(summary.excluded_lunch_break_visits || 0);
+                lunchBreakBadge.innerHTML =
+                    '<i class="fas fa-utensils"></i> ตัดพักเที่ยง 12:00–13:00 ออก ' + escapeHtml(exLb) + ' visits';
+                lunchBreakBadge.classList.remove('is-hidden');
+            } else {
+                lunchBreakBadge.classList.add('is-hidden');
             }
         }
 
@@ -1391,6 +1406,7 @@
             visit_group: mainFilters.visit_group,
             lab_filter: mainFilters.lab_filter,
             exclude_annual_blood: mainFilters.exclude_annual_blood,
+            exclude_lunch_break: mainFilters.exclude_lunch_break,
             include_outliers: mainFilters.include_outliers,
             depcode: state.visits.depcode || 'all',
             search: state.visits.search || '',
@@ -1690,7 +1706,7 @@
         });
 
         // Main filter dropdowns & switches
-        ['qfTimeWindow', 'qfDayType', 'qfVisitGroup', 'qfLabFilter', 'qfDepcode', 'qfExcludeAnnualBlood', 'qfIncludeOutliers'].forEach(function (id) {
+        ['qfTimeWindow', 'qfDayType', 'qfVisitGroup', 'qfLabFilter', 'qfDepcode', 'qfExcludeAnnualBlood', 'qfExcludeLunchBreak', 'qfIncludeOutliers'].forEach(function (id) {
             var el = document.getElementById(id);
             if (!el) return;
             el.addEventListener('change', function () {

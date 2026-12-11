@@ -8,6 +8,7 @@ WITH params AS (
         CAST(:lab_filter AS text) AS lab_filter,
         CAST(:depcode AS text) AS depcode,
         CAST(:exclude_annual_blood AS integer) AS exclude_annual_blood,
+        CAST(:exclude_lunch_break AS integer) AS exclude_lunch_break,
         CAST(:include_outliers AS integer) AS include_outliers,
         CAST(:max_segment_minutes AS numeric) AS max_segment_minutes,
         CAST(:bucket_minutes AS integer) AS bucket_minutes
@@ -271,6 +272,32 @@ tagged_events AS MATERIALIZED (
     FROM ordered_raw_events e
     LEFT JOIN visit_anchor_bounds vab ON vab.vn = e.vn
 ),
+visit_lunch_check AS MATERIALIZED (
+    SELECT
+        v.vn,
+        (
+            v.open_ts < (v.visit_date + time '13:00:00')
+            AND (
+                v.open_time >= time '12:00:00'
+                OR COALESCE(te_end.real_end_ts, v.open_ts) > (v.visit_date + time '12:00:00')
+            )
+        ) AS is_lunch_overlap
+    FROM filtered_visits v
+    LEFT JOIN (
+        SELECT vn, max(effective_end_ts) AS real_end_ts
+        FROM tagged_events
+        WHERE NOT is_batch_billing AND NOT is_audit_anomaly
+        GROUP BY vn
+    ) te_end ON te_end.vn = v.vn
+),
+effective_visits AS MATERIALIZED (
+    SELECT v.*
+    FROM filtered_visits v
+    JOIN visit_lunch_check vlc ON vlc.vn = v.vn
+    CROSS JOIN params p
+    WHERE p.exclude_lunch_break = 0
+       OR NOT vlc.is_lunch_overlap
+),
 sequenced_events AS MATERIALIZED (
     SELECT
         e.event_id,
@@ -304,6 +331,7 @@ sequenced_events AS MATERIALIZED (
                    ELSE '00'
                END AS slot
     FROM tagged_events e
+    JOIN effective_visits ev ON ev.vn = e.vn
     CROSS JOIN params p
     LEFT JOIN kskdepartment k
         ON lpad(btrim(COALESCE(k.depcode::text, '')), 3, '0') = e.depcode
@@ -398,7 +426,7 @@ lab_orders AS MATERIALIZED (
                      END
         END AS total_lab_min
     FROM lab_head lh
-    JOIN filtered_visits v ON v.vn = lh.vn
+    JOIN effective_visits v ON v.vn = lh.vn
     CROSS JOIN params p
     CROSS JOIN LATERAL (
         SELECT
@@ -549,7 +577,7 @@ visit_metrics AS MATERIALIZED (
             ) THEN true
             ELSE false
         END AS is_outlier_visit
-    FROM filtered_visits v
+    FROM effective_visits v
     CROSS JOIN params p
     LEFT JOIN visit_event_agg vea ON vea.vn = v.vn
     LEFT JOIN screen_before_doctor sbd ON sbd.vn = v.vn
@@ -574,7 +602,7 @@ journey_events AS (
         COALESCE(lpv.last_report_ts, lpv.first_receive_ts, lpv.first_order_ts) AS effective_end_ts,
         0 AS sort_order,
         0::bigint AS sort_id
-    FROM filtered_visits v
+    FROM effective_visits v
     JOIN lab_per_vn lpv ON lpv.vn = v.vn
     WHERE lpv.first_order_ts IS NOT NULL
 ),
@@ -750,7 +778,12 @@ summary_out AS (
                   )
             ),
             'excluded_batch_billing_events', (SELECT count(*) FROM tagged_events te WHERE te.is_batch_billing),
-            'excluded_audit_events', (SELECT count(*) FROM tagged_events te WHERE te.is_audit_anomaly)
+            'excluded_audit_events', (SELECT count(*) FROM tagged_events te WHERE te.is_audit_anomaly),
+            'excluded_lunch_break_visits', (
+                SELECT count(DISTINCT vlc.vn) FILTER (WHERE p.exclude_lunch_break = 1 AND vlc.is_lunch_overlap)
+                FROM visit_lunch_check vlc
+                CROSS JOIN params p
+            )
         ) AS payload
     FROM visit_metrics vm
 ),

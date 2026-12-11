@@ -142,8 +142,8 @@ check(str_contains($visitsSql, 'is_one_stop_visit'), 'queue-flow-visits.sql comp
 check(str_contains($visitsSql, 'NOT v.is_one_stop_visit'), 'queue-flow-visits.sql filters out One-Stop visits');
 
 $expectedAnalyticsParams = [
-    'bucket_minutes', 'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'include_outliers',
-    'lab_filter', 'max_segment_minutes', 'start_date', 'time_window', 'visit_group',
+    'bucket_minutes', 'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'exclude_lunch_break',
+    'include_outliers', 'lab_filter', 'max_segment_minutes', 'start_date', 'time_window', 'visit_group',
 ];
 check(
     extractSqlNamedParams($analyticsSql) === $expectedAnalyticsParams,
@@ -151,8 +151,8 @@ check(
 );
 
 $expectedVisitsParams = [
-    'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'include_outliers', 'lab_filter',
-    'limit', 'max_segment_minutes', 'min_wait', 'node_id', 'offset',
+    'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'exclude_lunch_break', 'include_outliers',
+    'lab_filter', 'limit', 'max_segment_minutes', 'min_wait', 'node_id', 'offset',
     'search', 'sort', 'start_date', 'time_window', 'visit_group',
 ];
 check(
@@ -172,7 +172,7 @@ check(!preg_match('/\bhn\b/i', $visitsFinalSelect), 'Visits SQL final SELECT nev
 $serviceSource = (string) file_get_contents($root . '/app/Services/QueueFlowService.php');
 check(!str_contains($visitsSql, "interval '543 years'"), 'Visits SQL avoids leap-day interval 543 years bug');
 check(!str_contains($serviceSource, "interval '543 years'"), 'QueueFlowService avoids leap-day interval 543 years bug');
-check(str_contains($serviceSource, 'queue_flow_v6:'), 'QueueFlowService cache key bumped to queue_flow_v6:');
+check(str_contains($serviceSource, 'queue_flow_v7:'), 'QueueFlowService cache key bumped to queue_flow_v7:');
 
 /* ============================================================================
  * 3. QueueFlowService Unit Tests (Timing, SLA, OPD Groups, Node Mapping)
@@ -373,6 +373,7 @@ $report60 = $service->analyzeRawData(
         'time_window' => 'all',
         'include_outliers' => false,
         'bucket_minutes' => 60,
+        'exclude_lunch_break' => false,
     ],
     '09/12/2026 11:00:00'
 );
@@ -476,6 +477,7 @@ $reportWithOutliers = $service->analyzeRawData(
         'start_date' => '2026-12-09',
         'end_date' => '2026-12-09',
         'include_outliers' => true,
+        'exclude_lunch_break' => false,
         'bucket_minutes' => 60,
     ]
 );
@@ -739,5 +741,39 @@ $retroTl = $service->buildVisitTimelinePayload(
 );
 check(($retroTl['steps'][5]['is_retroactive_rx'] ?? false) === true, 'Timeline flags 16:10 RX-DISPENSE as is_retroactive_rx=true');
 checkApprox((float) $retroTl['visit']['total_min'], 230.53, 0.1, 'Timeline total_min stops at 11:00:54 (~230.5m)');
+
+/* ============================================================================
+ * 9. Lunch Break Overlap Exclusion (12:00-13:00)
+ * ============================================================================ */
+$lunchVisits = [
+    // L01: Morning visit finishing BEFORE 12:00 (09:00 -> 11:30) -> KEPT
+    ['vn' => 'L01', 'hn' => 'HL1', 'vstdate' => '2026-12-08', 'vsttime' => '09:00:00', 'main_dep' => '031', 'spclty' => '01'],
+    // L02: Morning visit spilling OVER 12:00 (11:10 -> 13:20) -> EXCLUDED
+    ['vn' => 'L02', 'hn' => 'HL2', 'vstdate' => '2026-12-08', 'vsttime' => '11:10:00', 'main_dep' => '031', 'spclty' => '01'],
+    // L03: Arriving DURING 12:00-13:00 (12:15 -> 12:50) -> EXCLUDED
+    ['vn' => 'L03', 'hn' => 'HL3', 'vstdate' => '2026-12-08', 'vsttime' => '12:15:00', 'main_dep' => '031', 'spclty' => '01'],
+    // L04: Afternoon visit starting AT/AFTER 13:00 (13:05 -> 14:15) -> KEPT
+    ['vn' => 'L04', 'hn' => 'HL4', 'vstdate' => '2026-12-08', 'vsttime' => '13:05:00', 'main_dep' => '031', 'spclty' => '01'],
+];
+$lunchEvents = [
+    ['vn' => 'L01', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 09:10:00', 'service_end_datetime' => '2026-12-08 09:13:00', 'service_time_second' => 180],
+    ['vn' => 'L01', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-08 11:28:00', 'service_end_datetime' => '2026-12-08 11:30:00', 'service_time_second' => 120],
+    ['vn' => 'L02', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 11:20:00', 'service_end_datetime' => '2026-12-08 11:23:00', 'service_time_second' => 180],
+    ['vn' => 'L02', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-08 13:18:00', 'service_end_datetime' => '2026-12-08 13:20:00', 'service_time_second' => 120],
+    ['vn' => 'L03', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 12:48:00', 'service_end_datetime' => '2026-12-08 12:50:00', 'service_time_second' => 120],
+    ['vn' => 'L04', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 13:15:00', 'service_end_datetime' => '2026-12-08 13:18:00', 'service_time_second' => 180],
+    ['vn' => 'L04', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-08 14:13:00', 'service_end_datetime' => '2026-12-08 14:15:00', 'service_time_second' => 120],
+];
+$lunchExclRep = $service->analyzeRawData($lunchVisits, $lunchEvents, [], [], [
+    'start_date' => '2026-12-08', 'end_date' => '2026-12-08', 'exclude_lunch_break' => '1',
+]);
+check((int) $lunchExclRep['summary']['visit_count'] === 2, 'exclude_lunch_break=1 keeps L01 (morning) & L04 (afternoon), excludes L02 & L03');
+check((int) $lunchExclRep['summary']['excluded_lunch_break_visits'] === 2, 'excluded_lunch_break_visits = 2');
+
+$lunchInclRep = $service->analyzeRawData($lunchVisits, $lunchEvents, [], [], [
+    'start_date' => '2026-12-08', 'end_date' => '2026-12-08', 'exclude_lunch_break' => '0',
+]);
+check((int) $lunchInclRep['summary']['visit_count'] === 4, 'exclude_lunch_break=0 includes all 4 visits');
+check((int) $lunchInclRep['summary']['excluded_lunch_break_visits'] === 0, 'excluded_lunch_break_visits = 0 when toggle off');
 
 echo "PASS: All {$assertions} Queue-Flow OPD-only unit, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";

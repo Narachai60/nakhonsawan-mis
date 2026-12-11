@@ -275,6 +275,7 @@ class QueueFlowWorkbook
             ['label' => 'จุดบริการ One-Stop ที่ตัดออก (ER/ทันตกรรม/แผนไทย/กายภาพ/ฯลฯ)', 'value' => (int) ($summary['excluded_one_stop_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => 'แสดงเฉพาะผู้ป่วยนอก OPD', 'severity' => null],
             ['label' => 'เคสไม่ปกติที่ตัดออก (Admit/ER/ยกเลิก/ไม่รอตรวจ Z532)', 'value' => (int) ($summary['excluded_abnormal_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
             ['label' => 'รายการปิดบิลการเงินย้อนหลังหลังรับยา >30 น. (ไม่นับรวม)', 'value' => (int) ($summary['excluded_batch_billing_events'] ?? 0), 'unit' => 'รายการ', 'format' => '#,##0', 'note' => '', 'severity' => null],
+            ['label' => 'เคสติดช่วงพักเที่ยง 12:00–13:00 ที่ตัดออก', 'value' => (int) ($summary['excluded_lunch_break_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
         ];
 
         $stageColumns = [

@@ -144,6 +144,16 @@
                     <i class="fas fa-vial"></i> ตัด 30 เจาะเลือด ออก 0 visits
                 </span>
 
+                <label class="qf-switch-wrap" for="qfExcludeLunchBreak" title="ไม่นับผู้ป่วยที่ช่วงเวลารับบริการทับซ้อนพักเที่ยง 12:00–13:00 น.">
+                    <input type="checkbox" id="qfExcludeLunchBreak" class="qf-switch-input" checked>
+                    <span class="qf-switch-track"></span>
+                    <span>ไม่รวมเคสติดพักเที่ยง (12:00–13:00)</span>
+                </label>
+
+                <span class="qf-chip qf-chip-outlier is-hidden" id="qfLunchBreakBadge">
+                    <i class="fas fa-utensils"></i> ตัดพักเที่ยง 12:00–13:00 ออก 0 visits
+                </span>
+
                 <label class="qf-switch-wrap" for="qfIncludeOutliers">
                     <input type="checkbox" id="qfIncludeOutliers" class="qf-switch-input">
                     <span class="qf-switch-track"></span>
