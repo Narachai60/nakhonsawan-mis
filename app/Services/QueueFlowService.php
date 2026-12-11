@@ -18,7 +18,7 @@ class QueueFlowService
     private int $maxSegmentMinutes;
 
     /**
-     * Ordered definition of the 16 canonical stages returned in `stages`.
+     * Ordered definition of the 15 canonical OPD stages returned in `stages`.
      */
     private const STAGE_DEFINITIONS = [
         [
@@ -106,12 +106,6 @@ class QueueFlowService
             'sla_group' => 'wait_between_points',
         ],
         [
-            'key' => 'one_stop_service',
-            'label' => 'เวลาให้บริการจุด One-Stop / คลินิกเฉพาะทาง',
-            'category' => 'service',
-            'sla_group' => 'wait_between_points',
-        ],
-        [
             'key' => 'total_visit',
             'label' => 'เวลารวมทั้ง Visit (เปิด Visit → เสร็จสิ้น)',
             'category' => 'total',
@@ -145,7 +139,7 @@ class QueueFlowService
             'sublabel' => 'OPD-SCREEN',
             'lane' => 'opd_spine',
             'order' => 2,
-            'depcodes' => ['031', '006'],
+            'depcodes' => ['031', '006', '040', '043'],
         ],
         'lab' => [
             'code' => 'LAB',
@@ -153,7 +147,7 @@ class QueueFlowService
             'sublabel' => 'Order → Receive → Report',
             'lane' => 'ancillary',
             'order' => 3,
-            'depcodes' => ['001', '017', '040'],
+            'depcodes' => ['001', '017'],
         ],
         'doctor' => [
             'code' => '009',
@@ -169,7 +163,7 @@ class QueueFlowService
             'sublabel' => 'จุดบริการหลังตรวจ (008)',
             'lane' => 'opd_spine',
             'order' => 5,
-            'depcodes' => ['008'],
+            'depcodes' => ['008', '046'],
         ],
         'finance' => [
             'code' => '007',
@@ -185,7 +179,7 @@ class QueueFlowService
             'sublabel' => 'คีย์ / ตรวจสอบ / จ่ายยา',
             'lane' => 'opd_spine',
             'order' => 7,
-            'depcodes' => ['010'],
+            'depcodes' => ['010', '034'],
         ],
     ];
 
@@ -230,8 +224,10 @@ class QueueFlowService
             'type_labels' => [],
             'department_groups' => [],
             'group_labels' => [],
-            'default_group' => 'one_stop',
-            'canonical_one_stop_nodes' => [],
+            'default_group' => 'main_opd',
+            'opd_only' => true,
+            'opd_allowed_depcodes' => ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'],
+            'excluded_one_stop_type_codes' => ['OPD-ER', 'OPD-DENTAL', 'OPD-PCU'],
         ];
     }
 
@@ -311,6 +307,7 @@ class QueueFlowService
             'visit_group' => $visitGroup,
             'lab_filter' => $labFilter,
             'depcode' => $depcode,
+            'opd_only' => true,
             'exclude_annual_blood' => $excludeAnnualBlood,
             'include_outliers' => $includeOutliers,
             'bucket_minutes' => $bucketMinutes,
@@ -325,7 +322,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v3:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v4:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -785,14 +782,14 @@ SQL
             }
         }
 
-        return (string) ($this->config['default_group'] ?? 'one_stop');
+        return (string) ($this->config['default_group'] ?? 'main_opd');
     }
 
     public function resolveGroupLabel(string $group): string
     {
         $labels = $this->config['group_labels'] ?? [];
 
-        return (string) ($labels[$group] ?? 'One-Stop / จุดบริการอื่นๆ');
+        return (string) ($labels[$group] ?? 'OPD หลัก');
     }
 
     public function resolveTypeLabel(string $typeCode): string
@@ -814,38 +811,23 @@ SQL
         if ($tc === 'OPD-NEW-VISIT') {
             return 'new_visit';
         }
-        if (in_array($tc, ['OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE'], true) || $dep === '010') {
+        if (in_array($tc, ['OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE'], true) || in_array($dep, ['010', '034'], true)) {
             return 'pharmacy';
         }
         if ($tc === 'OPD-FINANCE' || in_array($dep, ['007', '039'], true)) {
             return 'finance';
         }
-        if ($dep === '008') {
+        if (in_array($dep, ['008', '046'], true)) {
             return 'post_doctor';
         }
-        if ($dep === '030' || $tc === 'OPD-ER') {
-            return 'er_030';
-        }
-        if ($dep === '011' || $tc === 'OPD-DENTAL') {
-            return 'dental_011';
-        }
-        if ($dep === '016') {
-            return 'physio_016';
-        }
-        if ($dep === '005') {
-            return 'thai_med_005';
-        }
-        if (in_array($dep, ['001', '017', '040'], true)) {
+        if (in_array($dep, ['001', '017'], true)) {
             return 'lab';
         }
-        if (in_array($dep, ['031', '006'], true)) {
+        if (in_array($dep, ['031', '006', '040', '043'], true)) {
             return 'screen';
         }
         if ($dep === '009') {
             return 'doctor';
-        }
-        if ($dep !== '') {
-            return 'dep_' . $dep;
         }
         if ($tc === 'OPD-SCREEN') {
             return 'screen';
@@ -854,7 +836,7 @@ SQL
             return 'doctor';
         }
 
-        return 'dep_000';
+        return 'screen';
     }
 
     /**
@@ -928,6 +910,7 @@ SQL
             'excluded_outlier_segments' => (int) ($rawSummary['excluded_outlier_segments'] ?? 0),
             'excluded_outlier_visits' => (int) ($rawSummary['excluded_outlier_visits'] ?? 0),
             'excluded_annual_blood_visits' => (int) ($rawSummary['excluded_annual_blood_visits'] ?? 0),
+            'excluded_one_stop_visits' => (int) ($rawSummary['excluded_one_stop_visits'] ?? 0),
             'top_bottleneck' => [
                 'label' => '-',
                 'avg_min' => 0.0,
@@ -1029,6 +1012,8 @@ SQL
                 'visit_group' => (string) ($filters['visit_group'] ?? 'all'),
                 'lab_filter' => (string) ($filters['lab_filter'] ?? 'all'),
                 'depcode' => (string) ($filters['depcode'] ?? 'all'),
+                'opd_only' => true,
+                'exclude_annual_blood' => (bool) ($filters['exclude_annual_blood'] ?? true),
                 'include_outliers' => (bool) ($filters['include_outliers'] ?? false),
                 'bucket_minutes' => $bucketMinutes,
                 'max_segment_minutes' => (int) ($filters['max_segment_minutes'] ?? $this->maxSegmentMinutes),
@@ -1362,76 +1347,7 @@ SQL
             $nodeLabels[$nodeId] = $def['label'];
         }
 
-        // Dynamic One-Stop nodes for every One-Stop department with visits.
-        $canonicalOneStop = $this->config['canonical_one_stop_nodes'] ?? [];
-        $oneStopById = [];
-        foreach ($canonicalOneStop as $code => $meta) {
-            if (!empty($meta['id'])) {
-                $oneStopById[$meta['id']] = ['depcode' => (string) $code] + $meta;
-            }
-        }
-
-        $dynamicNodes = [];
-        foreach ($rawNodeMap as $nodeId => $rn) {
-            if (isset(self::CANONICAL_NODES[$nodeId])) {
-                continue;
-            }
-            $visitCount = (int) ($rn['visit_count'] ?? 0);
-            if ($visitCount <= 0) {
-                continue;
-            }
-
-            $depcodes = is_array($rn['depcodes'] ?? null) ? array_values($rn['depcodes']) : [];
-            $primaryCode = $depcodes[0] ?? '';
-            if ($primaryCode === '' && str_starts_with($nodeId, 'dep_')) {
-                $primaryCode = substr($nodeId, 4);
-            }
-            if ($primaryCode === '' && isset($oneStopById[$nodeId])) {
-                $primaryCode = $oneStopById[$nodeId]['depcode'];
-            }
-
-            $meta = $oneStopById[$nodeId] ?? null;
-            $label = $meta['label'] ?? (string) ($rn['department_name'] ?? "แผนก {$primaryCode}");
-            $sublabel = $meta['sublabel'] ?? "One-Stop ({$primaryCode})";
-
-            $avgWaitIn = round((float) ($rn['avg_wait_in_min'] ?? 0), 2);
-            $dynamicNodes[] = [
-                'id' => $nodeId,
-                'code' => $primaryCode !== '' ? $primaryCode : strtoupper($nodeId),
-                'label' => $label,
-                'sublabel' => $sublabel,
-                'lane' => 'one_stop',
-                'order' => 10,
-                'visit_count' => $visitCount,
-                'share_pct' => $totalVisits > 0 ? round(($visitCount * 100.0) / $totalVisits, 1) : 0.0,
-                'avg_service_min' => round((float) ($rn['avg_service_min'] ?? 0), 2),
-                'median_service_min' => round((float) ($rn['median_service_min'] ?? 0), 2),
-                'p90_service_min' => round((float) ($rn['p90_service_min'] ?? 0), 2),
-                'avg_wait_in_min' => $avgWaitIn,
-                'median_wait_in_min' => round((float) ($rn['median_wait_in_min'] ?? 0), 2),
-                'p90_wait_in_min' => round((float) ($rn['p90_wait_in_min'] ?? 0), 2),
-                'avg_total_visit_min' => round((float) ($rn['avg_total_visit_min'] ?? 0), 2),
-                'peak_slot' => (string) ($rn['peak_slot'] ?? '-'),
-                'severity' => $this->classifySeverity($avgWaitIn, 'wait_between_points'),
-                'depcodes' => !empty($depcodes) ? $depcodes : ($primaryCode !== '' ? [$primaryCode] : []),
-                'sub_items' => $subItemsByNode[$nodeId] ?? [],
-            ];
-            $nodeLabels[$nodeId] = $label;
-        }
-
-        usort($dynamicNodes, static function (array $a, array $b): int {
-            if ($b['visit_count'] !== $a['visit_count']) {
-                return $b['visit_count'] <=> $a['visit_count'];
-            }
-
-            return strcmp($a['code'], $b['code']);
-        });
-
-        foreach ($dynamicNodes as $i => $dn) {
-            $dn['order'] = 10 + $i;
-            $nodes[] = $dn;
-        }
-
+        // OPD-only mode: do not emit any lane === 'one_stop' dynamic nodes.
         $edges = [];
         foreach ($rawEdges as $re) {
             if (!is_array($re)) {
@@ -1685,12 +1601,21 @@ SQL
             $eventsByVn[$vn][] = $se;
         }
 
-        // Filter visits.
+        // Filter visits (OPD-only, excluding One-Stop Service points).
         $filteredVisits = [];
         $excludedAnnualBloodVisits = 0;
+        $excludedOneStopVisits = 0;
         $annualBloodCodes = array_map(
             static fn ($c): string => trim((string) $c),
             (array) ($this->config['annual_blood_spclty_codes'] ?? ['31', '031'])
+        );
+        $opdAllowedDepcodes = array_map(
+            fn ($c): string => $this->padDepcode((string) $c),
+            (array) ($this->config['opd_allowed_depcodes'] ?? ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'])
+        );
+        $excludedOneStopTypeCodes = array_map(
+            static fn ($c): string => strtoupper(trim((string) $c)),
+            (array) ($this->config['excluded_one_stop_type_codes'] ?? ['OPD-ER', 'OPD-DENTAL', 'OPD-PCU'])
         );
         foreach ($visits as $v) {
             $vn = (string) ($v['vn'] ?? '');
@@ -1736,6 +1661,31 @@ SQL
                 continue;
             }
             $mainDep = $this->padDepcode((string) ($v['main_dep'] ?? ''));
+
+            // Exclude One-Stop Service visits (non-OPD main_dep or any One-Stop event/type_code).
+            $isOneStopVisit = ($mainDep !== '' && !in_array($mainDep, $opdAllowedDepcodes, true));
+            $hasOpdEvent = false;
+            foreach ($eventsByVn[$vn] ?? [] as $se) {
+                $evDep = $this->padDepcode((string) ($se['depcode'] ?? ''));
+                $evType = strtoupper(trim((string) ($se['ovst_service_time_type_code'] ?? $se['type_code'] ?? '')));
+                if (in_array($evType, $excludedOneStopTypeCodes, true)) {
+                    $isOneStopVisit = true;
+                }
+                if ($evDep !== '' && !in_array($evDep, $opdAllowedDepcodes, true)) {
+                    $isOneStopVisit = true;
+                }
+                if ($evDep !== '' && in_array($evDep, $opdAllowedDepcodes, true)) {
+                    $hasOpdEvent = true;
+                }
+            }
+            if ($isOneStopVisit) {
+                $excludedOneStopVisits++;
+                continue;
+            }
+            if (!in_array($mainDep, $opdAllowedDepcodes, true) && !$hasOpdEvent) {
+                continue;
+            }
+
             if ($filters['depcode'] !== 'all') {
                 $matchedDep = ($mainDep === $filters['depcode']);
                 if (!$matchedDep) {
@@ -1890,6 +1840,13 @@ SQL
             foreach ($rawEvs as $idx => $se) {
                 $depcode = $this->padDepcode((string) ($se['depcode'] ?? ''));
                 $typeCode = strtoupper(trim((string) ($se['ovst_service_time_type_code'] ?? $se['type_code'] ?? '')));
+                if (
+                    $depcode === ''
+                    || !in_array($depcode, $opdAllowedDepcodes, true)
+                    || in_array($typeCode, $excludedOneStopTypeCodes, true)
+                ) {
+                    continue;
+                }
                 $timing = $this->computeEventTiming(
                     (string) $se['service_begin_datetime'],
                     $se['service_end_datetime'] ?? null,
@@ -2017,7 +1974,6 @@ SQL
             $serviceFinanceSum = null;
             $waitRxSum = null;
             $serviceRxSum = null;
-            $oneStopSum = null;
             $touchedDeps = [];
             $touchedNodes = [];
 
@@ -2050,7 +2006,7 @@ SQL
                         $serviceDoctorSum = ($serviceDoctorSum ?? 0.0) + $ce['service_min'];
                     }
                 }
-                if ($dc === '008') {
+                if (in_array($dc, ['008', '046'], true)) {
                     $postDoctorSum = ($postDoctorSum ?? 0.0) + ($ce['wait_before_min'] ?? 0.0) + ($ce['service_min'] ?? 0.0);
                 }
                 if ($tc === 'OPD-FINANCE' || in_array($dc, ['007', '039'], true)) {
@@ -2061,17 +2017,12 @@ SQL
                         $serviceFinanceSum = ($serviceFinanceSum ?? 0.0) + $ce['service_min'];
                     }
                 }
-                if (in_array($tc, ['OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE'], true) || $dc === '010') {
+                if (in_array($tc, ['OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE'], true) || in_array($dc, ['010', '034'], true)) {
                     if ($ce['wait_before_min'] !== null) {
                         $waitRxSum = ($waitRxSum ?? 0.0) + $ce['wait_before_min'];
                     }
                     if ($ce['service_min'] !== null) {
                         $serviceRxSum = ($serviceRxSum ?? 0.0) + $ce['service_min'];
-                    }
-                }
-                if (in_array($nid, ['er_030', 'dental_011', 'physio_016', 'thai_med_005'], true) || str_starts_with($nid, 'dep_')) {
-                    if ($ce['service_min'] !== null) {
-                        $oneStopSum = ($oneStopSum ?? 0.0) + $ce['service_min'];
                     }
                 }
 
@@ -2229,9 +2180,6 @@ SQL
             if ($serviceRxSum !== null) {
                 $stageSamples['service_rx'][] = $serviceRxSum;
             }
-            if ($oneStopSum !== null) {
-                $stageSamples['one_stop_service'][] = $oneStopSum;
-            }
 
             foreach (array_keys($touchedDeps) as $dc) {
                 if ($totalVisitMin !== null) {
@@ -2365,6 +2313,7 @@ SQL
             'excluded_outlier_segments' => $excludedOutlierSegments,
             'excluded_outlier_visits' => $excludedOutlierVisits,
             'excluded_annual_blood_visits' => $excludedAnnualBloodVisits,
+            'excluded_one_stop_visits' => $excludedOneStopVisits,
         ];
 
         $stageSection = [];
@@ -2554,7 +2503,9 @@ SQL
 
         $filterDeptsSection = [];
         foreach ($deptNames as $dc => $name) {
-            $filterDeptsSection[] = ['depcode' => $dc, 'department' => $name];
+            if (in_array($dc, $opdAllowedDepcodes, true)) {
+                $filterDeptsSection[] = ['depcode' => $dc, 'department' => $name];
+            }
         }
 
         return $this->buildReportFromQueryResults([

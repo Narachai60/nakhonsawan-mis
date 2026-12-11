@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Standalone PHP Unit & Contract Verification Test Suite for /queue-flow
+ * Standalone PHP Unit & Contract Verification Test Suite for /queue-flow (OPD-Only)
  * Run: php developer/tests/test-queue-flow.php
  */
 
@@ -75,7 +75,7 @@ function extractSqlNamedParams(string $sql): array
 }
 
 /* ============================================================================
- * 1. Config Verification
+ * 1. Config Verification (OPD-Only)
  * ============================================================================ */
 $configPath = $root . '/config/queue_flow.php';
 check(is_file($configPath), 'config/queue_flow.php exists');
@@ -85,6 +85,19 @@ check(($config['connection'] ?? '') === 'pgsql', 'Default DB connection is pgsql
 check(($config['timezone'] ?? '') === 'Asia/Bangkok', 'Timezone is Asia/Bangkok');
 check((int) ($config['default_range_days'] ?? 0) === 7, 'default_range_days is 7');
 check((int) ($config['max_segment_minutes'] ?? 0) === 720, 'max_segment_minutes is 720');
+check(($config['opd_only'] ?? false) === true, 'opd_only is true');
+
+$expectedOpdDepcodes = ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'];
+$actualOpdDepcodes = $config['opd_allowed_depcodes'] ?? [];
+check($actualOpdDepcodes === $expectedOpdDepcodes, 'opd_allowed_depcodes matches exact 13 OPD depcodes');
+
+$excludedOneStopDepcodes = ['005', '011', '016', '012', '047', '030', '029', '038'];
+foreach ($excludedOneStopDepcodes as $osDep) {
+    check(!in_array($osDep, $actualOpdDepcodes, true), "One-Stop depcode {$osDep} is NOT in opd_allowed_depcodes");
+}
+
+$expectedExcludedTypes = ['OPD-ER', 'OPD-DENTAL', 'OPD-PCU'];
+check(($config['excluded_one_stop_type_codes'] ?? []) === $expectedExcludedTypes, 'excluded_one_stop_type_codes matches ER/DENTAL/PCU');
 
 $sla = $config['sla'] ?? [];
 foreach (['wait_between_points' => [15, 30], 'lab_turnaround' => [45, 60], 'total_visit' => [90, 120]] as $group => [$ok, $warn]) {
@@ -100,15 +113,12 @@ $expectedTypeCodes = [
 foreach ($expectedTypeCodes as $tc) {
     check(!empty($config['type_labels'][$tc]), "Thai label exists for {$tc}");
 }
-check(($config['default_group'] ?? '') === 'one_stop', 'Unknown departments default to one_stop');
-check(in_array('030', $config['department_groups']['one_stop'] ?? [], true), '030 in one_stop');
-check(in_array('011', $config['department_groups']['one_stop'] ?? [], true), '011 in one_stop');
-check(in_array('016', $config['department_groups']['one_stop'] ?? [], true), '016 in one_stop');
-check(in_array('005', $config['department_groups']['one_stop'] ?? [], true), '005 in one_stop');
-check(in_array('038', $config['department_groups']['one_stop'] ?? [], true), '038 in one_stop');
+check(($config['default_group'] ?? '') === 'main_opd', 'default_group is main_opd');
+check(!isset($config['department_groups']['one_stop']), 'department_groups has no one_stop group');
+check(array_keys($config['department_groups'] ?? []) === ['main_opd', 'pharmacy', 'finance', 'ancillary'], 'department_groups has 4 OPD groups');
 
 /* ============================================================================
- * 2. SQL Files Static Contract, Named Params, & PDPA Audit
+ * 2. SQL Files Static Contract, Named Params, OPD-Only, & PDPA Audit
  * ============================================================================ */
 $analyticsSqlPath = $root . '/resources/sql/queue-flow-analytics.sql';
 $visitsSqlPath = $root . '/resources/sql/queue-flow-visits.sql';
@@ -123,6 +133,13 @@ check(hasBalancedParentheses($analyticsSql), 'queue-flow-analytics.sql has balan
 check(hasBalancedParentheses($visitsSql), 'queue-flow-visits.sql has balanced parentheses');
 check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $analyticsSql) === 0, 'queue-flow-analytics.sql is WIN874-safe (ASCII/Thai only)');
 check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $visitsSql) === 0, 'queue-flow-visits.sql is WIN874-safe (ASCII/Thai only)');
+
+check(str_contains($analyticsSql, 'is_one_stop_visit'), 'queue-flow-analytics.sql computes is_one_stop_visit');
+check(str_contains($analyticsSql, 'NOT v.is_one_stop_visit'), 'queue-flow-analytics.sql filters out One-Stop visits');
+check(str_contains($analyticsSql, 'excluded_one_stop_visits'), 'queue-flow-analytics.sql outputs excluded_one_stop_visits');
+check(!str_contains($analyticsSql, 'one_stop_service'), 'queue-flow-analytics.sql removed one_stop_service stage');
+check(str_contains($visitsSql, 'is_one_stop_visit'), 'queue-flow-visits.sql computes is_one_stop_visit');
+check(str_contains($visitsSql, 'NOT v.is_one_stop_visit'), 'queue-flow-visits.sql filters out One-Stop visits');
 
 $expectedAnalyticsParams = [
     'bucket_minutes', 'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'include_outliers',
@@ -147,7 +164,6 @@ check(
 check(!preg_match('/\b(fname|lname|cid|pname|ptname)\b/i', $analyticsSql), 'Analytics SQL has zero name/CID references');
 check(!preg_match('/\b(fname|lname|cid|pname|ptname)\b/i', $visitsSql), 'Visits SQL has zero name/CID references');
 check(!preg_match("/'hn'\s*,/i", $analyticsSql), 'Analytics SQL never exports hn in jsonb_build_object');
-// Check final SELECT block of visits SQL has no hn column
 $visitsFinalSelectPos = strrpos($visitsSql, 'SELECT');
 $visitsFinalSelect = $visitsFinalSelectPos !== false ? substr($visitsSql, $visitsFinalSelectPos) : '';
 check(!preg_match('/\bhn\b/i', $visitsFinalSelect), 'Visits SQL final SELECT never outputs hn');
@@ -156,9 +172,10 @@ check(!preg_match('/\bhn\b/i', $visitsFinalSelect), 'Visits SQL final SELECT nev
 $serviceSource = (string) file_get_contents($root . '/app/Services/QueueFlowService.php');
 check(!str_contains($visitsSql, "interval '543 years'"), 'Visits SQL avoids leap-day interval 543 years bug');
 check(!str_contains($serviceSource, "interval '543 years'"), 'QueueFlowService avoids leap-day interval 543 years bug');
+check(str_contains($serviceSource, 'queue_flow_v4:'), 'QueueFlowService cache key bumped to queue_flow_v4:');
 
 /* ============================================================================
- * 3. QueueFlowService Unit Tests (Timing, SLA, Groups, Node Mapping)
+ * 3. QueueFlowService Unit Tests (Timing, SLA, OPD Groups, Node Mapping)
  * ============================================================================ */
 $service = new QueueFlowService($config);
 
@@ -200,25 +217,31 @@ check($service->classifySeverity(105.0, 'total_visit') === 'warn', 'total 105.0 
 check($service->classifySeverity(120.0, 'total_visit') === 'warn', 'total 120.0 => warn');
 check($service->classifySeverity(120.5, 'total_visit') === 'critical', 'total 120.5 => critical');
 
-// 3c. Department groups & Node ID resolution (including unknown depcode)
-check($service->resolveDepartmentGroup('030') === 'one_stop', '030 => one_stop');
-check($service->resolveDepartmentGroup('011') === 'one_stop', '011 => one_stop');
-check($service->resolveDepartmentGroup('016') === 'one_stop', '016 => one_stop');
-check($service->resolveDepartmentGroup('005') === 'one_stop', '005 => one_stop');
-check($service->resolveDepartmentGroup('038') === 'one_stop', '038 => one_stop');
-check($service->resolveDepartmentGroup('099') === 'one_stop', 'Unknown depcode 099 defaults to one_stop');
-check($service->resolveDepartmentGroup('010') === 'pharmacy', '010 => pharmacy');
-check($service->resolveDepartmentGroup('007') === 'finance', '007 => finance');
+// 3c. OPD Department groups & Node ID resolution
+check($service->resolveDepartmentGroup('006') === 'main_opd', '006 => main_opd');
 check($service->resolveDepartmentGroup('031') === 'main_opd', '031 => main_opd');
+check($service->resolveDepartmentGroup('009') === 'main_opd', '009 => main_opd');
+check($service->resolveDepartmentGroup('008') === 'main_opd', '008 => main_opd');
+check($service->resolveDepartmentGroup('046') === 'main_opd', '046 => main_opd');
+check($service->resolveDepartmentGroup('010') === 'pharmacy', '010 => pharmacy');
+check($service->resolveDepartmentGroup('034') === 'pharmacy', '034 => pharmacy');
+check($service->resolveDepartmentGroup('007') === 'finance', '007 => finance');
+check($service->resolveDepartmentGroup('039') === 'finance', '039 => finance');
+check($service->resolveDepartmentGroup('001') === 'ancillary', '001 => ancillary');
+check($service->resolveDepartmentGroup('017') === 'ancillary', '017 => ancillary');
 
-check($service->resolveNodeId('030', 'OPD-ER') === 'er_030', '030 => er_030');
-check($service->resolveNodeId('011', 'OPD-DENTAL') === 'dental_011', '011 => dental_011');
-check($service->resolveNodeId('016', 'OPD-DOCTOR') === 'physio_016', '016 => physio_016');
-check($service->resolveNodeId('005', 'OPD-DOCTOR') === 'thai_med_005', '005 => thai_med_005');
-check($service->resolveNodeId('038', 'OPD-SCREEN') === 'dep_038', '038 => dep_038');
-check($service->resolveNodeId('099', 'OPD-PCU') === 'dep_099', '099 => dep_099');
+check($service->resolveNodeId('006', 'OPD-NEW-VISIT') === 'new_visit', '006 OPD-NEW-VISIT => new_visit');
+check($service->resolveNodeId('031', 'OPD-SCREEN') === 'screen', '031 => screen');
+check($service->resolveNodeId('040', 'OPD-SCREEN') === 'screen', '040 => screen');
+check($service->resolveNodeId('001', 'OPD-SCREEN') === 'lab', '001 => lab');
+check($service->resolveNodeId('017', 'OPD-SCREEN') === 'lab', '017 => lab');
+check($service->resolveNodeId('009', 'OPD-DOCTOR') === 'doctor', '009 => doctor');
 check($service->resolveNodeId('008', 'OPD-SCREEN') === 'post_doctor', '008 => post_doctor');
+check($service->resolveNodeId('046', 'OPD-SCREEN') === 'post_doctor', '046 => post_doctor');
+check($service->resolveNodeId('007', 'OPD-FINANCE') === 'finance', '007 => finance');
+check($service->resolveNodeId('039', 'OPD-FINANCE') === 'finance', '039 => finance');
 check($service->resolveNodeId('010', 'OPD-RX-DISPENSE') === 'pharmacy', '010 => pharmacy');
+check($service->resolveNodeId('034', 'OPD-RX-DISPENSE') === 'pharmacy', '034 => pharmacy');
 
 // 3d. Filter normalization
 $norm = $service->normalizeFilters([
@@ -232,44 +255,65 @@ $norm = $service->normalizeFilters([
 check($norm['start_date'] === '2026-12-01' && $norm['end_date'] === '2026-12-10', 'Reversed dates swapped');
 check($norm['time_window'] === 'office', 'time_window=office preserved');
 check($norm['depcode'] === '031', 'depcode 31 padded to 031');
+check($norm['opd_only'] === true, 'normalizeFilters sets opd_only=true');
 check($norm['bucket_minutes'] === 30, 'bucket_minutes=30 preserved');
 check($norm['include_outliers'] === true, 'include_outliers=1 parsed true');
 
 /* ============================================================================
- * 4. Full Pipeline Verification with Realistic HOSxP XE v4 Mock Fixtures
+ * 4. Full OPD-Only Pipeline Verification (Pure OPD Kept, All One-Stop Excluded)
  * ============================================================================ */
 $deptCatalog = [
+    // Allowed OPD depcodes
     '006' => 'ห้องบัตร',
     '031' => 'จุดซักประวัติ OPD',
     '009' => 'ห้องตรวจแพทย์ทั่วไป',
     '008' => 'จุดบริการหลังพบแพทย์',
     '007' => 'ห้องการเงิน',
+    '039' => 'งานประกันสุขภาพ',
     '010' => 'ห้องจ่ายยา',
-    '030' => 'ห้องอุบัติเหตุ-ฉุกเฉิน (ER)',
+    // Excluded One-Stop depcodes
+    '005' => 'แพทย์แผนไทย',
     '011' => 'งานทันตกรรม',
     '016' => 'กายภาพบำบัด',
-    '005' => 'แพทย์แผนไทย',
-    '038' => 'คลินิกโรคเรื้อรัง (NCD)',
-    '099' => 'คลินิกเฉพาะทางพิเศษ',
+    '012' => 'งานส่งเสริมสุขภาพ',
+    '047' => 'คลินิกจิตเวช',
+    '030' => 'ห้องอุบัติเหตุ-ฉุกเฉิน (ER)',
+    '029' => 'คลินิกฝากครรภ์ (ANC)',
+    '038' => 'คลินิกเบาหวาน/NCD',
 ];
 
 $mockVisits = [
-    // V1: Full OPD spine + Lab 3-phase + re-opened screen + Post-doc + Finance + Pharmacy 3-step (total 115m)
+    // === PURE OPD VISITS (3 visits) ===
+    // V1: Full OPD spine + Lab 3-phase + re-opened screen + Post-doc + Finance + Pharmacy 3-step (08:00 -> 09:58 = 118m)
     ['vn' => '691209080001', 'hn' => 'SYN-HN-001', 'vstdate' => '2026-12-09', 'vsttime' => '08:00:00', 'main_dep' => '009', 'is_appointed' => true, 'is_holiday' => false],
-    // V2: ER One-Stop (030) in 08:30 slot (total 35m)
-    ['vn' => '691209083502', 'hn' => 'SYN-HN-002', 'vstdate' => '2026-12-09', 'vsttime' => '08:35:00', 'main_dep' => '030', 'is_appointed' => false, 'is_holiday' => false],
-    // V3: Dental One-Stop (011) + Finance (total 50m)
-    ['vn' => '691209090003', 'hn' => 'SYN-HN-003', 'vstdate' => '2026-12-09', 'vsttime' => '09:00:00', 'main_dep' => '011', 'is_appointed' => false, 'is_holiday' => false],
-    // V4: Physio (016) + Thai Med (005) (total 75m)
-    ['vn' => '691209093004', 'hn' => 'SYN-HN-004', 'vstdate' => '2026-12-09', 'vsttime' => '09:30:00', 'main_dep' => '016', 'is_appointed' => true, 'is_holiday' => false],
-    // V5: NCD (038) + Unknown Dynamic Clinic (099) (total 40m)
-    ['vn' => '691209100005', 'hn' => 'SYN-HN-005', 'vstdate' => '2026-12-09', 'vsttime' => '10:00:00', 'main_dep' => '038', 'is_appointed' => true, 'is_holiday' => false],
-    // V6: Stuck screen / Outlier (>720 min wait = 780 min)
-    ['vn' => '691209081506', 'hn' => 'SYN-HN-001', 'vstdate' => '2026-12-09', 'vsttime' => '08:15:00', 'main_dep' => '009', 'is_appointed' => false, 'is_holiday' => false],
+    // V2: Pure OPD Walk-in in office hours (09:00 -> 09:55 = 55m): 031 -> 009 -> 039 -> 010
+    ['vn' => '691209090002', 'hn' => 'SYN-HN-002', 'vstdate' => '2026-12-09', 'vsttime' => '09:00:00', 'main_dep' => '031', 'is_appointed' => false, 'is_holiday' => false],
+    // V3: Pure OPD Outlier visit (>720 min wait = 780 min; total 790 min)
+    ['vn' => '691209081503', 'hn' => 'SYN-HN-001', 'vstdate' => '2026-12-09', 'vsttime' => '08:15:00', 'main_dep' => '009', 'is_appointed' => false, 'is_holiday' => false],
+
+    // === ONE-STOP VISITS (ALL 9 MUST BE EXCLUDED!) ===
+    // OS1: แพทย์แผนไทย (005)
+    ['vn' => '691209083011', 'hn' => 'SYN-OS-005', 'vstdate' => '2026-12-09', 'vsttime' => '08:30:00', 'main_dep' => '005', 'is_appointed' => false, 'is_holiday' => false],
+    // OS2: ทันตกรรม (011) + Finance (007)
+    ['vn' => '691209084512', 'hn' => 'SYN-OS-011', 'vstdate' => '2026-12-09', 'vsttime' => '08:45:00', 'main_dep' => '011', 'is_appointed' => false, 'is_holiday' => false],
+    // OS3: กายภาพบำบัด (016)
+    ['vn' => '691209091013', 'hn' => 'SYN-OS-016', 'vstdate' => '2026-12-09', 'vsttime' => '09:10:00', 'main_dep' => '016', 'is_appointed' => true, 'is_holiday' => false],
+    // OS4: ส่งเสริมฯ (012)
+    ['vn' => '691209092014', 'hn' => 'SYN-OS-012', 'vstdate' => '2026-12-09', 'vsttime' => '09:20:00', 'main_dep' => '012', 'is_appointed' => false, 'is_holiday' => false],
+    // OS5: จิตเวช (047)
+    ['vn' => '691209093015', 'hn' => 'SYN-OS-047', 'vstdate' => '2026-12-09', 'vsttime' => '09:30:00', 'main_dep' => '047', 'is_appointed' => true, 'is_holiday' => false],
+    // OS6: ER (030)
+    ['vn' => '691209094016', 'hn' => 'SYN-OS-030', 'vstdate' => '2026-12-09', 'vsttime' => '09:40:00', 'main_dep' => '030', 'is_appointed' => false, 'is_holiday' => false],
+    // OS7: ANC (029)
+    ['vn' => '691209095017', 'hn' => 'SYN-OS-029', 'vstdate' => '2026-12-09', 'vsttime' => '09:50:00', 'main_dep' => '029', 'is_appointed' => true, 'is_holiday' => false],
+    // OS8: เบาหวาน (038)
+    ['vn' => '691209100018', 'hn' => 'SYN-OS-038', 'vstdate' => '2026-12-09', 'vsttime' => '10:00:00', 'main_dep' => '038', 'is_appointed' => true, 'is_holiday' => false],
+    // OS9: OPD main_dep (031) BUT touches One-Stop type_code (OPD-PCU) in events -> must ALSO be excluded!
+    ['vn' => '691209101519', 'hn' => 'SYN-OS-PCU', 'vstdate' => '2026-12-09', 'vsttime' => '10:15:00', 'main_dep' => '031', 'is_appointed' => false, 'is_holiday' => false],
 ];
 
 $mockEvents = [
-    // V1 journey
+    // V1 pure OPD journey
     ['ovst_service_time_id' => 1, 'vn' => '691209080001', 'depcode' => '006', 'ovst_service_time_type_code' => 'OPD-NEW-VISIT', 'service_begin_datetime' => '2026-12-09 08:02:00', 'service_end_datetime' => '2026-12-09 08:05:00', 'service_time_second' => 180],
     // Re-opened screen: end_datetime is 15:00:00 (+6h50m!), but service_time_second=300 (5m -> effective_end 08:15:00)
     ['ovst_service_time_id' => 2, 'vn' => '691209080001', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 08:10:00', 'service_end_datetime' => '2026-12-09 15:00:00', 'service_time_second' => 300],
@@ -284,23 +328,26 @@ $mockEvents = [
     ['ovst_service_time_id' => 7, 'vn' => '691209080001', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-CHECK', 'service_begin_datetime' => '2026-12-09 09:52:00', 'service_end_datetime' => '2026-12-09 09:54:00', 'service_time_second' => 120],
     ['ovst_service_time_id' => 8, 'vn' => '691209080001', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-09 09:55:00', 'service_end_datetime' => '2026-12-09 09:58:00', 'service_time_second' => 180],
 
-    // V2: ER One-Stop (030)
-    ['ovst_service_time_id' => 9, 'vn' => '691209083502', 'depcode' => '030', 'ovst_service_time_type_code' => 'OPD-ER', 'service_begin_datetime' => '2026-12-09 08:40:00', 'service_end_datetime' => '2026-12-09 09:10:00', 'service_time_second' => 1800],
+    // V2 pure OPD office-hours journey (09:00 -> 09:55 = 55m)
+    ['ovst_service_time_id' => 9, 'vn' => '691209090002', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 09:08:00', 'service_end_datetime' => '2026-12-09 09:13:00', 'service_time_second' => 300],
+    ['ovst_service_time_id' => 10, 'vn' => '691209090002', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 09:25:00', 'service_end_datetime' => '2026-12-09 09:35:00', 'service_time_second' => 600],
+    ['ovst_service_time_id' => 11, 'vn' => '691209090002', 'depcode' => '039', 'ovst_service_time_type_code' => 'OPD-FINANCE', 'service_begin_datetime' => '2026-12-09 09:40:00', 'service_end_datetime' => '2026-12-09 09:43:00', 'service_time_second' => 180],
+    ['ovst_service_time_id' => 12, 'vn' => '691209090002', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-09 09:50:00', 'service_end_datetime' => '2026-12-09 09:55:00', 'service_time_second' => 300],
 
-    // V3: Dental (011) -> Finance (007)
-    ['ovst_service_time_id' => 10, 'vn' => '691209090003', 'depcode' => '011', 'ovst_service_time_type_code' => 'OPD-DENTAL', 'service_begin_datetime' => '2026-12-09 09:15:00', 'service_end_datetime' => '2026-12-09 09:40:00', 'service_time_second' => 1500],
-    ['ovst_service_time_id' => 11, 'vn' => '691209090003', 'depcode' => '007', 'ovst_service_time_type_code' => 'OPD-FINANCE', 'service_begin_datetime' => '2026-12-09 09:48:00', 'service_end_datetime' => '2026-12-09 09:50:00', 'service_time_second' => 120],
+    // V3 pure OPD outlier visit — 780 min (>720 min) gap from open_ts (08:15) to doctor (21:15)
+    ['ovst_service_time_id' => 13, 'vn' => '691209081503', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 21:15:00', 'service_end_datetime' => '2026-12-09 21:25:00', 'service_time_second' => 600],
 
-    // V4: Physio (016) -> Thai Med (005)
-    ['ovst_service_time_id' => 12, 'vn' => '691209093004', 'depcode' => '016', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 09:50:00', 'service_end_datetime' => '2026-12-09 10:15:00', 'service_time_second' => 1500],
-    ['ovst_service_time_id' => 13, 'vn' => '691209093004', 'depcode' => '005', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 10:25:00', 'service_end_datetime' => '2026-12-09 10:45:00', 'service_time_second' => 1200],
-
-    // V5: NCD (038) -> Unknown Clinic (099)
-    ['ovst_service_time_id' => 14, 'vn' => '691209100005', 'depcode' => '038', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 10:08:00', 'service_end_datetime' => '2026-12-09 10:18:00', 'service_time_second' => 600],
-    ['ovst_service_time_id' => 15, 'vn' => '691209100005', 'depcode' => '099', 'ovst_service_time_type_code' => 'OPD-PCU', 'service_begin_datetime' => '2026-12-09 10:28:00', 'service_end_datetime' => '2026-12-09 10:40:00', 'service_time_second' => 720],
-
-    // V6: Outlier visit — 780 min (>720 min) gap from open_ts (08:15) to doctor (21:15)
-    ['ovst_service_time_id' => 16, 'vn' => '691209081506', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 21:15:00', 'service_end_datetime' => '2026-12-09 21:25:00', 'service_time_second' => 600],
+    // One-Stop events (all must be excluded!)
+    ['ovst_service_time_id' => 21, 'vn' => '691209083011', 'depcode' => '005', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 08:35:00', 'service_end_datetime' => '2026-12-09 09:05:00', 'service_time_second' => 1800],
+    ['ovst_service_time_id' => 22, 'vn' => '691209084512', 'depcode' => '011', 'ovst_service_time_type_code' => 'OPD-DENTAL', 'service_begin_datetime' => '2026-12-09 08:50:00', 'service_end_datetime' => '2026-12-09 09:15:00', 'service_time_second' => 1500],
+    ['ovst_service_time_id' => 23, 'vn' => '691209084512', 'depcode' => '007', 'ovst_service_time_type_code' => 'OPD-FINANCE', 'service_begin_datetime' => '2026-12-09 09:20:00', 'service_end_datetime' => '2026-12-09 09:22:00', 'service_time_second' => 120],
+    ['ovst_service_time_id' => 24, 'vn' => '691209091013', 'depcode' => '016', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 09:15:00', 'service_end_datetime' => '2026-12-09 09:45:00', 'service_time_second' => 1800],
+    ['ovst_service_time_id' => 25, 'vn' => '691209092014', 'depcode' => '012', 'ovst_service_time_type_code' => 'OPD-PCU', 'service_begin_datetime' => '2026-12-09 09:25:00', 'service_end_datetime' => '2026-12-09 09:40:00', 'service_time_second' => 900],
+    ['ovst_service_time_id' => 26, 'vn' => '691209093015', 'depcode' => '047', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 09:35:00', 'service_end_datetime' => '2026-12-09 09:55:00', 'service_time_second' => 1200],
+    ['ovst_service_time_id' => 27, 'vn' => '691209094016', 'depcode' => '030', 'ovst_service_time_type_code' => 'OPD-ER', 'service_begin_datetime' => '2026-12-09 09:42:00', 'service_end_datetime' => '2026-12-09 10:12:00', 'service_time_second' => 1800],
+    ['ovst_service_time_id' => 28, 'vn' => '691209095017', 'depcode' => '029', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 09:55:00', 'service_end_datetime' => '2026-12-09 10:15:00', 'service_time_second' => 1200],
+    ['ovst_service_time_id' => 29, 'vn' => '691209100018', 'depcode' => '038', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 10:05:00', 'service_end_datetime' => '2026-12-09 10:20:00', 'service_time_second' => 900],
+    ['ovst_service_time_id' => 30, 'vn' => '691209101519', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-PCU', 'service_begin_datetime' => '2026-12-09 10:20:00', 'service_end_datetime' => '2026-12-09 10:30:00', 'service_time_second' => 600],
 ];
 
 $mockLabs = [
@@ -335,34 +382,51 @@ foreach (['ok', 'filters', 'sla', 'summary', 'stages', 'lab_detail', 'mindmap', 
     check(array_key_exists($k, $report60), "Report contains top-level key: {$k}");
 }
 check($report60['ok'] === true, 'Report ok === true');
+check(($report60['filters']['opd_only'] ?? false) === true, 'Report filters.opd_only === true');
 
-// Summary checks
+// Summary checks: ONLY the 3 pure OPD visits retained; ALL 9 One-Stop visits excluded!
 $sum = $report60['summary'];
-check($sum['visit_count'] === 6, '6 visits matched');
-check($sum['patient_count'] === 5, '5 unique patients (V1 & V6 share HN)');
+check($sum['visit_count'] === 3, 'Only 3 pure OPD visits retained (all 9 One-Stop visits excluded)');
+check($sum['excluded_one_stop_visits'] === 9, 'excluded_one_stop_visits === 9 (005,011,016,012,047,030,029,038 + OPD-PCU)');
+check($sum['patient_count'] === 2, '2 unique OPD patients (V1 & V3 share SYN-HN-001)');
 check($sum['lab_visit_count'] === 1, '1 lab visit');
-check($sum['department_count'] === 12, 'All 12 active departments counted');
+check($sum['department_count'] === 7, 'Only 7 active OPD departments counted (006,031,009,008,007,039,010)');
 check($sum['excluded_outlier_segments'] === 1, '1 outlier segment (>720 min) excluded');
 check($sum['excluded_outlier_visits'] === 1, '1 outlier visit excluded');
-// V1=118m (08:00->09:58, NOT 15:00!), V2=35m, V3=50m, V4=75m, V5=40m (V6 excluded as 790m > 720m)
+
+// V1=118m (08:00->09:58, NOT 15:00!), V2=55m (V3 excluded as 790m > 720m)
 checkApprox((float) $sum['max_total_min'], 118.0, 0.01, 'Max total visit is 118.0m (re-opened screen capped & >720m excluded)');
-checkApprox((float) $sum['min_total_min'], 35.0, 0.01, 'Min total visit is 35.0m');
-// Within 60m: V2(35), V3(50), V5(40) = 3/5 = 60%; Within 90m: +V4(75) = 4/5 = 80%; Over 90m: V1(118) = 1/5 = 20%
+checkApprox((float) $sum['min_total_min'], 55.0, 0.01, 'Min total visit is 55.0m');
 checkApprox((float) $sum['target_total_min'], 120.0, 0.01, 'target_total_min = 120');
-checkApprox((float) $sum['within_60_pct'], 60.0, 0.01, 'within_60_pct = 60%');
-checkApprox((float) $sum['within_90_pct'], 80.0, 0.01, 'within_90_pct = 80%');
+// Within 60m: V2(55) = 1/2 = 50%; Within 90m: 1/2 = 50%; Within 120m: V1(118)+V2(55) = 2/2 = 100%
+checkApprox((float) $sum['within_60_pct'], 50.0, 0.01, 'within_60_pct = 50%');
+checkApprox((float) $sum['within_90_pct'], 50.0, 0.01, 'within_90_pct = 50%');
 checkApprox((float) $sum['within_120_pct'], 100.0, 0.01, 'within_120_pct = 100%');
 checkApprox((float) $sum['over_120_pct'], 0.0, 0.01, 'over_120_pct = 0%');
-checkApprox((float) $sum['over_90_pct'], 20.0, 0.01, 'over_90_pct = 20%');
-check($sum['peak_slot']['slot'] === '08:00', 'Peak 60-min slot is 08:00 (3 visits: V1, V2, V6)');
-check($sum['peak_slot']['count'] === 3, 'Peak 60-min slot count is 3');
+check($sum['peak_slot']['slot'] === '08:00', 'Peak 60-min slot is 08:00 (2 OPD visits: V1, V3)');
+check($sum['peak_slot']['count'] === 2, 'Peak 60-min slot count is 2');
 
-// 16 Stages check
-check(count($report60['stages']) === 16, 'Exactly 16 stages returned');
+// Verify ZERO One-Stop depcodes appear in departments, density.rows, or filter_options.departments
+$reportedDepcodes = array_column($report60['departments'], 'depcode');
+$densityDepcodes = array_column($report60['density']['rows'], 'depcode');
+$filterOptDepcodes = array_column($report60['filter_options']['departments'], 'depcode');
+foreach ($excludedOneStopDepcodes as $osDep) {
+    check(!in_array($osDep, $reportedDepcodes, true), "Departments excludes One-Stop depcode {$osDep}");
+    check(!in_array($osDep, $densityDepcodes, true), "Density rows excludes One-Stop depcode {$osDep}");
+    check(!in_array($osDep, $filterOptDepcodes, true), "Filter options excludes One-Stop depcode {$osDep}");
+}
+foreach (['006', '031', '009', '008', '007', '039', '010'] as $opdDep) {
+    check(in_array($opdDep, $reportedDepcodes, true), "Departments retains pure OPD depcode {$opdDep}");
+}
+
+// 15 Pure OPD Stages check (NO one_stop_service!)
+check(count($report60['stages']) === 15, 'Exactly 15 OPD stages returned');
 $stagesByKey = [];
 foreach ($report60['stages'] as $st) {
     $stagesByKey[$st['key']] = $st;
 }
+check(!isset($stagesByKey['one_stop_service']), 'one_stop_service stage is removed');
+// open_to_screen: V1 = 10m (08:00->08:10), V2 = 8m (09:00->09:08) => avg = 9.0m
 checkApprox((float) $stagesByKey['open_to_screen']['avg_min'], 9.0, 0.01, 'open_to_screen avg = (10 + 8)/2 = 9.0m');
 checkApprox((float) $stagesByKey['lab_wait_receive']['avg_min'], 10.0, 0.01, 'lab_wait_receive = 10.0m');
 checkApprox((float) $stagesByKey['lab_process_report']['avg_min'], 35.0, 0.01, 'lab_process_report = 35.0m');
@@ -378,25 +442,29 @@ checkApprox((float) $lab['process_report']['avg_min'], 35.0, 0.01, 'Lab detail p
 checkApprox((float) $lab['total_turnaround']['avg_min'], 45.0, 0.01, 'Lab detail total_turnaround = 45m');
 check($lab['total_turnaround']['severity'] === 'ok', 'Lab detail 45m severity === ok');
 
-// Mind-Map Nodes & Edges check
+// Mind-Map Nodes & Edges check (Pure OPD only, ZERO lane === 'one_stop')
 $mmNodes = [];
 foreach ($report60['mindmap']['nodes'] as $node) {
     $mmNodes[$node['id']] = $node;
+    check(($node['lane'] ?? '') !== 'one_stop', "Mind-Map node {$node['id']} is not in one_stop lane");
 }
-foreach (['open_visit', 'new_visit', 'screen', 'lab', 'doctor', 'post_doctor', 'finance', 'pharmacy', 'er_030', 'dental_011', 'physio_016', 'thai_med_005', 'dep_038', 'dep_099'] as $nid) {
-    check(isset($mmNodes[$nid]), "Mind-Map contains node: {$nid}");
+check(count($mmNodes) === 8, 'Mind-Map has exactly 8 pure OPD canonical nodes');
+foreach (['open_visit', 'new_visit', 'screen', 'lab', 'doctor', 'post_doctor', 'finance', 'pharmacy'] as $nid) {
+    check(isset($mmNodes[$nid]), "Mind-Map contains pure OPD node: {$nid}");
+}
+foreach (['er_030', 'dental_011', 'physio_016', 'thai_med_005', 'dep_012', 'dep_047', 'dep_029', 'dep_038'] as $osNid) {
+    check(!isset($mmNodes[$osNid]), "Mind-Map excludes One-Stop node: {$osNid}");
 }
 check($mmNodes['open_visit']['peak_slot'] === '08:00', 'open_visit root node gets real hospital peak_slot (08:00, not -)');
 check(count($mmNodes['pharmacy']['sub_items']) === 3, 'Pharmacy node has 3 sub_items (ENTRY/CHECK/DISPENSE)');
 check(count($mmNodes['lab']['sub_items']) === 3, 'Lab node has 3 sub_items (3 phases)');
-check(count($report60['mindmap']['edges']) >= 10, 'Mind-Map has rich real transitions');
 
 $edgeIds = array_column($report60['mindmap']['edges'], 'id');
 check(in_array('screen_to_lab', $edgeIds, true), 'Mind-Map includes screen -> lab transition');
 check(in_array('lab_to_doctor', $edgeIds, true), 'Mind-Map includes lab -> doctor transition');
 check(in_array('doctor_to_post_doctor', $edgeIds, true), 'Mind-Map includes doctor -> post_doctor transition');
-check(in_array('open_visit_to_er_030', $edgeIds, true), 'Mind-Map includes open_visit -> er_030 One-Stop transition');
-check(in_array('dep_038_to_dep_099', $edgeIds, true), 'Mind-Map includes dynamic dep_038 -> dep_099 transition');
+check(in_array('finance_to_pharmacy', $edgeIds, true), 'Mind-Map includes finance -> pharmacy transition');
+check(!in_array('open_visit_to_er_030', $edgeIds, true), 'Mind-Map excludes One-Stop ER transition');
 
 // Outlier inclusion test (include_outliers = true)
 $reportWithOutliers = $service->analyzeRawData(
@@ -413,7 +481,8 @@ $reportWithOutliers = $service->analyzeRawData(
 );
 check($reportWithOutliers['summary']['excluded_outlier_segments'] === 0, 'With include_outliers=true, excluded segments = 0');
 check($reportWithOutliers['summary']['excluded_outlier_visits'] === 0, 'With include_outliers=true, excluded visits = 0');
-check((float) $reportWithOutliers['summary']['max_total_min'] === 790.0, 'With include_outliers=true, 790m visit included');
+check((float) $reportWithOutliers['summary']['max_total_min'] === 790.0, 'With include_outliers=true, 790m OPD visit included');
+check($reportWithOutliers['summary']['excluded_one_stop_visits'] === 9, 'With include_outliers=true, One-Stop visits still excluded (9)');
 
 // 30-min Density Bucketing test + office time_window filter test
 $report30 = $service->analyzeRawData(
@@ -433,8 +502,9 @@ $report30 = $service->analyzeRawData(
 check($report30['density']['bucket_minutes'] === 30, '30-min density bucket_minutes === 30');
 check(in_array('08:30', $report30['density']['slots'], true), '30-min density includes 08:30 slot');
 check(in_array('09:30', $report30['density']['slots'], true), '30-min density includes 09:30 slot');
-// Under time_window=office (08:30-16:30), V1 (08:00) & V6 (08:15) excluded -> 4 visits remain (V2, V3, V4, V5)
-check($report30['summary']['visit_count'] === 4, 'time_window=office filters to 08:30-16:30 (4 visits)');
+// Under time_window=office (08:30-16:30), V1 (08:00) & V3 (08:15) excluded -> 1 pure OPD visit remains (V2 at 09:00), while all 9 office-hour One-Stop visits are excluded
+check($report30['summary']['visit_count'] === 1, 'time_window=office filters to 08:30-16:30 pure OPD (1 visit: V2)');
+check($report30['summary']['excluded_one_stop_visits'] === 9, 'time_window=office still counts 9 excluded One-Stop visits');
 
 // Visit timeline builder test (with re-opened screen + lab)
 $timeline = $service->buildVisitTimelinePayload(
@@ -466,16 +536,17 @@ check($service->formatThaiDate('2024-02-29') === '29/02/2567', 'formatThaiDate p
 $serializedReport = (string) json_encode($report60, JSON_UNESCAPED_UNICODE);
 $serializedTimeline = (string) json_encode($timeline, JSON_UNESCAPED_UNICODE);
 check(!str_contains($serializedReport, 'SYN-HN-'), 'No synthetic HN leaks in analytics JSON');
+check(!str_contains($serializedReport, 'SYN-OS-'), 'No One-Stop HN leaks in analytics JSON');
 check(!preg_match('/"(?:hn|fname|lname|cid|ptname)"/i', $serializedReport), 'No PII keys in analytics JSON');
 check(!preg_match('/"(?:hn|fname|lname|cid|ptname)"/i', $serializedTimeline), 'No PII keys in timeline JSON');
 
 // Empty dataset test
 $emptyReport = $service->analyzeRawData([], [], [], [], ['start_date' => '2026-12-09', 'end_date' => '2026-12-09']);
 check($emptyReport['ok'] === true && $emptyReport['summary']['visit_count'] === 0, 'Empty dataset returns ok=true, visit_count=0');
-check(count($emptyReport['stages']) === 16, 'Empty dataset still returns all 16 stage definitions');
+check(count($emptyReport['stages']) === 15, 'Empty dataset still returns all 15 OPD stage definitions');
 
 /* ============================================================================
- * 5. QueueFlowWorkbook::buildSheetData() Tests (Populated & Empty)
+ * 5. QueueFlowWorkbook::buildSheetData() Tests (Populated & Empty, OPD-Only)
  * ============================================================================ */
 $workbook = new QueueFlowWorkbook();
 
@@ -483,18 +554,33 @@ $workbook = new QueueFlowWorkbook();
 $sheetsPop = $workbook->buildSheetData($report30);
 check(array_keys($sheetsPop) === ['overview', 'departments', 'mindmap', 'density'], 'Workbook produces all 4 sheet keys');
 check($sheetsPop['overview']['title'] === 'ภาพรวมและขั้นตอน', 'Sheet 1 Thai title exact');
-check($sheetsPop['departments']['title'] === 'สรุปรายแผนกและOneStop', 'Sheet 2 Thai title exact');
+check($sheetsPop['departments']['title'] === 'สรุปรายจุดบริการOPD', 'Sheet 2 Thai title exact (สรุปรายจุดบริการOPD)');
+check(mb_strlen($sheetsPop['departments']['title']) <= 31, 'Sheet 2 title length <= 31 chars');
 check($sheetsPop['mindmap']['title'] === 'เส้นทางรอยต่อMindMap', 'Sheet 3 Thai title exact');
 check($sheetsPop['density']['title'] === 'ความหนาแน่นรายช่วงเวลา', 'Sheet 4 Thai title exact');
 
 $metaCombined = implode(' | ', $sheetsPop['overview']['metadata']);
+check(str_contains($metaCombined, 'เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service'), 'Workbook metadata states OPD-only excluding One-Stop Service');
 check(str_contains($metaCombined, '09/12/2569'), 'Workbook metadata uses Thai BE date 09/12/2569');
 check(str_contains($metaCombined, 'ในเวลาราชการ (08:30–16:30)'), 'Workbook metadata maps time_window=office to Thai office-hours label');
 check(str_contains($metaCombined, 'ราย 30 นาที'), 'Workbook metadata reflects 30-min bucket');
 
-check(count($sheetsPop['overview']['stages']['rows']) === 16, 'Overview sheet has 16 stage rows');
+// Verify excluded_one_stop_visits KPI row in Sheet 1
+$popKpisByLabel = [];
+foreach ($sheetsPop['overview']['kpis'] as $kpi) {
+    $popKpisByLabel[$kpi['label']] = $kpi;
+}
+$oneStopKpiLabel = 'จุดบริการ One-Stop ที่ตัดออก (ER/ทันตกรรม/แผนไทย/กายภาพ/ฯลฯ)';
+check(isset($popKpisByLabel[$oneStopKpiLabel]), 'Sheet 1 includes excluded_one_stop_visits KPI row');
+check((int) ($popKpisByLabel[$oneStopKpiLabel]['value'] ?? -1) === 9, 'Sheet 1 excluded_one_stop_visits KPI equals 9');
+
+check(count($sheetsPop['overview']['stages']['rows']) === 15, 'Overview sheet has 15 OPD stage rows');
 check(count($sheetsPop['overview']['lab_summary']['rows']) === 3, 'Overview sheet has 3 lab phase rows');
 check(count($sheetsPop['departments']['rows']) > 0, 'Departments sheet populated');
+$excelDeptCodes = array_column($sheetsPop['departments']['rows'], 'depcode');
+foreach ($excludedOneStopDepcodes as $osDep) {
+    check(!in_array($osDep, $excelDeptCodes, true), "Excel Sheet 2 excludes One-Stop depcode {$osDep}");
+}
 check(count($sheetsPop['mindmap']['rows']) > 0, 'MindMap edges sheet populated');
 
 // Verify MindMap sheet resolves node IDs to Thai labels (not raw IDs)
@@ -516,7 +602,6 @@ foreach (['service_empty' => $emptyReport, 'raw_empty' => []] as $caseName => $e
     check($sheetsEmpty['mindmap']['rows'] === [], "Workbook ({$caseName}) mindmap rows empty");
     check(count($sheetsEmpty['density']['count_table']['rows']) === 1, "Workbook ({$caseName}) density has hospital_wave row");
 
-    // Verify empty top_bottleneck and peak_slot show '—' cleanly, not '-' / 'เฉลี่ย 0.00 นาที'
     $kpisByLabel = [];
     foreach ($sheetsEmpty['overview']['kpis'] as $kpi) {
         $kpisByLabel[$kpi['label']] = $kpi;
@@ -543,6 +628,10 @@ foreach (['queue-flow.index', 'queue-flow.data', 'queue-flow.visits', 'queue-flo
 }
 check(str_contains($layoutBlade, "route('queue-flow.index')"), 'layouts/app.blade.php links to queue-flow.index');
 check(str_contains($indexBlade, "@extends('layouts.app')"), 'index.blade.php extends layouts.app');
+check(str_contains($indexBlade, 'id="qfOneStopBadge"'), 'index.blade.php includes #qfOneStopBadge pill');
+check(!str_contains($indexBlade, 'data-dept-group="one_stop"'), 'index.blade.php removed One-Stop department group tab');
+check(str_contains($dashboardJs, 'qfOneStopBadge'), 'queue-flow-dashboard.js populates #qfOneStopBadge');
+check(str_contains($dashboardJs, 'excluded_one_stop_visits'), 'queue-flow-dashboard.js reads excluded_one_stop_visits');
 foreach (['queue-flow.data', 'queue-flow.visits', 'queue-flow.export'] as $r) {
     check(str_contains($indexBlade, "route('{$r}')"), "index.blade.php references route('{$r}')");
 }
@@ -552,29 +641,37 @@ foreach (['css/queue-flow.css', 'js/queue-flow-mindmap.js', 'js/queue-flow-dashb
 }
 check(str_contains($dashboardJs, 'function escapeHtml'), 'queue-flow-dashboard.js defines escapeHtml');
 check(str_contains($mindmapJs, 'function escapeHtml'), 'queue-flow-mindmap.js defines escapeHtml');
-check(str_contains($dashboardJs, "refresh"), 'queue-flow-dashboard.js supports refresh cache bypass');
+check(str_contains($dashboardJs, 'refresh'), 'queue-flow-dashboard.js supports refresh cache bypass');
 
-// 7. Annual PCU blood draw exclusion (ovst.spclty = '31' = "30 เจาะเลือด"; must NOT touch spclty '30' or depcode '030' ER)
+/* ============================================================================
+ * 7. Annual PCU Blood Draw Exclusion (ovst.spclty = '31') + OPD-Only Interaction
+ * ============================================================================ */
 $spcltyVisits = [
-    ['vn' => 'AB01', 'hn' => 'H1', 'vstdate' => '2026-12-08', 'vsttime' => '08:00:00', 'main_dep' => '053', 'spclty' => '31'],
-    ['vn' => 'AB02', 'hn' => 'H2', 'vstdate' => '2026-12-08', 'vsttime' => '08:10:00', 'main_dep' => '041', 'spclty' => '30'],
+    // AB01: OPD depcode 031 with spclty '31' ("30 เจาะเลือด") -> excluded when exclude_annual_blood=1
+    ['vn' => 'AB01', 'hn' => 'H1', 'vstdate' => '2026-12-08', 'vsttime' => '08:00:00', 'main_dep' => '031', 'spclty' => '31'],
+    // AB02: Pure OPD depcode 009 with spclty '30' (NOT annual blood) -> always kept!
+    ['vn' => 'AB02', 'hn' => 'H2', 'vstdate' => '2026-12-08', 'vsttime' => '08:10:00', 'main_dep' => '009', 'spclty' => '30'],
+    // AB03: One-Stop ER (depcode 030, spclty '01') -> always excluded as One-Stop!
     ['vn' => 'AB03', 'hn' => 'H3', 'vstdate' => '2026-12-08', 'vsttime' => '08:20:00', 'main_dep' => '030', 'spclty' => '01'],
 ];
 $spcltyEvents = [
-    ['vn' => 'AB01', 'depcode' => '053', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 08:05:00', 'service_end_datetime' => '2026-12-08 08:07:00', 'service_time_second' => 120],
-    ['vn' => 'AB02', 'depcode' => '041', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 08:15:00', 'service_end_datetime' => '2026-12-08 08:20:00', 'service_time_second' => 300],
+    ['vn' => 'AB01', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 08:05:00', 'service_end_datetime' => '2026-12-08 08:07:00', 'service_time_second' => 120],
+    ['vn' => 'AB02', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-08 08:15:00', 'service_end_datetime' => '2026-12-08 08:20:00', 'service_time_second' => 300],
     ['vn' => 'AB03', 'depcode' => '030', 'ovst_service_time_type_code' => 'OPD-ER', 'service_begin_datetime' => '2026-12-08 08:22:00', 'service_end_datetime' => '2026-12-08 08:30:00', 'service_time_second' => 480],
 ];
+
 $repExcluded = $service->analyzeRawData($spcltyVisits, $spcltyEvents, [], [], [
     'start_date' => '2026-12-08', 'end_date' => '2026-12-08', 'exclude_annual_blood' => '1',
 ]);
-check((int) $repExcluded['summary']['visit_count'] === 2, 'exclude_annual_blood=1 keeps spclty 30 & depcode 030 ER, excludes spclty 31');
+check((int) $repExcluded['summary']['visit_count'] === 1, 'exclude_annual_blood=1 keeps pure OPD spclty 30, excludes spclty 31 and ER 030');
 check((int) $repExcluded['summary']['excluded_annual_blood_visits'] === 1, 'excluded_annual_blood_visits = 1');
+check((int) $repExcluded['summary']['excluded_one_stop_visits'] === 1, 'excluded_one_stop_visits = 1 (ER 030)');
 
 $repIncluded = $service->analyzeRawData($spcltyVisits, $spcltyEvents, [], [], [
     'start_date' => '2026-12-08', 'end_date' => '2026-12-08', 'exclude_annual_blood' => '0',
 ]);
-check((int) $repIncluded['summary']['visit_count'] === 3, 'exclude_annual_blood=0 includes spclty 31');
+check((int) $repIncluded['summary']['visit_count'] === 2, 'exclude_annual_blood=0 includes OPD spclty 31 + spclty 30 (ER 030 still excluded)');
 check((int) $repIncluded['summary']['excluded_annual_blood_visits'] === 0, 'excluded_annual_blood_visits = 0 when toggle off');
+check((int) $repIncluded['summary']['excluded_one_stop_visits'] === 1, 'excluded_one_stop_visits = 1 even when annual blood toggle is off');
 
-echo "PASS: All {$assertions} Queue-Flow unit, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";
+echo "PASS: All {$assertions} Queue-Flow OPD-only unit, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";

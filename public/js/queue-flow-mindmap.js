@@ -2,14 +2,12 @@
     'use strict';
 
     var SVG_NS = 'http://www.w3.org/2000/svg';
-    var TREE_NODE_W = 204;
-    var TREE_NODE_H = 136;
-    var TREE_ROOT_W = 224;
-    var TREE_ROOT_H = 172;
-    var TREE_GOAL_W = 224;
-    var TREE_GOAL_H = 172;
-    var TREE_ONESTOP_W = 268;
-    var TREE_ONESTOP_H = 140;
+    var TREE_NODE_W = 210;
+    var TREE_NODE_H = 140;
+    var TREE_ROOT_W = 228;
+    var TREE_ROOT_H = 176;
+    var TREE_GOAL_W = 228;
+    var TREE_GOAL_H = 176;
 
     var FLOW_NODE_W = 214;
     var FLOW_NODE_H = 128;
@@ -392,10 +390,10 @@
         var scaleX = (rect.width - pad * 2) / contentW;
         var scaleY = (rect.height - pad * 2) / contentH;
         var fitScale = Math.min(scaleX, scaleY, 1.0);
-        // In Tree mode, prioritize readable width so user never sees microscopic text
+        // In Tree mode, frame the pure OPD Mind-Map cleanly, centered and readable
         if (this.layoutMode === 'tree') {
-            fitScale = Math.min(scaleX, 1.0);
-            fitScale = Math.max(0.62, Math.min(1.0, fitScale));
+            fitScale = Math.min(scaleX, scaleY, 1.05);
+            fitScale = Math.max(0.62, Math.min(1.05, fitScale));
         } else {
             fitScale = Math.max(this.minScale, Math.min(this.maxScale, fitScale));
         }
@@ -536,31 +534,35 @@
     };
 
     /* =========================================================================
-     * MODE 1 (DEFAULT): EASY-TO-READ STRUCTURED MIND-MAP TREE
-     * Zero spaghetti, numbered OPD journey + clean Lab branch + 120-min Goal +
-     * tidy One-Stop clinic branches with per-clinic 120-min badges.
+     * MODE 1 (DEFAULT): EASY-TO-READ STRUCTURED OPD MIND-MAP TREE
+     * Pure OPD journey: numbered OPD spine + clean Lab branch + 120-min Goal
+     * (One-Stop nodes are intentionally excluded).
      * ========================================================================= */
     QueueFlowMindMap.prototype._buildTreeMindMap = function () {
-        var rootNode = this.nodeMap.open_visit || this.nodes[0];
-        var newVisitNode = this.nodeMap.new_visit || null;
-        var screenNode = this.nodeMap.screen || null;
-        var labNode = this.nodeMap.lab || null;
-        var doctorNode = this.nodeMap.doctor || null;
-        var postDocNode = this.nodeMap.post_doctor || null;
-        var financeNode = this.nodeMap.finance || null;
-        var pharmacyNode = this.nodeMap.pharmacy || null;
-        var goalNode = this._makeGoalNode();
-
-        var oneStopNodes = [];
-        for (var i = 0; i < this.nodes.length; i++) {
-            var n = this.nodes[i];
-            if (n.lane === 'one_stop') {
-                oneStopNodes.push(n);
+        var rootNode = this.nodeMap.open_visit || null;
+        if (!rootNode) {
+            for (var rIdx = 0; rIdx < this.nodes.length; rIdx++) {
+                if (this.nodes[rIdx].lane !== 'one_stop') {
+                    rootNode = this.nodes[rIdx];
+                    break;
+                }
             }
         }
-        oneStopNodes.sort(function (a, b) {
-            return (toNum(b.visit_count) || 0) - (toNum(a.visit_count) || 0);
-        });
+        if (!rootNode) {
+            this.positions = {};
+            this.renderedNodes = [];
+            this.renderedEdges = [];
+            this._renderStage();
+            return;
+        }
+        var newVisitNode = (this.nodeMap.new_visit && this.nodeMap.new_visit.lane !== 'one_stop') ? this.nodeMap.new_visit : null;
+        var screenNode = (this.nodeMap.screen && this.nodeMap.screen.lane !== 'one_stop') ? this.nodeMap.screen : null;
+        var labNode = (this.nodeMap.lab && this.nodeMap.lab.lane !== 'one_stop') ? this.nodeMap.lab : null;
+        var doctorNode = (this.nodeMap.doctor && this.nodeMap.doctor.lane !== 'one_stop') ? this.nodeMap.doctor : null;
+        var postDocNode = (this.nodeMap.post_doctor && this.nodeMap.post_doctor.lane !== 'one_stop') ? this.nodeMap.post_doctor : null;
+        var financeNode = (this.nodeMap.finance && this.nodeMap.finance.lane !== 'one_stop') ? this.nodeMap.finance : null;
+        var pharmacyNode = (this.nodeMap.pharmacy && this.nodeMap.pharmacy.lane !== 'one_stop') ? this.nodeMap.pharmacy : null;
+        var goalNode = this._makeGoalNode();
 
         this.positions = {};
         this.renderedNodes = [];
@@ -568,16 +570,16 @@
 
         var padX = 28;
         var hasLab = !!labNode && (toNum(labNode.visit_count) || 0) > 0;
-        var spineTopY = hasLab ? 236 : 74;
+        var spineTopY = hasLab ? 236 : 84;
 
         // Place Root Hub on the far left
         var rootX = padX;
-        var rootY = spineTopY - 14;
+        var rootY = spineTopY - 18;
         this.positions[rootNode.id] = { x: rootX, y: rootY, w: TREE_ROOT_W, h: TREE_ROOT_H };
         this.renderedNodes.push(Object.assign({ _stepNo: 'เริ่ม', _cardKind: 'root' }, rootNode));
 
         // Build clean OPD spine columns (compact: stack finance & pharmacy in 1 column!)
-        var colGap = 92; // generous dedicated gap for unobstructed waiting pill!
+        var colGap = 94; // generous dedicated gap for unobstructed waiting pill!
         var curX = rootX + TREE_ROOT_W + colGap;
 
         // Optional step 1: ทำบัตร (006) — only show in spine if it has visits
@@ -612,12 +614,12 @@
 
         // Place Lab neatly ABOVE the screen -> doctor span (zero crossing!)
         if (hasLab) {
-            var labW = 264;
+            var labW = 268;
             var labH = 128;
             var labAnchorX = this.positions.screen && this.positions.doctor
                 ? Math.round((this.positions.screen.x + this.positions.doctor.x + TREE_NODE_W - labW) / 2)
                 : (this.positions.screen ? this.positions.screen.x : (rootX + TREE_ROOT_W + colGap));
-            this.positions[labNode.id] = { x: labAnchorX, y: 48, w: labW, h: labH };
+            this.positions[labNode.id] = { x: labAnchorX, y: 52, w: labW, h: labH };
             this.renderedNodes.push(Object.assign({ _stepNo: 'LAB', _cardKind: 'lab' }, labNode));
 
             if (screenNode) {
@@ -646,7 +648,7 @@
         var closingBottomY = spineTopY + TREE_NODE_H;
 
         if (hasFin && hasRx) {
-            var finY = Math.max(48, spineTopY - 76);
+            var finY = Math.max(52, spineTopY - 80);
             var rxY = finY + TREE_NODE_H + 22;
             this.positions[financeNode.id] = { x: closingX, y: finY, w: TREE_NODE_W, h: TREE_NODE_H };
             this.renderedNodes.push(Object.assign({ _stepNo: stepCounter + 'A', _cardKind: 'spine' }, financeNode));
@@ -672,7 +674,7 @@
 
         // Terminal Goal Node: กลับบ้าน / เสร็จสิ้น (≤ 120 นาที)
         var goalX = curX;
-        var goalY = spineTopY - 14;
+        var goalY = spineTopY - 18;
         this.positions[goalNode.id] = { x: goalX, y: goalY, w: TREE_GOAL_W, h: TREE_GOAL_H };
         this.renderedNodes.push(Object.assign({ _stepNo: 'เป้า', _cardKind: 'goal' }, goalNode));
 
@@ -687,35 +689,9 @@
             this._pushTreeEdge(spinePrevId, goalNode.id, 'กลับบ้าน', null, null, { hidePill: true, severity: goalNode.severity });
         }
 
-        // Lower Branch Group: One-Stop & Specialized Clinics (clean 4-col grid branching from Root Trunk)
         var opdAreaRightX = goalX + TREE_GOAL_W;
-        var oneStopStartY = Math.max(closingBottomY, goalY + TREE_GOAL_H) + 74;
-        var oneStopStartX = rootX + TREE_ROOT_W + 76;
-        var availableOneStopW = Math.max(opdAreaRightX - oneStopStartX, TREE_ONESTOP_W * 3 + 48);
-        var cols = Math.max(3, Math.min(5, Math.floor((availableOneStopW + 24) / (TREE_ONESTOP_W + 24))));
-        var osGapX = 24;
-        var osGapY = 26;
-
-        for (var o = 0; o < oneStopNodes.length; o++) {
-            var osNode = oneStopNodes[o];
-            var r = Math.floor(o / cols);
-            var c = o % cols;
-            var ox = oneStopStartX + c * (TREE_ONESTOP_W + osGapX);
-            var oy = oneStopStartY + r * (TREE_ONESTOP_H + osGapY);
-            this.positions[osNode.id] = { x: ox, y: oy, w: TREE_ONESTOP_W, h: TREE_ONESTOP_H };
-            this.renderedNodes.push(Object.assign({ _stepNo: 'One-Stop', _cardKind: 'onestop' }, osNode));
-
-            // Connect only the first card in each row cleanly to the left vertical Mind-Map trunk (no messy lines across cards!)
-            if (c === 0) {
-                this._pushTreeEdge(rootNode.id, osNode.id, 'สาย One-Stop', this._bestIncomingEdge(osNode.id, [rootNode.id]), osNode, {
-                    curveKind: 'trunk_branch',
-                    hidePill: true
-                });
-            }
-        }
-
         var maxX = opdAreaRightX;
-        var maxY = Math.max(closingBottomY, goalY + TREE_GOAL_H);
+        var maxY = Math.max(closingBottomY, goalY + TREE_GOAL_H, rootY + TREE_ROOT_H);
         for (var k in this.positions) {
             if (!Object.prototype.hasOwnProperty.call(this.positions, k)) continue;
             var p = this.positions[k];
@@ -723,26 +699,22 @@
             if (p.y + p.h > maxY) maxY = p.y + p.h;
         }
 
+        var opdBandTop = hasLab ? 20 : Math.max(20, Math.min(rootY, spineTopY) - 38);
+        var opdBandH = maxY - opdBandTop + 22;
+
         this.laneMeta = {
             mode: 'tree',
             rootX: rootX,
             rootY: rootY,
             opdX: rootX + TREE_ROOT_W + 46,
-            opdY: hasLab ? 22 : spineTopY - 34,
+            opdY: opdBandTop,
             opdW: opdAreaRightX - (rootX + TREE_ROOT_W + 46) + 22,
-            opdH: Math.max(closingBottomY, goalY + TREE_GOAL_H) - (hasLab ? 22 : spineTopY - 34) + 22,
-            hasOneStop: oneStopNodes.length > 0,
-            osX: oneStopStartX - 24,
-            osY: oneStopStartY - 38,
-            osW: Math.max(opdAreaRightX - oneStopStartX + 46, Math.min(oneStopNodes.length, cols) * (TREE_ONESTOP_W + osGapX) + 24),
-            osH: oneStopNodes.length > 0
-                ? (Math.floor((oneStopNodes.length - 1) / cols) + 1) * (TREE_ONESTOP_H + osGapY) + 34
-                : 0
+            opdH: opdBandH
         };
 
         this.stageBounds = {
             width: Math.max(maxX + 40, 1060),
-            height: Math.max(maxY + 42, 480)
+            height: Math.max(maxY + 34, 400)
         };
 
         this._renderStage();
@@ -774,22 +746,21 @@
     };
 
     /* =========================================================================
-     * MODE 2: CLEANED-UP FULL TRANSITION FLOW GRAPH
-     * Filters out low-volume noise (<3 visits) and limits default pill clutter.
+     * MODE 2: CLEANED-UP OPD TRANSITION FLOW GRAPH
+     * Pure OPD nodes only (omits one_stop lane), filters low-volume noise.
      * ========================================================================= */
     QueueFlowMindMap.prototype._buildFlowGraph = function () {
         var roots = [];
         var spine = [];
         var ancillary = [];
-        var oneStop = [];
 
         for (var i = 0; i < this.nodes.length; i++) {
             var n = this.nodes[i];
-            var lane = n.lane || 'one_stop';
+            var lane = n.lane || '';
+            if (lane === 'one_stop') continue;
             if (lane === 'root') roots.push(n);
             else if (lane === 'opd_spine') spine.push(n);
             else if (lane === 'ancillary') ancillary.push(n);
-            else oneStop.push(n);
         }
 
         function byOrder(a, b) {
@@ -799,16 +770,13 @@
         roots.sort(byOrder);
         spine.sort(byOrder);
         ancillary.sort(byOrder);
-        oneStop.sort(function (a, b) {
-            return (Number(b.visit_count) || 0) - (Number(a.visit_count) || 0);
-        });
 
         this.positions = {};
         this.renderedNodes = [];
         this.renderedEdges = [];
 
         var hasAncillary = ancillary.length > 0;
-        var spineY = hasAncillary ? 250 : 88;
+        var spineY = hasAncillary ? 240 : 88;
         var stepX = 286;
         var startX = 40;
 
@@ -832,17 +800,6 @@
                 this.positions[ancillary[a].id] = { x: ancStartX + a * stepX, y: 42, w: FLOW_NODE_W, h: FLOW_NODE_H };
                 this.renderedNodes.push(Object.assign({ _cardKind: 'flow' }, ancillary[a]));
             }
-        }
-
-        var oneStopStartY = spineY + FLOW_NODE_H + 128;
-        var colsPerRow = Math.max(4, Math.min(5, spine.length || 5));
-        var osStepX = 264;
-        var osStepY = FLOW_NODE_H + 56;
-        for (var o = 0; o < oneStop.length; o++) {
-            var row = Math.floor(o / colsPerRow);
-            var col = o % colsPerRow;
-            this.positions[oneStop[o].id] = { x: spineStartX + col * osStepX, y: oneStopStartY + row * osStepY, w: FLOW_NODE_W, h: FLOW_NODE_H };
-            this.renderedNodes.push(Object.assign({ _cardKind: 'flow' }, oneStop[o]));
         }
 
         // Keep meaningful edges (filter out tiny 1-2 visit noise unless total edges <= 12)
@@ -875,16 +832,12 @@
             mode: 'flow',
             spineStartX: spineStartX,
             spineY: spineY,
-            spineEndX: spine.length > 0 ? spineStartX + (spine.length - 1) * stepX + FLOW_NODE_W : maxX,
-            hasOneStop: oneStop.length > 0,
-            oneStopStartY: oneStopStartY,
-            oneStopEndX: oneStop.length > 0 ? spineStartX + Math.min(oneStop.length - 1, colsPerRow - 1) * osStepX + FLOW_NODE_W : spineStartX + FLOW_NODE_W,
-            oneStopEndY: oneStop.length > 0 ? oneStopStartY + Math.floor((oneStop.length - 1) / colsPerRow) * osStepY + FLOW_NODE_H : oneStopStartY
+            spineEndX: spine.length > 0 ? spineStartX + (spine.length - 1) * stepX + FLOW_NODE_W : maxX
         };
 
         this.stageBounds = {
             width: Math.max(maxX + 60, 960),
-            height: Math.max(maxY + 60, 520)
+            height: Math.max(maxY + 54, 380)
         };
 
         this._renderStage();
@@ -1063,7 +1016,7 @@
             var passPct = toNum(this.summary.within_120_pct);
             var passOk = avgT <= this.targetMin;
             card.innerHTML =
-                '<div class="qf-mm-root-kicker"><i class="fas fa-play-circle"></i> จุดเริ่มต้นทั้งระบบ</div>' +
+                '<div class="qf-mm-root-kicker"><i class="fas fa-play-circle"></i> จุดเริ่มต้นผู้ป่วยนอก (OPD)</div>' +
                 '<div class="qf-mm-node-title qf-mm-root-title">' + escapeHtml(node.label || 'เปิด Visit') + '</div>' +
                 '<div class="qf-mm-root-big">' + escapeHtml(fmtInt(node.visit_count)) + ' <span>Visit</span></div>' +
                 '<div class="qf-mm-root-stats">' +
@@ -1202,25 +1155,8 @@
             opdLbl.setAttribute('class', 'qf-mm-lane-label');
             opdLbl.setAttribute('x', String(lm.opdX + 16));
             opdLbl.setAttribute('y', String(lm.opdY + 22));
-            opdLbl.textContent = 'กิ่งที่ 1: เส้นทางหลักผู้ป่วยนอก (OPD ตั้งแต่เริ่มกิจกรรม → กลับบ้าน เป้าหมาย ≤ ' + this.targetMin + ' นาที)';
+            opdLbl.textContent = 'เส้นทางผู้ป่วยนอก (OPD ตั้งแต่เริ่มกิจกรรม → กลับบ้าน เป้าหมาย ≤ ' + this.targetMin + ' นาที • ไม่รวม One-Stop)';
             bandGroup.appendChild(opdLbl);
-
-            if (lm.hasOneStop) {
-                var osBand = document.createElementNS(SVG_NS, 'rect');
-                osBand.setAttribute('class', 'qf-mm-lane-band qf-mm-lane-band-onestop');
-                osBand.setAttribute('x', String(lm.osX));
-                osBand.setAttribute('y', String(lm.osY));
-                osBand.setAttribute('width', String(Math.max(320, lm.osW)));
-                osBand.setAttribute('height', String(Math.max(160, lm.osH)));
-                bandGroup.appendChild(osBand);
-
-                var osLbl = document.createElementNS(SVG_NS, 'text');
-                osLbl.setAttribute('class', 'qf-mm-lane-label');
-                osLbl.setAttribute('x', String(lm.osX + 16));
-                osLbl.setAttribute('y', String(lm.osY + 22));
-                osLbl.textContent = 'กิ่งที่ 2: จุดบริการ One-Stop และคลินิกเฉพาะทาง (แสดงเวลารอเข้าจุด • เวลาบริการ • เวลารวมกลับบ้านเทียบเป้า ' + this.targetMin + ' น.)';
-                bandGroup.appendChild(osLbl);
-            }
         } else {
             var spineBand = document.createElementNS(SVG_NS, 'rect');
             spineBand.setAttribute('class', 'qf-mm-lane-band');
@@ -1234,25 +1170,8 @@
             spineLbl.setAttribute('class', 'qf-mm-lane-label');
             spineLbl.setAttribute('x', String(lm.spineStartX - 6));
             spineLbl.setAttribute('y', String(lm.spineY - 10));
-            spineLbl.textContent = 'เส้นทางหลักผู้ป่วยนอก (Main OPD Spine — แสดงเฉพาะเส้นทาง ≥ 3 คน เพื่อลดความซับซ้อน)';
+            spineLbl.textContent = 'เส้นทางผู้ป่วยนอก (Main OPD Spine — ไม่รวม One-Stop • แสดงเฉพาะเส้นทาง ≥ 3 คน)';
             bandGroup.appendChild(spineLbl);
-
-            if (lm.hasOneStop) {
-                var osB = document.createElementNS(SVG_NS, 'rect');
-                osB.setAttribute('class', 'qf-mm-lane-band qf-mm-lane-band-onestop');
-                osB.setAttribute('x', String(lm.spineStartX - 18));
-                osB.setAttribute('y', String(lm.oneStopStartY - 32));
-                osB.setAttribute('width', String(Math.max(320, lm.oneStopEndX - lm.spineStartX + 36)));
-                osB.setAttribute('height', String(lm.oneStopEndY - lm.oneStopStartY + 50));
-                bandGroup.appendChild(osB);
-
-                var osL = document.createElementNS(SVG_NS, 'text');
-                osL.setAttribute('class', 'qf-mm-lane-label');
-                osL.setAttribute('x', String(lm.spineStartX - 6));
-                osL.setAttribute('y', String(lm.oneStopStartY - 12));
-                osL.textContent = 'จุดบริการ One-Stop และคลินิกเฉพาะทาง (คลิกที่จุดเพื่อดูเส้นทางเชื่อมต่อทั้งหมด)';
-                bandGroup.appendChild(osL);
-            }
         }
 
         this.svgEl.appendChild(bandGroup);

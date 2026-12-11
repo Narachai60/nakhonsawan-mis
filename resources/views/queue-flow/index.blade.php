@@ -26,8 +26,9 @@
                 <h1 class="qf-title">ของขวัญปีใหม่ 2570 ระยะเวลารอคอยไม่เกิน 2 ชั่วโมง ตามนโยบาย สธ.</h1>
             </div>
             <p class="qf-subtitle">
-                วิเคราะห์เส้นทางผู้รับบริการเต็มระบบจาก HOSxP XE v4 (<code>ovst</code>, <code>ovst_service_time</code>, <code>lab_head</code>, <code>rcpt_print</code>)
-                ครอบคลุมเส้นทางหลักผู้ป่วยนอก ห้องปฏิบัติการ การเงิน ห้องยา และจุดบริการ One-Stop ทุกคลินิก พร้อมแผนที่ความหนาแน่นรายช่วงเวลา
+                วิเคราะห์เส้นทางผู้รับบริการ <strong>เฉพาะผู้ป่วยนอก (OPD) เท่านั้น ไม่รวมจุดบริการ One-Stop Service (แพทย์แผนไทย, กายภาพ, ทันตกรรม, ส่งเสริมฯ, จิตเวช, ER ฯลฯ)</strong>
+                จาก HOSxP XE v4 (<code>ovst</code>, <code>ovst_service_time</code>, <code>lab_head</code>, <code>rcpt_print</code>)
+                ครอบคลุมจุดทำบัตร ซักประวัติ ห้องปฏิบัติการ ห้องตรวจแพทย์ หลังพบแพทย์ การเงิน และห้องยา พร้อมแผนที่ความหนาแน่นรายช่วงเวลา
             </p>
         </div>
         <div class="qf-header-badges">
@@ -125,6 +126,10 @@
             </div>
 
             <div class="qf-filter-bottom">
+                <span class="qf-chip qf-chip-opd" id="qfOneStopBadge" title="วิเคราะห์เฉพาะผู้ป่วยนอก (OPD) เท่านั้น ตัดจุดบริการ One-Stop Service ออกอัตโนมัติ">
+                    <i class="fas fa-stethoscope"></i> เฉพาะผู้ป่วยนอก OPD (ตัด One-Stop ออก 0 visits)
+                </span>
+
                 <label class="qf-switch-wrap" for="qfExcludeAnnualBlood" title="ตัดเคสเจาะเลือดประจำปี รพ.สต. โดยใช้ ovst.spclty = 31 (30 เจาะเลือด) ไม่เกี่ยวกับ depcode 030 (ER)">
                     <input type="checkbox" id="qfExcludeAnnualBlood" class="qf-switch-input" checked>
                     <span class="qf-switch-track"></span>
@@ -282,8 +287,8 @@
             <div class="qf-card-title-wrap">
                 <div class="qf-card-icon"><i class="fas fa-sitemap"></i></div>
                 <div>
-                    <h2 class="qf-card-title">แผนผังเส้นทางผู้รับบริการทั้งระบบ (Interactive Queue Flow Mind-Map)</h2>
-                    <p class="qf-card-desc">แสดงการไหลของผู้ป่วยตั้งแต่เปิด Visit → ซักประวัติ → แลป/พบแพทย์ → หลังพบแพทย์ → การเงิน/ห้องยา และจุดบริการ One-Stop ทุกคลินิก</p>
+                    <h2 class="qf-card-title">แผนผังเส้นทางผู้ป่วยนอก OPD (Interactive Queue Flow Mind-Map)</h2>
+                    <p class="qf-card-desc">แสดงการไหลเฉพาะผู้ป่วยนอก (OPD) เท่านั้น ตั้งแต่เปิด Visit → ทำบัตร → ซักประวัติ → แลป/พบแพทย์ → หลังพบแพทย์ → การเงิน/ห้องยา → กลับบ้าน (ไม่รวมจุดบริการ One-Stop Service)</p>
                 </div>
             </div>
             <div class="qf-legend-group">
@@ -348,14 +353,14 @@
         </div>
     </section>
 
-    {{-- ===== Section D1: 16-Stage Breakdown Strip ===== --}}
-    <section class="qf-card" aria-label="สรุประยะเวลาทั้ง 16 ขั้นตอน">
+    {{-- ===== Section D1: 15-Stage OPD Breakdown Strip ===== --}}
+    <section class="qf-card" aria-label="สรุประยะเวลารายขั้นตอนผู้ป่วยนอก (OPD)">
         <div class="qf-card-header">
             <div class="qf-card-title-wrap">
                 <div class="qf-card-icon"><i class="fas fa-tasks"></i></div>
                 <div>
-                    <h2 class="qf-card-title">รายละเอียดระยะเวลารายขั้นตอน (16 ขั้นตอนทั้งระบบ)</h2>
-                    <p class="qf-card-desc">แยกระยะเวลารอระหว่างจุด เวลาให้บริการจริง ห้องปฏิบัติการ One-Stop และเวลารวมทั้ง Visit</p>
+                    <h2 class="qf-card-title">รายละเอียดระยะเวลารายขั้นตอนผู้ป่วยนอก (OPD)</h2>
+                    <p class="qf-card-desc">แยกระยะเวลารอระหว่างจุด เวลาให้บริการจริง ห้องปฏิบัติการ และเวลารวมทั้ง Visit เฉพาะผู้ป่วยนอก (OPD • ไม่รวมจุดบริการ One-Stop Service)</p>
                 </div>
             </div>
             <div class="qf-segmented" role="group" aria-label="กรองหมวดหมู่ขั้นตอน">
@@ -445,14 +450,14 @@
         </div>
     </section>
 
-    {{-- ===== Section F: Full Department & One-Stop Summary Table ===== --}}
-    <section class="qf-card" aria-label="ตารางสรุปรายแผนกและ One-Stop">
+    {{-- ===== Section F: OPD Department Summary Table ===== --}}
+    <section class="qf-card" aria-label="ตารางสรุปรายจุดบริการผู้ป่วยนอก (OPD)">
         <div class="qf-card-header">
             <div class="qf-card-title-wrap">
                 <div class="qf-card-icon"><i class="fas fa-hospital-user"></i></div>
                 <div>
-                    <h2 class="qf-card-title">ตารางสรุปรายแผนกและจุดบริการ One-Stop ทั้งหมด</h2>
-                    <p class="qf-card-desc">คลิกหัวคอลัมน์เพื่อเรียงลำดับ หรือกดปุ่ม "ดู Visit" เพื่อเจาะดูรายเคสของแผนกนั้น</p>
+                    <h2 class="qf-card-title">ตารางสรุปรายจุดบริการผู้ป่วยนอก (OPD)</h2>
+                    <p class="qf-card-desc">เฉพาะจุดบริการผู้ป่วยนอก OPD (ไม่รวม One-Stop Service) • คลิกหัวคอลัมน์เพื่อเรียงลำดับ หรือกดปุ่ม "ดู Visit" เพื่อเจาะดูรายเคสของจุดบริการนั้น</p>
                 </div>
             </div>
             <span class="qf-chip" id="qfDeptTableCount">แสดง 0 แผนก</span>
@@ -463,9 +468,8 @@
                     <div class="qf-segmented" role="group" aria-label="กลุ่มแผนก">
                         <button type="button" class="qf-seg-btn is-active" data-dept-group="all">ทั้งหมด</button>
                         <button type="button" class="qf-seg-btn" data-dept-group="main_opd">OPD หลัก</button>
-                        <button type="button" class="qf-seg-btn" data-dept-group="one_stop">One-Stop / คลินิก</button>
                         <button type="button" class="qf-seg-btn" data-dept-group="fin_rx">การเงิน / ห้องยา</button>
-                        <button type="button" class="qf-seg-btn" data-dept-group="ancillary">สนับสนุน</button>
+                        <button type="button" class="qf-seg-btn" data-dept-group="ancillary">สนับสนุน (แลป/รังสี)</button>
                     </div>
                 </div>
                 <div class="qf-table-toolbar-right">

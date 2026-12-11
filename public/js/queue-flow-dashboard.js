@@ -347,6 +347,14 @@
         // Header metadata badges
         setElText('qfUpdatedAtText', filters.updated_at ? ('อัปเดตล่าสุด: ' + filters.updated_at) : 'อัปเดตล่าสุด: —');
 
+        var oneStopBadge = document.getElementById('qfOneStopBadge');
+        if (oneStopBadge) {
+            var exOs = fmtInt(summary.excluded_one_stop_visits || 0);
+            oneStopBadge.innerHTML =
+                '<i class="fas fa-stethoscope"></i> เฉพาะผู้ป่วยนอก OPD (ตัด One-Stop ออก ' + escapeHtml(exOs) + ' visits)';
+            oneStopBadge.classList.remove('is-hidden');
+        }
+
         var annualBloodBadge = document.getElementById('qfAnnualBloodBadge');
         var excludeAnnualBlood = filters.exclude_annual_blood !== false;
         if (annualBloodBadge) {
@@ -851,7 +859,7 @@
         }
     }
 
-    /* ================= 3. 16-Stage Breakdown Strip ================= */
+    /* ================= 3. 15-Stage OPD Breakdown Strip ================= */
 
     function renderStagesGrid(stages) {
         var container = document.getElementById('qfStagesGrid');
@@ -1268,12 +1276,14 @@
         var list = (Array.isArray(departments) ? departments : []).slice();
         var q = state.deptSearch.trim().toLowerCase();
 
-        if (state.deptGroup !== 'all') {
+        var allowedGroups = { all: true, main_opd: true, fin_rx: true, ancillary: true };
+        var activeGroup = allowedGroups[state.deptGroup] ? state.deptGroup : 'all';
+        if (activeGroup !== 'all') {
             list = list.filter(function (d) {
-                if (state.deptGroup === 'fin_rx') {
+                if (activeGroup === 'fin_rx') {
                     return d.group === 'finance' || d.group === 'pharmacy';
                 }
-                return d.group === state.deptGroup;
+                return d.group === activeGroup;
             });
         }
 

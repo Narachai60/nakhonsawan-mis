@@ -52,7 +52,25 @@ base_visits AS MATERIALIZED (
             FROM lab_head lh
             WHERE lh.vn = o.vn
         ) AS has_lab,
-        (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty
+        (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty,
+        (
+            (
+                NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
+                AND lpad(btrim(o.main_dep::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM ovst_service_time ost_os
+                WHERE ost_os.vn = o.vn
+                  AND (
+                      UPPER(btrim(COALESCE(ost_os.ovst_service_time_type_code::text, ''))) IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+                      OR (
+                          NULLIF(btrim(COALESCE(ost_os.depcode::text, '')), '') IS NOT NULL
+                          AND lpad(btrim(ost_os.depcode::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                      )
+                  )
+            )
+        ) AS is_one_stop_visit
     FROM ovst o
     CROSS JOIN params p
     WHERE o.vstdate::date BETWEEN p.start_date AND p.end_date
@@ -91,6 +109,16 @@ filtered_visits AS MATERIALIZED (
       AND (
           p.exclude_annual_blood = 0
           OR NOT v.is_annual_blood_spclty
+      )
+      AND NOT v.is_one_stop_visit
+      AND (
+          v.main_dep IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+          OR EXISTS (
+              SELECT 1
+              FROM ovst_service_time ost_opd
+              WHERE ost_opd.vn = v.vn
+                AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+          )
       )
       AND (
           p.depcode = 'all'
@@ -141,6 +169,8 @@ raw_ost AS MATERIALIZED (
     FROM ovst_service_time ost
     JOIN filtered_visits v ON v.vn = ost.vn
     WHERE ost.service_begin_datetime IS NOT NULL
+      AND lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+      AND UPPER(btrim(COALESCE(ost.ovst_service_time_type_code::text, ''))) NOT IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
 ),
 rcpt_fallback AS (
     SELECT DISTINCT ON (v.vn)
@@ -189,20 +219,15 @@ sequenced_events AS MATERIALIZED (
         COALESCE(NULLIF(btrim(k.department::text), ''), 'แผนก ' || NULLIF(e.depcode, ''), 'ไม่ระบุแผนก') AS department,
         CASE
             WHEN e.type_code = 'OPD-NEW-VISIT' THEN 'new_visit'
-            WHEN e.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR e.depcode = '010' THEN 'pharmacy'
+            WHEN e.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR e.depcode IN ('010', '034') THEN 'pharmacy'
             WHEN e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039') THEN 'finance'
-            WHEN e.depcode = '008' THEN 'post_doctor'
-            WHEN e.depcode = '030' OR e.type_code = 'OPD-ER' THEN 'er_030'
-            WHEN e.depcode = '011' OR e.type_code = 'OPD-DENTAL' THEN 'dental_011'
-            WHEN e.depcode = '016' THEN 'physio_016'
-            WHEN e.depcode = '005' THEN 'thai_med_005'
-            WHEN e.depcode IN ('001', '017', '040') THEN 'lab'
-            WHEN e.depcode IN ('031', '006') THEN 'screen'
+            WHEN e.depcode IN ('008', '046') THEN 'post_doctor'
+            WHEN e.depcode IN ('001', '017') THEN 'lab'
+            WHEN e.depcode IN ('031', '006', '040', '043') THEN 'screen'
             WHEN e.depcode = '009' THEN 'doctor'
-            WHEN e.depcode <> '' THEN 'dep_' || e.depcode
             WHEN e.type_code = 'OPD-SCREEN' THEN 'screen'
             WHEN e.type_code = 'OPD-DOCTOR' THEN 'doctor'
-            ELSE 'dep_000'
+            ELSE 'screen'
         END AS node_id,
         ROW_NUMBER() OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS step_no,
         LAG(e.effective_end_ts) OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS prev_end_ts
@@ -288,10 +313,6 @@ visit_paths AS (
                 WHEN 'post_doctor' THEN 'หลังพบแพทย์'
                 WHEN 'finance' THEN 'การเงิน'
                 WHEN 'pharmacy' THEN 'ห้องยา'
-                WHEN 'er_030' THEN 'ER'
-                WHEN 'dental_011' THEN 'ทันตกรรม'
-                WHEN 'physio_016' THEN 'กายภาพ'
-                WHEN 'thai_med_005' THEN 'แพทย์แผนไทย'
                 ELSE max(department)
             END AS label_step
         FROM cleaned_events
@@ -323,9 +344,9 @@ visit_event_agg AS (
         sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-SCREEN' OR ce.depcode = '031') AS service_screen_min,
         min(ce.begin_ts) FILTER (WHERE ce.type_code = 'OPD-DOCTOR' OR ce.depcode = '009') AS first_doctor_begin_ts,
         sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-DOCTOR' OR ce.depcode = '009') AS service_doctor_min,
-        sum(COALESCE(ce.wait_before_min, 0) + COALESCE(ce.service_min, 0)) FILTER (WHERE ce.depcode = '008') AS post_doctor_min,
+        sum(COALESCE(ce.wait_before_min, 0) + COALESCE(ce.service_min, 0)) FILTER (WHERE ce.depcode IN ('008', '046')) AS post_doctor_min,
         min(ce.wait_before_min) FILTER (WHERE ce.type_code = 'OPD-FINANCE' OR ce.depcode IN ('007', '039')) AS wait_finance_min,
-        sum(ce.wait_before_min) FILTER (WHERE ce.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ce.depcode = '010') AS wait_rx_min
+        sum(ce.wait_before_min) FILTER (WHERE ce.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ce.depcode IN ('010', '034')) AS wait_rx_min
     FROM cleaned_events ce
     GROUP BY ce.vn
 ),

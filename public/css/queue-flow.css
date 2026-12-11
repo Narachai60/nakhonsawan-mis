@@ -130,6 +130,12 @@
     border-color: #a7f3d0;
 }
 
+.qf-chip-opd {
+    background: #eff6ff;
+    color: #1e40af;
+    border-color: #93c5fd;
+}
+
 .qf-chip-outlier {
     background: #fffbeb;
     color: #92400e;
@@ -808,8 +814,8 @@
 .qf-mindmap-workspace {
     position: relative;
     display: flex;
-    height: 670px;
-    min-height: 520px;
+    height: 500px;
+    min-height: 460px;
     overflow: hidden;
     background: #f8fafc;
     border-bottom-left-radius: var(--qf-radius);
@@ -2001,7 +2007,7 @@
         grid-template-columns: 1fr;
     }
     .qf-mindmap-workspace {
-        height: 540px;
+        height: 460px;
     }
     .qf-mm-search-wrap {
         width: 100%;
@@ -2315,7 +2321,7 @@
 /* ===== Easy-Read Mind-Map Card Upgrades ===== */
 
 .qf-mm-viewport {
-    min-height: 600px;
+    min-height: 460px;
 }
 
 .qf-mm-node.kind-root {

@@ -47,7 +47,25 @@ base_visits AS MATERIALIZED (
             FROM lab_head lh
             WHERE lh.vn = o.vn
         ) AS has_lab,
-        (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty
+        (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty,
+        (
+            (
+                NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
+                AND lpad(btrim(o.main_dep::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM ovst_service_time ost_os
+                WHERE ost_os.vn = o.vn
+                  AND (
+                      UPPER(btrim(COALESCE(ost_os.ovst_service_time_type_code::text, ''))) IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+                      OR (
+                          NULLIF(btrim(COALESCE(ost_os.depcode::text, '')), '') IS NOT NULL
+                          AND lpad(btrim(ost_os.depcode::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                      )
+                  )
+            )
+        ) AS is_one_stop_visit
     FROM ovst o
     CROSS JOIN params p
     WHERE o.vstdate::date BETWEEN p.start_date AND p.end_date
@@ -81,6 +99,16 @@ filtered_visits AS MATERIALIZED (
       AND (
           p.exclude_annual_blood = 0
           OR NOT v.is_annual_blood_spclty
+      )
+      AND NOT v.is_one_stop_visit
+      AND (
+          v.main_dep IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+          OR EXISTS (
+              SELECT 1
+              FROM ovst_service_time ost_opd
+              WHERE ost_opd.vn = v.vn
+                AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+          )
       )
       AND (
           p.depcode = 'all'
@@ -132,6 +160,8 @@ raw_ost AS MATERIALIZED (
     FROM ovst_service_time ost
     JOIN filtered_visits v ON v.vn = ost.vn
     WHERE ost.service_begin_datetime IS NOT NULL
+      AND lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+      AND UPPER(btrim(COALESCE(ost.ovst_service_time_type_code::text, ''))) NOT IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
 ),
 rcpt_fallback AS (
     SELECT DISTINCT ON (v.vn)
@@ -189,20 +219,15 @@ sequenced_events AS MATERIALIZED (
         e.raw_service_min,
         CASE
             WHEN e.type_code = 'OPD-NEW-VISIT' THEN 'new_visit'
-            WHEN e.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR e.depcode = '010' THEN 'pharmacy'
+            WHEN e.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR e.depcode IN ('010', '034') THEN 'pharmacy'
             WHEN e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039') THEN 'finance'
-            WHEN e.depcode = '008' THEN 'post_doctor'
-            WHEN e.depcode = '030' OR e.type_code = 'OPD-ER' THEN 'er_030'
-            WHEN e.depcode = '011' OR e.type_code = 'OPD-DENTAL' THEN 'dental_011'
-            WHEN e.depcode = '016' THEN 'physio_016'
-            WHEN e.depcode = '005' THEN 'thai_med_005'
-            WHEN e.depcode IN ('001', '017', '040') THEN 'lab'
-            WHEN e.depcode IN ('031', '006') THEN 'screen'
+            WHEN e.depcode IN ('008', '046') THEN 'post_doctor'
+            WHEN e.depcode IN ('001', '017') THEN 'lab'
+            WHEN e.depcode IN ('031', '006', '040', '043') THEN 'screen'
             WHEN e.depcode = '009' THEN 'doctor'
-            WHEN e.depcode <> '' THEN 'dep_' || e.depcode
             WHEN e.type_code = 'OPD-SCREEN' THEN 'screen'
             WHEN e.type_code = 'OPD-DOCTOR' THEN 'doctor'
-            ELSE 'dep_000'
+            ELSE 'screen'
         END AS node_id,
         ROW_NUMBER() OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS step_no,
         LAG(e.effective_end_ts) OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS prev_end_ts,
@@ -361,15 +386,11 @@ visit_event_agg AS MATERIALIZED (
         sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-SCREEN' OR ce.depcode = '031') AS service_screen_min,
         min(ce.begin_ts) FILTER (WHERE ce.type_code = 'OPD-DOCTOR' OR ce.depcode = '009') AS first_doctor_begin_ts,
         sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-DOCTOR' OR ce.depcode = '009') AS service_doctor_min,
-        sum(COALESCE(ce.wait_before_min, 0) + COALESCE(ce.service_min, 0)) FILTER (WHERE ce.depcode = '008') AS post_doctor_min,
+        sum(COALESCE(ce.wait_before_min, 0) + COALESCE(ce.service_min, 0)) FILTER (WHERE ce.depcode IN ('008', '046')) AS post_doctor_min,
         min(ce.wait_before_min) FILTER (WHERE ce.type_code = 'OPD-FINANCE' OR ce.depcode IN ('007', '039')) AS wait_to_finance_min,
         sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-FINANCE' OR ce.depcode IN ('007', '039')) AS service_finance_min,
-        sum(ce.wait_before_min) FILTER (WHERE ce.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ce.depcode = '010') AS wait_rx_total_min,
-        sum(ce.service_min) FILTER (WHERE ce.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ce.depcode = '010') AS service_rx_min,
-        sum(ce.service_min) FILTER (
-            WHERE ce.node_id IN ('er_030', 'dental_011', 'physio_016', 'thai_med_005')
-               OR ce.node_id LIKE 'dep_%'
-        ) AS one_stop_service_min
+        sum(ce.wait_before_min) FILTER (WHERE ce.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ce.depcode IN ('010', '034')) AS wait_rx_total_min,
+        sum(ce.service_min) FILTER (WHERE ce.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ce.depcode IN ('010', '034')) AS service_rx_min
     FROM cleaned_events ce
     GROUP BY ce.vn
 ),
@@ -438,7 +459,6 @@ visit_metrics AS MATERIALIZED (
         vea.service_finance_min,
         vea.wait_rx_total_min,
         vea.service_rx_min,
-        vea.one_stop_service_min,
         CASE
             WHEN GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) IS NOT NULL THEN
                 CASE
@@ -597,6 +617,37 @@ summary_out AS (
                       OR (p.lab_filter = 'with_lab' AND bv.has_lab)
                       OR (p.lab_filter = 'without_lab' AND NOT bv.has_lab)
                   )
+            ),
+            'excluded_one_stop_visits', (
+                SELECT count(DISTINCT bv.vn)
+                FROM base_visits bv
+                CROSS JOIN params p
+                WHERE bv.open_ts IS NOT NULL
+                  AND bv.is_one_stop_visit
+                  AND (
+                      p.time_window = 'all'
+                      OR (p.time_window = 'office' AND bv.open_time BETWEEN time '08:30:00' AND time '16:30:00')
+                      OR (p.time_window = 'after_hours' AND (bv.open_time < time '08:30:00' OR bv.open_time > time '16:30:00'))
+                  )
+                  AND (
+                      p.day_type = 'all'
+                      OR (p.day_type = 'workday' AND NOT bv.is_holiday)
+                      OR (p.day_type = 'holiday' AND bv.is_holiday)
+                  )
+                  AND (
+                      p.visit_group = 'all'
+                      OR (p.visit_group = 'appointed' AND bv.is_appointed)
+                      OR (p.visit_group = 'walk_in' AND NOT bv.is_appointed)
+                  )
+                  AND (
+                      p.lab_filter = 'all'
+                      OR (p.lab_filter = 'with_lab' AND bv.has_lab)
+                      OR (p.lab_filter = 'without_lab' AND NOT bv.has_lab)
+                  )
+                  AND (
+                      p.exclude_annual_blood = 0
+                      OR NOT bv.is_annual_blood_spclty
+                  )
             )
         ) AS payload
     FROM visit_metrics vm
@@ -616,7 +667,6 @@ stage_values AS (
     UNION ALL SELECT 'service_finance', service_finance_min FROM visit_metrics WHERE service_finance_min IS NOT NULL
     UNION ALL SELECT 'wait_rx_total', wait_rx_total_min FROM visit_metrics WHERE wait_rx_total_min IS NOT NULL
     UNION ALL SELECT 'service_rx', service_rx_min FROM visit_metrics WHERE service_rx_min IS NOT NULL
-    UNION ALL SELECT 'one_stop_service', one_stop_service_min FROM visit_metrics WHERE one_stop_service_min IS NOT NULL
     UNION ALL SELECT 'total_visit', total_visit_min FROM visit_metrics WHERE total_visit_min IS NOT NULL
 ),
 stages_out AS (
@@ -882,17 +932,20 @@ filter_departments_out AS (
             COALESCE(NULLIF(btrim(k.department::text), ''), 'แผนก ' || lpad(btrim(k.depcode::text), 3, '0')) AS department
         FROM kskdepartment k
         WHERE NULLIF(btrim(COALESCE(k.depcode::text, '')), '') IS NOT NULL
+          AND lpad(btrim(k.depcode::text), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
           AND (
               lpad(btrim(k.depcode::text), 3, '0') IN (
                   SELECT DISTINCT lpad(btrim(COALESCE(ost2.depcode::text, '')), 3, '0')
                   FROM ovst_service_time ost2
                   JOIN base_visits bv ON bv.vn = ost2.vn
-                  WHERE NULLIF(btrim(COALESCE(ost2.depcode::text, '')), '') IS NOT NULL
+                  WHERE NOT bv.is_one_stop_visit
+                    AND NULLIF(btrim(COALESCE(ost2.depcode::text, '')), '') IS NOT NULL
               )
               OR lpad(btrim(k.depcode::text), 3, '0') IN (
                   SELECT DISTINCT bv.main_dep
                   FROM base_visits bv
-                  WHERE bv.main_dep <> ''
+                  WHERE NOT bv.is_one_stop_visit
+                    AND bv.main_dep <> ''
               )
           )
     ) d

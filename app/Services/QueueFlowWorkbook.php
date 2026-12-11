@@ -17,7 +17,7 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 class QueueFlowWorkbook
 {
     public const SHEET_OVERVIEW = 'ภาพรวมและขั้นตอน';
-    public const SHEET_DEPARTMENTS = 'สรุปรายแผนกและOneStop';
+    public const SHEET_DEPARTMENTS = 'สรุปรายจุดบริการOPD';
     public const SHEET_MINDMAP = 'เส้นทางรอยต่อMindMap';
     public const SHEET_DENSITY = 'ความหนาแน่นรายช่วงเวลา';
 
@@ -154,13 +154,18 @@ class QueueFlowWorkbook
             $bucket = 60;
         }
 
+        $excludedOneStopCount = (int) ($summary['excluded_one_stop_visits'] ?? 0);
+        $scopeText = $excludedOneStopCount > 0
+            ? "เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service, ตัดออก {$excludedOneStopCount} Visit)"
+            : 'เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service)';
+
         $updatedAt = trim((string) ($filters['updated_at'] ?? ''));
         $updatedLine = $updatedAt !== '' ? "อัปเดตข้อมูล {$updatedAt} น." : 'อัปเดตข้อมูล —';
 
         return [
-            "ช่วงวันที่ {$range} | กลุ่มผู้ป่วย: {$visitGroup} | ช่วงเวลา: {$timeWindow} | ประเภทวัน: {$dayType}",
-            "แลป: {$labFilter} | แผนก: {$depText} | {$annualBloodText} | ค่าผิดปกติ: {$outlierText} | ความละเอียด: ราย {$bucket} นาที",
-            $updatedLine,
+            "ขอบเขตข้อมูล: {$scopeText} | ช่วงวันที่ {$range}",
+            "กลุ่มผู้ป่วย: {$visitGroup} | ช่วงเวลา: {$timeWindow} | ประเภทวัน: {$dayType} | แลป: {$labFilter}",
+            "แผนก: {$depText} | {$annualBloodText} | ค่าผิดปกติ: {$outlierText} | ความละเอียด: ราย {$bucket} นาที | {$updatedLine}",
         ];
     }
 
@@ -170,7 +175,7 @@ class QueueFlowWorkbook
     private function resolveDepartmentFilterLabel(string $depcode, array $report): string
     {
         if ($depcode === '' || $depcode === 'all') {
-            return 'ทุกแผนก/จุดบริการ';
+            return 'ทุกจุดบริการ OPD';
         }
 
         $sources = [
@@ -267,6 +272,7 @@ class QueueFlowWorkbook
             ['label' => 'ช่วงเวลาหนาแน่นสูงสุด (Peak Slot)', 'value' => $peakValue, 'unit' => '', 'format' => null, 'note' => $peakNote, 'severity' => null],
             ['label' => 'เคสผิดปกติที่ตัดออก (>12 ชม.)', 'value' => $excludedSegments, 'unit' => 'ช่วง', 'format' => '#,##0', 'note' => "{$excludedVisits} Visit", 'severity' => null],
             ['label' => 'เจาะเลือดประจำปี รพ.สต. ที่ตัดออก (30 เจาะเลือด / spclty 31)', 'value' => (int) ($summary['excluded_annual_blood_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
+            ['label' => 'จุดบริการ One-Stop ที่ตัดออก (ER/ทันตกรรม/แผนไทย/กายภาพ/ฯลฯ)', 'value' => (int) ($summary['excluded_one_stop_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => 'แสดงเฉพาะผู้ป่วยนอก OPD', 'severity' => null],
         ];
 
         $stageColumns = [
@@ -414,7 +420,7 @@ class QueueFlowWorkbook
 
         return [
             'title' => self::SHEET_DEPARTMENTS,
-            'report_title' => 'สรุประยะเวลารอคอยรายแผนกและจุดบริการ One-Stop',
+            'report_title' => 'สรุประยะเวลารอคอยรายจุดบริการผู้ป่วยนอก (OPD)',
             'metadata' => $metadata,
             'columns' => $columns,
             'rows' => $rows,
@@ -758,8 +764,8 @@ class QueueFlowWorkbook
         $this->applyTableBorders($sheet, "A{$kpiStartRow}:{$lastCol}".($row - 1));
         $row++;
 
-        // Section 2: Full 16-Stage Table
-        $this->writeSectionBanner($sheet, $row++, 'ส่วนที่ 2: ระยะเวลารอคอยและให้บริการรายขั้นตอน (16 ขั้นตอน)', $lastCol);
+        // Section 2: Full 15-Stage OPD Table
+        $this->writeSectionBanner($sheet, $row++, 'ส่วนที่ 2: ระยะเวลารอคอยและให้บริการรายขั้นตอน OPD (15 ขั้นตอน)', $lastCol);
         $row = $this->renderColumnTable($sheet, $row, $stageColumns, $data['stages']['rows'], false, 'ไม่มีข้อมูลขั้นตอนในช่วงที่เลือก');
         $row++;
 
