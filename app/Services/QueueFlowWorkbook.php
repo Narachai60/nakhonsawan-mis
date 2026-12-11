@@ -273,6 +273,8 @@ class QueueFlowWorkbook
             ['label' => 'เคสผิดปกติที่ตัดออก (>12 ชม.)', 'value' => $excludedSegments, 'unit' => 'ช่วง', 'format' => '#,##0', 'note' => "{$excludedVisits} Visit", 'severity' => null],
             ['label' => 'เจาะเลือดประจำปี รพ.สต. ที่ตัดออก (30 เจาะเลือด / spclty 31)', 'value' => (int) ($summary['excluded_annual_blood_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
             ['label' => 'จุดบริการ One-Stop ที่ตัดออก (ER/ทันตกรรม/แผนไทย/กายภาพ/ฯลฯ)', 'value' => (int) ($summary['excluded_one_stop_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => 'แสดงเฉพาะผู้ป่วยนอก OPD', 'severity' => null],
+            ['label' => 'เคสไม่ปกติที่ตัดออก (Admit/ER/ยกเลิก/ไม่รอตรวจ Z532)', 'value' => (int) ($summary['excluded_abnormal_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
+            ['label' => 'รายการปิดบิลการเงินย้อนหลังหลังรับยา >30 น. (ไม่นับรวม)', 'value' => (int) ($summary['excluded_batch_billing_events'] ?? 0), 'unit' => 'รายการ', 'format' => '#,##0', 'note' => '', 'severity' => null],
         ];
 
         $stageColumns = [

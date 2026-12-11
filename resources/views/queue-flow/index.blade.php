@@ -130,6 +130,10 @@
                     <i class="fas fa-stethoscope"></i> เฉพาะผู้ป่วยนอก OPD (ตัด One-Stop ออก 0 visits)
                 </span>
 
+                <span class="qf-chip qf-chip-outlier is-hidden" id="qfHygieneBadge" title="คัดกรองเคส Admit (ipt), ER (er_regist), ยกเลิก Visit (ovst_cancel), ไม่รอตรวจ (Z532) และไม่นับปิดบิลการเงินย้อนหลังหลังจ่ายยา >30 นาที">
+                    <i class="fas fa-shield-alt"></i> คัดกรองเคสไม่ปกติออก 0 visits
+                </span>
+
                 <label class="qf-switch-wrap" for="qfExcludeAnnualBlood" title="ตัดเคสเจาะเลือดประจำปี รพ.สต. โดยใช้ ovst.spclty = 31 (30 เจาะเลือด) ไม่เกี่ยวกับ depcode 030 (ER)">
                     <input type="checkbox" id="qfExcludeAnnualBlood" class="qf-switch-input" checked>
                     <span class="qf-switch-track"></span>

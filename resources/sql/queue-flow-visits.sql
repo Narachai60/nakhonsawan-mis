@@ -54,6 +54,18 @@ base_visits AS MATERIALIZED (
         ) AS has_lab,
         (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty,
         (
+            NULLIF(btrim(COALESCE(o.an::text, '')), '') IS NOT NULL
+            OR EXISTS (SELECT 1 FROM ipt i WHERE i.vn = o.vn)
+        ) AS is_admit_visit,
+        EXISTS (SELECT 1 FROM er_regist er WHERE er.vn = o.vn) AS is_er_visit,
+        EXISTS (SELECT 1 FROM ovst_cancel oc WHERE oc.vn = o.vn) AS is_cancelled_visit,
+        EXISTS (
+            SELECT 1
+            FROM ovstdiag od
+            WHERE od.vn = o.vn
+              AND replace(upper(btrim(COALESCE(od.icd10::text, ''))), '.', '') = 'Z532'
+        ) AS is_left_without_seen,
+        (
             (
                 NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
                 AND lpad(btrim(o.main_dep::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
@@ -111,6 +123,10 @@ filtered_visits AS MATERIALIZED (
           OR NOT v.is_annual_blood_spclty
       )
       AND NOT v.is_one_stop_visit
+      AND NOT v.is_admit_visit
+      AND NOT v.is_er_visit
+      AND NOT v.is_cancelled_visit
+      AND NOT v.is_left_without_seen
       AND (
           v.main_dep IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
           OR EXISTS (
@@ -208,14 +224,47 @@ rcpt_fallback AS (
       )
     ORDER BY v.vn, rp_ts.bill_ts
 ),
-all_events_raw AS (
+all_events_raw AS MATERIALIZED (
     SELECT * FROM raw_ost
     UNION ALL
     SELECT * FROM rcpt_fallback
 ),
-sequenced_events AS MATERIALIZED (
+rx_dispense_bounds AS (
+    SELECT
+        vn,
+        max(effective_end_ts) AS rx_dispense_end_ts
+    FROM all_events_raw
+    WHERE type_code = 'OPD-RX-DISPENSE'
+    GROUP BY vn
+),
+tagged_events AS MATERIALIZED (
     SELECT
         e.*,
+        (
+            (e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039'))
+            AND rdb.rx_dispense_end_ts IS NOT NULL
+            AND e.begin_ts > (rdb.rx_dispense_end_ts + interval '30 minutes')
+        ) AS is_batch_billing,
+        (
+            e.begin_ts < (e.open_ts - interval '5 minutes')
+            OR (
+                e.begin_ts::date > e.open_ts::date
+                AND extract(epoch FROM (e.begin_ts - e.open_ts)) > 43200
+            )
+        ) AS is_audit_anomaly
+    FROM all_events_raw e
+    LEFT JOIN rx_dispense_bounds rdb ON rdb.vn = e.vn
+),
+sequenced_events AS MATERIALIZED (
+    SELECT
+        e.event_id,
+        e.vn,
+        e.open_ts,
+        e.depcode,
+        e.type_code,
+        e.begin_ts,
+        e.effective_end_ts,
+        e.raw_service_min,
         COALESCE(NULLIF(btrim(k.department::text), ''), 'แผนก ' || NULLIF(e.depcode, ''), 'ไม่ระบุแผนก') AS department,
         CASE
             WHEN e.type_code = 'OPD-NEW-VISIT' THEN 'new_visit'
@@ -231,9 +280,11 @@ sequenced_events AS MATERIALIZED (
         END AS node_id,
         ROW_NUMBER() OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS step_no,
         LAG(e.effective_end_ts) OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS prev_end_ts
-    FROM all_events_raw e
+    FROM tagged_events e
     LEFT JOIN kskdepartment k
         ON lpad(btrim(COALESCE(k.depcode::text, '')), 3, '0') = e.depcode
+    WHERE NOT e.is_batch_billing
+      AND NOT e.is_audit_anomaly
 ),
 cleaned_events AS MATERIALIZED (
     SELECT

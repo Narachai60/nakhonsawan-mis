@@ -49,6 +49,18 @@ base_visits AS MATERIALIZED (
         ) AS has_lab,
         (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty,
         (
+            NULLIF(btrim(COALESCE(o.an::text, '')), '') IS NOT NULL
+            OR EXISTS (SELECT 1 FROM ipt i WHERE i.vn = o.vn)
+        ) AS is_admit_visit,
+        EXISTS (SELECT 1 FROM er_regist er WHERE er.vn = o.vn) AS is_er_visit,
+        EXISTS (SELECT 1 FROM ovst_cancel oc WHERE oc.vn = o.vn) AS is_cancelled_visit,
+        EXISTS (
+            SELECT 1
+            FROM ovstdiag od
+            WHERE od.vn = o.vn
+              AND replace(upper(btrim(COALESCE(od.icd10::text, ''))), '.', '') = 'Z532'
+        ) AS is_left_without_seen,
+        (
             (
                 NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
                 AND lpad(btrim(o.main_dep::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
@@ -101,6 +113,10 @@ filtered_visits AS MATERIALIZED (
           OR NOT v.is_annual_blood_spclty
       )
       AND NOT v.is_one_stop_visit
+      AND NOT v.is_admit_visit
+      AND NOT v.is_er_visit
+      AND NOT v.is_cancelled_visit
+      AND NOT v.is_left_without_seen
       AND (
           v.main_dep IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
           OR EXISTS (
@@ -200,10 +216,36 @@ rcpt_fallback AS (
       )
     ORDER BY v.vn, rp_ts.bill_ts
 ),
-all_events_raw AS (
+all_events_raw AS MATERIALIZED (
     SELECT * FROM raw_ost
     UNION ALL
     SELECT * FROM rcpt_fallback
+),
+rx_dispense_bounds AS (
+    SELECT
+        vn,
+        max(effective_end_ts) AS rx_dispense_end_ts
+    FROM all_events_raw
+    WHERE type_code = 'OPD-RX-DISPENSE'
+    GROUP BY vn
+),
+tagged_events AS MATERIALIZED (
+    SELECT
+        e.*,
+        (
+            (e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039'))
+            AND rdb.rx_dispense_end_ts IS NOT NULL
+            AND e.begin_ts > (rdb.rx_dispense_end_ts + interval '30 minutes')
+        ) AS is_batch_billing,
+        (
+            e.begin_ts < (e.open_ts - interval '5 minutes')
+            OR (
+                e.begin_ts::date > e.open_ts::date
+                AND extract(epoch FROM (e.begin_ts - e.open_ts)) > 43200
+            )
+        ) AS is_audit_anomaly
+    FROM all_events_raw e
+    LEFT JOIN rx_dispense_bounds rdb ON rdb.vn = e.vn
 ),
 sequenced_events AS MATERIALIZED (
     SELECT
@@ -237,10 +279,12 @@ sequenced_events AS MATERIALIZED (
                    WHEN p.bucket_minutes = 30 AND extract(minute FROM e.begin_ts)::int >= 30 THEN '30'
                    ELSE '00'
                END AS slot
-    FROM all_events_raw e
+    FROM tagged_events e
     CROSS JOIN params p
     LEFT JOIN kskdepartment k
         ON lpad(btrim(COALESCE(k.depcode::text, '')), 3, '0') = e.depcode
+    WHERE NOT e.is_batch_billing
+      AND NOT e.is_audit_anomaly
 ),
 cleaned_events AS MATERIALIZED (
     SELECT
@@ -648,7 +692,41 @@ summary_out AS (
                       p.exclude_annual_blood = 0
                       OR NOT bv.is_annual_blood_spclty
                   )
-            )
+            ),
+            'excluded_abnormal_visits', (
+                SELECT count(DISTINCT bv.vn)
+                FROM base_visits bv
+                CROSS JOIN params p
+                WHERE bv.open_ts IS NOT NULL
+                  AND NOT bv.is_one_stop_visit
+                  AND (bv.is_admit_visit OR bv.is_er_visit OR bv.is_cancelled_visit OR bv.is_left_without_seen)
+                  AND (
+                      p.time_window = 'all'
+                      OR (p.time_window = 'office' AND bv.open_time BETWEEN time '08:30:00' AND time '16:30:00')
+                      OR (p.time_window = 'after_hours' AND (bv.open_time < time '08:30:00' OR bv.open_time > time '16:30:00'))
+                  )
+                  AND (
+                      p.day_type = 'all'
+                      OR (p.day_type = 'workday' AND NOT bv.is_holiday)
+                      OR (p.day_type = 'holiday' AND bv.is_holiday)
+                  )
+                  AND (
+                      p.visit_group = 'all'
+                      OR (p.visit_group = 'appointed' AND bv.is_appointed)
+                      OR (p.visit_group = 'walk_in' AND NOT bv.is_appointed)
+                  )
+                  AND (
+                      p.lab_filter = 'all'
+                      OR (p.lab_filter = 'with_lab' AND bv.has_lab)
+                      OR (p.lab_filter = 'without_lab' AND NOT bv.has_lab)
+                  )
+                  AND (
+                      p.exclude_annual_blood = 0
+                      OR NOT bv.is_annual_blood_spclty
+                  )
+            ),
+            'excluded_batch_billing_events', (SELECT count(*) FROM tagged_events te WHERE te.is_batch_billing),
+            'excluded_audit_events', (SELECT count(*) FROM tagged_events te WHERE te.is_audit_anomaly)
         ) AS payload
     FROM visit_metrics vm
 ),

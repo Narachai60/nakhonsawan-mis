@@ -172,7 +172,7 @@ check(!preg_match('/\bhn\b/i', $visitsFinalSelect), 'Visits SQL final SELECT nev
 $serviceSource = (string) file_get_contents($root . '/app/Services/QueueFlowService.php');
 check(!str_contains($visitsSql, "interval '543 years'"), 'Visits SQL avoids leap-day interval 543 years bug');
 check(!str_contains($serviceSource, "interval '543 years'"), 'QueueFlowService avoids leap-day interval 543 years bug');
-check(str_contains($serviceSource, 'queue_flow_v4:'), 'QueueFlowService cache key bumped to queue_flow_v4:');
+check(str_contains($serviceSource, 'queue_flow_v5:'), 'QueueFlowService cache key bumped to queue_flow_v5:');
 
 /* ============================================================================
  * 3. QueueFlowService Unit Tests (Timing, SLA, OPD Groups, Node Mapping)
@@ -673,5 +673,44 @@ $repIncluded = $service->analyzeRawData($spcltyVisits, $spcltyEvents, [], [], [
 check((int) $repIncluded['summary']['visit_count'] === 2, 'exclude_annual_blood=0 includes OPD spclty 31 + spclty 30 (ER 030 still excluded)');
 check((int) $repIncluded['summary']['excluded_annual_blood_visits'] === 0, 'excluded_annual_blood_visits = 0 when toggle off');
 check((int) $repIncluded['summary']['excluded_one_stop_visits'] === 1, 'excluded_one_stop_visits = 1 even when annual blood toggle is off');
+
+/* ============================================================================
+ * 8. OPD Anomaly & Data Hygiene Guards (Admit/ER/Cancel/Z532 & Post-Dispense Batch Billing)
+ * ============================================================================ */
+$hygieneVisits = [
+    ['vn' => 'HY01', 'hn' => 'HH1', 'vstdate' => '2026-12-04', 'vsttime' => '09:00:00', 'main_dep' => '031', 'spclty' => '01'],
+    ['vn' => 'HY02', 'hn' => 'HH2', 'vstdate' => '2026-12-04', 'vsttime' => '09:05:00', 'main_dep' => '031', 'an' => '690001234'],
+    ['vn' => 'HY03', 'hn' => 'HH3', 'vstdate' => '2026-12-04', 'vsttime' => '09:10:00', 'main_dep' => '031', 'is_er' => true],
+    ['vn' => 'HY04', 'hn' => 'HH4', 'vstdate' => '2026-12-04', 'vsttime' => '09:15:00', 'main_dep' => '031', 'is_cancelled' => true],
+    ['vn' => 'HY05', 'hn' => 'HH5', 'vstdate' => '2026-12-04', 'vsttime' => '09:20:00', 'main_dep' => '031', 'is_left_without_seen' => true],
+];
+$hygieneEvents = [
+    // HY01: Normal OPD finished rx dispense at 10:00 (60m total), then Finance batch-closed bill at 20:02 (+602m later!)
+    ['vn' => 'HY01', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-04 09:10:00', 'service_end_datetime' => '2026-12-04 09:13:00', 'service_time_second' => 180],
+    ['vn' => 'HY01', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-04 09:30:00', 'service_end_datetime' => '2026-12-04 09:35:00', 'service_time_second' => 300],
+    ['vn' => 'HY01', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-04 09:58:00', 'service_end_datetime' => '2026-12-04 10:00:00', 'service_time_second' => 120],
+    ['vn' => 'HY01', 'depcode' => '007', 'ovst_service_time_type_code' => 'OPD-FINANCE', 'service_begin_datetime' => '2026-12-04 20:02:00', 'service_end_datetime' => '2026-12-04 20:03:00', 'service_time_second' => 60],
+    // Events on abnormal visits (should be excluded at visit level)
+    ['vn' => 'HY02', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-04 09:15:00', 'service_end_datetime' => '2026-12-04 09:18:00', 'service_time_second' => 180],
+    ['vn' => 'HY03', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-04 09:20:00', 'service_end_datetime' => '2026-12-04 09:23:00', 'service_time_second' => 180],
+    ['vn' => 'HY04', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-04 09:25:00', 'service_end_datetime' => '2026-12-04 09:28:00', 'service_time_second' => 180],
+    ['vn' => 'HY05', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-04 09:30:00', 'service_end_datetime' => '2026-12-04 09:33:00', 'service_time_second' => 180],
+];
+$hygieneRep = $service->analyzeRawData($hygieneVisits, $hygieneEvents, [], [], [
+    'start_date' => '2026-12-04', 'end_date' => '2026-12-04',
+]);
+check((int) $hygieneRep['summary']['visit_count'] === 1, 'Hygiene guard keeps only genuine OPD visit HY01');
+check((int) $hygieneRep['summary']['excluded_abnormal_visits'] === 4, 'Hygiene guard counts all 4 abnormal visits (Admit/ER/Cancel/Z532)');
+check((int) $hygieneRep['summary']['excluded_batch_billing_events'] === 1, 'Hygiene guard excludes 1 post-dispense batch billing event');
+checkApprox((float) $hygieneRep['summary']['avg_total_min'], 60.0, 0.01, 'HY01 total time stops at RX-DISPENSE (60 min), not 20:03 batch billing');
+
+$tlPayload = $service->buildVisitTimelinePayload(
+    ['vn' => 'HY01', 'oqueue' => '226', 'vstdate' => '2026-12-04', 'vstdate_th' => '04/12/2569', 'open_time' => '09:00:00', 'main_department' => '031 แผนกผู้ป่วยนอก'],
+    array_slice($hygieneEvents, 0, 4),
+    []
+);
+checkApprox((float) $tlPayload['visit']['total_min'], 60.0, 0.01, 'Visit Timeline total_min excludes post-dispense batch billing (60 min)');
+check(($tlPayload['steps'][3]['is_batch_billing'] ?? false) === true, 'Visit Timeline flags late 20:02 finance step as is_batch_billing=true');
+check($tlPayload['steps'][3]['wait_before_min'] === null, 'Visit Timeline does not show bogus wait_before_min on batch billing step');
 
 echo "PASS: All {$assertions} Queue-Flow OPD-only unit, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";

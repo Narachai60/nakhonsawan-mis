@@ -322,7 +322,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v4:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v5:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -612,6 +612,27 @@ SQL
             return strcmp((string) ($a['service_begin_datetime'] ?? ''), (string) ($b['service_begin_datetime'] ?? ''));
         });
 
+        // Detect latest OPD-RX-DISPENSE end time to flag post-dispense batch billing (>30 min after dispense).
+        $rxDispenseEndTs = null;
+        foreach ($rawEvents as $evCheck) {
+            $tcCheck = strtoupper(trim((string) ($evCheck['type_code'] ?? $evCheck['ovst_service_time_type_code'] ?? '')));
+            if ($tcCheck !== 'OPD-RX-DISPENSE') {
+                continue;
+            }
+            $bStr = (string) ($evCheck['service_begin_datetime'] ?? '');
+            if ($bStr === '') {
+                continue;
+            }
+            $tCheck = $this->computeEventTiming(
+                $bStr,
+                $evCheck['service_end_datetime'] ?? null,
+                isset($evCheck['service_time_second']) ? (int) $evCheck['service_time_second'] : null
+            );
+            if ($tCheck['effective_end_ts'] !== null && ($rxDispenseEndTs === null || $tCheck['effective_end_ts'] > $rxDispenseEndTs)) {
+                $rxDispenseEndTs = $tCheck['effective_end_ts'];
+            }
+        }
+
         $steps = [];
         $prevEndTs = $openTs;
         $lastEndTs = $openTs;
@@ -629,12 +650,28 @@ SQL
             );
 
             $stepIndex++;
+            $typeCode = strtoupper(trim((string) ($ev['type_code'] ?? $ev['ovst_service_time_type_code'] ?? '')));
+            $depCode = $this->padDepcode((string) ($ev['depcode'] ?? ''));
+
+            $isBatchBilling = ($typeCode === 'OPD-FINANCE' || in_array($depCode, ['007', '039'], true))
+                && $rxDispenseEndTs !== null
+                && $timing['begin_ts'] !== null
+                && ($timing['begin_ts'] - $rxDispenseEndTs) > 1800;
+
+            $isAuditAnomaly = $openTs !== null && $timing['begin_ts'] !== null && (
+                $timing['begin_ts'] < ($openTs - 300)
+                || (
+                    date('Y-m-d', $timing['begin_ts']) > date('Y-m-d', $openTs)
+                    && ($timing['begin_ts'] - $openTs) > 43200
+                )
+            );
+
+            $excludedFromTotal = $isBatchBilling || $isAuditAnomaly;
             $waitBefore = null;
-            if ($prevEndTs !== null && $timing['begin_ts'] !== null) {
+            if (!$excludedFromTotal && $prevEndTs !== null && $timing['begin_ts'] !== null) {
                 $waitBefore = round(($timing['begin_ts'] - $prevEndTs) / 60.0, 2);
             }
 
-            $typeCode = strtoupper(trim((string) ($ev['type_code'] ?? '')));
             $steps[] = [
                 'step' => $stepIndex,
                 'source' => (string) ($ev['source'] ?? 'ovst_service_time'),
@@ -647,9 +684,11 @@ SQL
                 'wait_before_min' => $waitBefore,
                 'service_min' => round($timing['service_min'], 2),
                 'wait_severity' => $this->classifySeverity($waitBefore, 'wait_between_points'),
+                'is_batch_billing' => $isBatchBilling,
+                'is_audit_anomaly' => $isAuditAnomaly,
             ];
 
-            if ($timing['effective_end_ts'] !== null) {
+            if (!$excludedFromTotal && $timing['effective_end_ts'] !== null) {
                 $prevEndTs = $timing['effective_end_ts'];
                 if ($lastEndTs === null || $timing['effective_end_ts'] > $lastEndTs) {
                     $lastEndTs = $timing['effective_end_ts'];
@@ -911,6 +950,9 @@ SQL
             'excluded_outlier_visits' => (int) ($rawSummary['excluded_outlier_visits'] ?? 0),
             'excluded_annual_blood_visits' => (int) ($rawSummary['excluded_annual_blood_visits'] ?? 0),
             'excluded_one_stop_visits' => (int) ($rawSummary['excluded_one_stop_visits'] ?? 0),
+            'excluded_abnormal_visits' => (int) ($rawSummary['excluded_abnormal_visits'] ?? 0),
+            'excluded_batch_billing_events' => (int) ($rawSummary['excluded_batch_billing_events'] ?? 0),
+            'excluded_audit_events' => (int) ($rawSummary['excluded_audit_events'] ?? 0),
             'top_bottleneck' => [
                 'label' => '-',
                 'avg_min' => 0.0,
@@ -1605,6 +1647,9 @@ SQL
         $filteredVisits = [];
         $excludedAnnualBloodVisits = 0;
         $excludedOneStopVisits = 0;
+        $excludedAbnormalVisits = 0;
+        $excludedBatchBillingEvents = 0;
+        $excludedAuditEvents = 0;
         $annualBloodCodes = array_map(
             static fn ($c): string => trim((string) $c),
             (array) ($this->config['annual_blood_spclty_codes'] ?? ['31', '031'])
@@ -1680,6 +1725,17 @@ SQL
             }
             if ($isOneStopVisit) {
                 $excludedOneStopVisits++;
+                continue;
+            }
+            $isAbnormalVisit = (
+                trim((string) ($v['an'] ?? '')) !== ''
+                || (bool) ($v['is_admit'] ?? false)
+                || (bool) ($v['is_er'] ?? false)
+                || (bool) ($v['is_cancelled'] ?? false)
+                || (bool) ($v['is_left_without_seen'] ?? false)
+            );
+            if ($isAbnormalVisit) {
+                $excludedAbnormalVisits++;
                 continue;
             }
             if (!in_array($mainDep, $opdAllowedDepcodes, true) && !$hasOpdEvent) {
@@ -1837,6 +1893,22 @@ SQL
             $hasOutlierSegment = false;
             $lastEventEndTs = null;
 
+            $rxDispenseEndTs = null;
+            foreach ($rawEvs as $seCheck) {
+                $tcCheck = strtoupper(trim((string) ($seCheck['ovst_service_time_type_code'] ?? $seCheck['type_code'] ?? '')));
+                if ($tcCheck !== 'OPD-RX-DISPENSE') {
+                    continue;
+                }
+                $tCheck = $this->computeEventTiming(
+                    (string) $seCheck['service_begin_datetime'],
+                    $seCheck['service_end_datetime'] ?? null,
+                    isset($seCheck['service_time_second']) ? (int) $seCheck['service_time_second'] : null
+                );
+                if ($tCheck['effective_end_ts'] !== null && ($rxDispenseEndTs === null || $tCheck['effective_end_ts'] > $rxDispenseEndTs)) {
+                    $rxDispenseEndTs = $tCheck['effective_end_ts'];
+                }
+            }
+
             foreach ($rawEvs as $idx => $se) {
                 $depcode = $this->padDepcode((string) ($se['depcode'] ?? ''));
                 $typeCode = strtoupper(trim((string) ($se['ovst_service_time_type_code'] ?? $se['type_code'] ?? '')));
@@ -1853,6 +1925,24 @@ SQL
                     isset($se['service_time_second']) ? (int) $se['service_time_second'] : null
                 );
                 if ($timing['begin_ts'] === null) {
+                    continue;
+                }
+                if (
+                    ($typeCode === 'OPD-FINANCE' || in_array($depcode, ['007', '039'], true))
+                    && $rxDispenseEndTs !== null
+                    && ($timing['begin_ts'] - $rxDispenseEndTs) > 1800
+                ) {
+                    $excludedBatchBillingEvents++;
+                    continue;
+                }
+                if (
+                    $timing['begin_ts'] < ($v['open_ts'] - 300)
+                    || (
+                        date('Y-m-d', $timing['begin_ts']) > date('Y-m-d', $v['open_ts'])
+                        && ($timing['begin_ts'] - $v['open_ts']) > 43200
+                    )
+                ) {
+                    $excludedAuditEvents++;
                     continue;
                 }
 
@@ -2314,6 +2404,9 @@ SQL
             'excluded_outlier_visits' => $excludedOutlierVisits,
             'excluded_annual_blood_visits' => $excludedAnnualBloodVisits,
             'excluded_one_stop_visits' => $excludedOneStopVisits,
+            'excluded_abnormal_visits' => $excludedAbnormalVisits,
+            'excluded_batch_billing_events' => $excludedBatchBillingEvents,
+            'excluded_audit_events' => $excludedAuditEvents,
         ];
 
         $stageSection = [];

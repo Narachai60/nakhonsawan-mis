@@ -355,6 +355,22 @@
             oneStopBadge.classList.remove('is-hidden');
         }
 
+        var hygieneBadge = document.getElementById('qfHygieneBadge');
+        if (hygieneBadge) {
+            var exAbn = toNum(summary.excluded_abnormal_visits) || 0;
+            var exBatch = toNum(summary.excluded_batch_billing_events) || 0;
+            var exAud = toNum(summary.excluded_audit_events) || 0;
+            if (exAbn > 0 || exBatch > 0 || exAud > 0) {
+                hygieneBadge.innerHTML =
+                    '<i class="fas fa-shield-alt"></i> คัดกรองเคสไม่ปกติ: ตัด Admit/ER/ยกเลิก ' +
+                    escapeHtml(fmtInt(exAbn)) + ' visits • ปิดบิลย้อนหลัง ' +
+                    escapeHtml(fmtInt(exBatch + exAud)) + ' รายการ';
+                hygieneBadge.classList.remove('is-hidden');
+            } else {
+                hygieneBadge.classList.add('is-hidden');
+            }
+        }
+
         var annualBloodBadge = document.getElementById('qfAnnualBloodBadge');
         var excludeAnnualBlood = filters.exclude_annual_blood !== false;
         if (annualBloodBadge) {
@@ -1562,12 +1578,19 @@
                 }
 
                 var timeRange = (st.begin_time || '—') + (st.end_time ? (' – ' + st.end_time) : '');
-                html += '<div class="qf-tl-step">' +
+                var isExcludedStep = !!(st.is_batch_billing || st.is_audit_anomaly);
+                var stepNoteBadge = st.is_batch_billing
+                    ? ' <span class="qf-badge qf-badge-warn" style="font-size:11px;margin-left:6px;"><i class="fas fa-receipt"></i> ปิดบิลย้อนหลังหลังรับยา (ไม่นับรวมเวลากลับบ้าน)</span>'
+                    : (st.is_audit_anomaly
+                        ? ' <span class="qf-badge qf-badge-warn" style="font-size:11px;margin-left:6px;"><i class="fas fa-history"></i> บันทึกย้อนหลัง/ข้ามวัน (ไม่นับรวม)</span>'
+                        : '');
+                html += '<div class="qf-tl-step"' + (isExcludedStep ? ' style="opacity:0.72;border-style:dashed;background:#fffbeb;"' : '') + '>' +
                     '<span class="qf-tl-step-dot"></span>' +
                     '<div class="qf-tl-step-head">' +
                         '<div class="qf-tl-step-title">' +
                             escapeHtml(String(st.step || (i + 1)) + '. ' + (st.department || st.depcode || 'จุดบริการ')) +
                             (st.depcode ? ' <span class="qf-mm-code-pill">' + escapeHtml(st.depcode) + '</span>' : '') +
+                            stepNoteBadge +
                         '</div>' +
                         '<div class="qf-tl-step-time">' + escapeHtml(timeRange) + '</div>' +
                     '</div>' +
