@@ -7,6 +7,9 @@ return [
     'max_segment_minutes' => 720,
     'cache_ttl_today' => 60,
     'cache_ttl_past' => 300,
+    'exclude_annual_blood_default' => true,
+    // HOSxP XE v4: spclty = '31' is "30 เจาะเลือด" (เจาะเลือดประจำปี รพ.สต.), NOT depcode '030' (ER) and NOT spclty '30' (คลินิกตับอักเสบ)
+    'annual_blood_spclty_codes' => ['31', '031'],
 
     'sla' => [
         'wait_between_points' => [

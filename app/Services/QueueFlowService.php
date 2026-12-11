@@ -293,6 +293,10 @@ class QueueFlowService
         }
 
         $includeOutliers = $this->toBool($input['include_outliers'] ?? false);
+        $defaultExcludeAnnualBlood = (bool) ($this->config['exclude_annual_blood_default'] ?? true);
+        $excludeAnnualBlood = array_key_exists('exclude_annual_blood', $input)
+            ? $this->toBool($input['exclude_annual_blood'])
+            : $defaultExcludeAnnualBlood;
 
         $bucketMinutes = (int) ($input['bucket_minutes'] ?? 60);
         if (!in_array($bucketMinutes, [30, 60], true)) {
@@ -307,6 +311,7 @@ class QueueFlowService
             'visit_group' => $visitGroup,
             'lab_filter' => $labFilter,
             'depcode' => $depcode,
+            'exclude_annual_blood' => $excludeAnnualBlood,
             'include_outliers' => $includeOutliers,
             'bucket_minutes' => $bucketMinutes,
             'max_segment_minutes' => $this->maxSegmentMinutes,
@@ -320,7 +325,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v2:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v3:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -335,6 +340,7 @@ class QueueFlowService
                 'visit_group' => $filters['visit_group'],
                 'lab_filter' => $filters['lab_filter'],
                 'depcode' => $filters['depcode'],
+                'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
                 'include_outliers' => $filters['include_outliers'] ? 1 : 0,
                 'max_segment_minutes' => $filters['max_segment_minutes'],
                 'bucket_minutes' => $filters['bucket_minutes'],
@@ -392,6 +398,7 @@ class QueueFlowService
             'visit_group' => $filters['visit_group'],
             'lab_filter' => $filters['lab_filter'],
             'depcode' => $filters['depcode'],
+            'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
             'node_id' => $nodeId,
             'include_outliers' => $filters['include_outliers'] ? 1 : 0,
             'max_segment_minutes' => $filters['max_segment_minutes'],
@@ -920,6 +927,7 @@ SQL
             'over_120_pct' => $over120Pct,
             'excluded_outlier_segments' => (int) ($rawSummary['excluded_outlier_segments'] ?? 0),
             'excluded_outlier_visits' => (int) ($rawSummary['excluded_outlier_visits'] ?? 0),
+            'excluded_annual_blood_visits' => (int) ($rawSummary['excluded_annual_blood_visits'] ?? 0),
             'top_bottleneck' => [
                 'label' => '-',
                 'avg_min' => 0.0,
@@ -1679,6 +1687,11 @@ SQL
 
         // Filter visits.
         $filteredVisits = [];
+        $excludedAnnualBloodVisits = 0;
+        $annualBloodCodes = array_map(
+            static fn ($c): string => trim((string) $c),
+            (array) ($this->config['annual_blood_spclty_codes'] ?? ['31', '031'])
+        );
         foreach ($visits as $v) {
             $vn = (string) ($v['vn'] ?? '');
             $vstDate = (string) ($v['vstdate'] ?? '');
@@ -1714,6 +1727,12 @@ SQL
                 continue;
             }
             if ($filters['lab_filter'] === 'without_lab' && $hasLab) {
+                continue;
+            }
+            $spcltyCode = trim((string) ($v['spclty'] ?? ''));
+            $isAnnualBloodSpclty = $spcltyCode !== '' && in_array($spcltyCode, $annualBloodCodes, true);
+            if ($filters['exclude_annual_blood'] && $isAnnualBloodSpclty) {
+                $excludedAnnualBloodVisits++;
                 continue;
             }
             $mainDep = $this->padDepcode((string) ($v['main_dep'] ?? ''));
@@ -2345,6 +2364,7 @@ SQL
             'over_120_count' => $over120,
             'excluded_outlier_segments' => $excludedOutlierSegments,
             'excluded_outlier_visits' => $excludedOutlierVisits,
+            'excluded_annual_blood_visits' => $excludedAnnualBloodVisits,
         ];
 
         $stageSection = [];

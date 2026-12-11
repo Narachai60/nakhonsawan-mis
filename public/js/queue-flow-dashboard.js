@@ -195,6 +195,7 @@
         var visitGroupEl = document.getElementById('qfVisitGroup');
         var labFilterEl = document.getElementById('qfLabFilter');
         var depcodeEl = document.getElementById('qfDepcode');
+        var excludeAnnualBloodEl = document.getElementById('qfExcludeAnnualBlood');
         var outliersEl = document.getElementById('qfIncludeOutliers');
 
         return {
@@ -205,6 +206,7 @@
             visit_group: visitGroupEl ? visitGroupEl.value : 'all',
             lab_filter: labFilterEl ? labFilterEl.value : 'all',
             depcode: depcodeEl ? depcodeEl.value : 'all',
+            exclude_annual_blood: (!excludeAnnualBloodEl || excludeAnnualBloodEl.checked) ? '1' : '0',
             include_outliers: outliersEl && outliersEl.checked ? '1' : '0',
             bucket_minutes: String(state.bucketMinutes)
         };
@@ -344,6 +346,19 @@
 
         // Header metadata badges
         setElText('qfUpdatedAtText', filters.updated_at ? ('อัปเดตล่าสุด: ' + filters.updated_at) : 'อัปเดตล่าสุด: —');
+
+        var annualBloodBadge = document.getElementById('qfAnnualBloodBadge');
+        var excludeAnnualBlood = filters.exclude_annual_blood !== false;
+        if (annualBloodBadge) {
+            if (excludeAnnualBlood) {
+                var exAb = fmtInt(summary.excluded_annual_blood_visits || 0);
+                annualBloodBadge.innerHTML =
+                    '<i class="fas fa-vial"></i> ตัด 30 เจาะเลือด (spclty 31) ออก ' + escapeHtml(exAb) + ' visits';
+                annualBloodBadge.classList.remove('is-hidden');
+            } else {
+                annualBloodBadge.classList.add('is-hidden');
+            }
+        }
 
         var outlierBadge = document.getElementById('qfOutlierBadge');
         var includeOutliers = !!filters.include_outliers;
@@ -1349,6 +1364,7 @@
             day_type: mainFilters.day_type,
             visit_group: mainFilters.visit_group,
             lab_filter: mainFilters.lab_filter,
+            exclude_annual_blood: mainFilters.exclude_annual_blood,
             include_outliers: mainFilters.include_outliers,
             depcode: state.visits.depcode || 'all',
             search: state.visits.search || '',
@@ -1638,8 +1654,8 @@
             });
         });
 
-        // Main filter dropdowns & outlier switch
-        ['qfTimeWindow', 'qfDayType', 'qfVisitGroup', 'qfLabFilter', 'qfDepcode', 'qfIncludeOutliers'].forEach(function (id) {
+        // Main filter dropdowns & switches
+        ['qfTimeWindow', 'qfDayType', 'qfVisitGroup', 'qfLabFilter', 'qfDepcode', 'qfExcludeAnnualBlood', 'qfIncludeOutliers'].forEach(function (id) {
             var el = document.getElementById(id);
             if (!el) return;
             el.addEventListener('change', function () {

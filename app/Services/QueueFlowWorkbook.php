@@ -139,6 +139,16 @@ class QueueFlowWorkbook
                 : 'ตัดเคสผิดปกติออก (>12 ชม.)';
         }
 
+        $excludeAnnualBlood = array_key_exists('exclude_annual_blood', $filters)
+            ? (bool) $filters['exclude_annual_blood']
+            : true;
+        $excludedAnnualBloodCount = (int) ($summary['excluded_annual_blood_visits'] ?? 0);
+        $annualBloodText = $excludeAnnualBlood
+            ? ($excludedAnnualBloodCount > 0
+                ? "ไม่รวม 30 เจาะเลือด รพ.สต. (ตัดออก {$excludedAnnualBloodCount} Visit)"
+                : 'ไม่รวม 30 เจาะเลือด รพ.สต. (spclty 31)')
+            : 'รวม 30 เจาะเลือด รพ.สต.';
+
         $bucket = (int) ($filters['bucket_minutes'] ?? ($report['density']['bucket_minutes'] ?? 60));
         if ($bucket <= 0) {
             $bucket = 60;
@@ -149,7 +159,7 @@ class QueueFlowWorkbook
 
         return [
             "ช่วงวันที่ {$range} | กลุ่มผู้ป่วย: {$visitGroup} | ช่วงเวลา: {$timeWindow} | ประเภทวัน: {$dayType}",
-            "แลป: {$labFilter} | แผนก: {$depText} | ค่าผิดปกติ: {$outlierText} | ความละเอียด: ราย {$bucket} นาที",
+            "แลป: {$labFilter} | แผนก: {$depText} | {$annualBloodText} | ค่าผิดปกติ: {$outlierText} | ความละเอียด: ราย {$bucket} นาที",
             $updatedLine,
         ];
     }
@@ -256,6 +266,7 @@ class QueueFlowWorkbook
             ['label' => 'คอขวดอันดับ 1', 'value' => $bottleneckValue, 'unit' => '', 'format' => null, 'note' => $bottleneckNote, 'severity' => $bottleneckSeverity],
             ['label' => 'ช่วงเวลาหนาแน่นสูงสุด (Peak Slot)', 'value' => $peakValue, 'unit' => '', 'format' => null, 'note' => $peakNote, 'severity' => null],
             ['label' => 'เคสผิดปกติที่ตัดออก (>12 ชม.)', 'value' => $excludedSegments, 'unit' => 'ช่วง', 'format' => '#,##0', 'note' => "{$excludedVisits} Visit", 'severity' => null],
+            ['label' => 'เจาะเลือดประจำปี รพ.สต. ที่ตัดออก (30 เจาะเลือด / spclty 31)', 'value' => (int) ($summary['excluded_annual_blood_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
         ];
 
         $stageColumns = [

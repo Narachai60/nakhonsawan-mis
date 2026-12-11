@@ -125,6 +125,16 @@
             </div>
 
             <div class="qf-filter-bottom">
+                <label class="qf-switch-wrap" for="qfExcludeAnnualBlood" title="ตัดเคสเจาะเลือดประจำปี รพ.สต. โดยใช้ ovst.spclty = 31 (30 เจาะเลือด) ไม่เกี่ยวกับ depcode 030 (ER)">
+                    <input type="checkbox" id="qfExcludeAnnualBlood" class="qf-switch-input" checked>
+                    <span class="qf-switch-track"></span>
+                    <span>ไม่รวมเจาะเลือดประจำปี รพ.สต. (แผนก 30 เจาะเลือด)</span>
+                </label>
+
+                <span class="qf-chip qf-chip-outlier is-hidden" id="qfAnnualBloodBadge">
+                    <i class="fas fa-vial"></i> ตัด 30 เจาะเลือด ออก 0 visits
+                </span>
+
                 <label class="qf-switch-wrap" for="qfIncludeOutliers">
                     <input type="checkbox" id="qfIncludeOutliers" class="qf-switch-input">
                     <span class="qf-switch-track"></span>

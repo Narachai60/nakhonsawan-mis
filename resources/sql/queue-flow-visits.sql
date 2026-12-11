@@ -7,6 +7,7 @@ WITH params AS (
         CAST(:visit_group AS text) AS visit_group,
         CAST(:lab_filter AS text) AS lab_filter,
         CAST(:depcode AS text) AS depcode,
+        CAST(:exclude_annual_blood AS integer) AS exclude_annual_blood,
         CAST(:node_id AS text) AS node_id,
         CAST(:include_outliers AS integer) AS include_outliers,
         CAST(:max_segment_minutes AS numeric) AS max_segment_minutes,
@@ -50,7 +51,8 @@ base_visits AS MATERIALIZED (
             SELECT 1
             FROM lab_head lh
             WHERE lh.vn = o.vn
-        ) AS has_lab
+        ) AS has_lab,
+        (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty
     FROM ovst o
     CROSS JOIN params p
     WHERE o.vstdate::date BETWEEN p.start_date AND p.end_date
@@ -85,6 +87,10 @@ filtered_visits AS MATERIALIZED (
           p.lab_filter = 'all'
           OR (p.lab_filter = 'with_lab' AND v.has_lab)
           OR (p.lab_filter = 'without_lab' AND NOT v.has_lab)
+      )
+      AND (
+          p.exclude_annual_blood = 0
+          OR NOT v.is_annual_blood_spclty
       )
       AND (
           p.depcode = 'all'

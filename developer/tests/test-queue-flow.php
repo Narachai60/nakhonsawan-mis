@@ -125,7 +125,7 @@ check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $analyticsSql) === 0, 'queu
 check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $visitsSql) === 0, 'queue-flow-visits.sql is WIN874-safe (ASCII/Thai only)');
 
 $expectedAnalyticsParams = [
-    'bucket_minutes', 'day_type', 'depcode', 'end_date', 'include_outliers',
+    'bucket_minutes', 'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'include_outliers',
     'lab_filter', 'max_segment_minutes', 'start_date', 'time_window', 'visit_group',
 ];
 check(
@@ -134,7 +134,7 @@ check(
 );
 
 $expectedVisitsParams = [
-    'day_type', 'depcode', 'end_date', 'include_outliers', 'lab_filter',
+    'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'include_outliers', 'lab_filter',
     'limit', 'max_segment_minutes', 'min_wait', 'node_id', 'offset',
     'search', 'sort', 'start_date', 'time_window', 'visit_group',
 ];
@@ -553,5 +553,28 @@ foreach (['css/queue-flow.css', 'js/queue-flow-mindmap.js', 'js/queue-flow-dashb
 check(str_contains($dashboardJs, 'function escapeHtml'), 'queue-flow-dashboard.js defines escapeHtml');
 check(str_contains($mindmapJs, 'function escapeHtml'), 'queue-flow-mindmap.js defines escapeHtml');
 check(str_contains($dashboardJs, "refresh"), 'queue-flow-dashboard.js supports refresh cache bypass');
+
+// 7. Annual PCU blood draw exclusion (ovst.spclty = '31' = "30 เจาะเลือด"; must NOT touch spclty '30' or depcode '030' ER)
+$spcltyVisits = [
+    ['vn' => 'AB01', 'hn' => 'H1', 'vstdate' => '2026-12-08', 'vsttime' => '08:00:00', 'main_dep' => '053', 'spclty' => '31'],
+    ['vn' => 'AB02', 'hn' => 'H2', 'vstdate' => '2026-12-08', 'vsttime' => '08:10:00', 'main_dep' => '041', 'spclty' => '30'],
+    ['vn' => 'AB03', 'hn' => 'H3', 'vstdate' => '2026-12-08', 'vsttime' => '08:20:00', 'main_dep' => '030', 'spclty' => '01'],
+];
+$spcltyEvents = [
+    ['vn' => 'AB01', 'depcode' => '053', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 08:05:00', 'service_end_datetime' => '2026-12-08 08:07:00', 'service_time_second' => 120],
+    ['vn' => 'AB02', 'depcode' => '041', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-08 08:15:00', 'service_end_datetime' => '2026-12-08 08:20:00', 'service_time_second' => 300],
+    ['vn' => 'AB03', 'depcode' => '030', 'ovst_service_time_type_code' => 'OPD-ER', 'service_begin_datetime' => '2026-12-08 08:22:00', 'service_end_datetime' => '2026-12-08 08:30:00', 'service_time_second' => 480],
+];
+$repExcluded = $service->analyzeRawData($spcltyVisits, $spcltyEvents, [], [], [
+    'start_date' => '2026-12-08', 'end_date' => '2026-12-08', 'exclude_annual_blood' => '1',
+]);
+check((int) $repExcluded['summary']['visit_count'] === 2, 'exclude_annual_blood=1 keeps spclty 30 & depcode 030 ER, excludes spclty 31');
+check((int) $repExcluded['summary']['excluded_annual_blood_visits'] === 1, 'excluded_annual_blood_visits = 1');
+
+$repIncluded = $service->analyzeRawData($spcltyVisits, $spcltyEvents, [], [], [
+    'start_date' => '2026-12-08', 'end_date' => '2026-12-08', 'exclude_annual_blood' => '0',
+]);
+check((int) $repIncluded['summary']['visit_count'] === 3, 'exclude_annual_blood=0 includes spclty 31');
+check((int) $repIncluded['summary']['excluded_annual_blood_visits'] === 0, 'excluded_annual_blood_visits = 0 when toggle off');
 
 echo "PASS: All {$assertions} Queue-Flow unit, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";

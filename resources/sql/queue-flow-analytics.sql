@@ -7,6 +7,7 @@ WITH params AS (
         CAST(:visit_group AS text) AS visit_group,
         CAST(:lab_filter AS text) AS lab_filter,
         CAST(:depcode AS text) AS depcode,
+        CAST(:exclude_annual_blood AS integer) AS exclude_annual_blood,
         CAST(:include_outliers AS integer) AS include_outliers,
         CAST(:max_segment_minutes AS numeric) AS max_segment_minutes,
         CAST(:bucket_minutes AS integer) AS bucket_minutes
@@ -45,7 +46,8 @@ base_visits AS MATERIALIZED (
             SELECT 1
             FROM lab_head lh
             WHERE lh.vn = o.vn
-        ) AS has_lab
+        ) AS has_lab,
+        (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty
     FROM ovst o
     CROSS JOIN params p
     WHERE o.vstdate::date BETWEEN p.start_date AND p.end_date
@@ -75,6 +77,10 @@ filtered_visits AS MATERIALIZED (
           p.lab_filter = 'all'
           OR (p.lab_filter = 'with_lab' AND v.has_lab)
           OR (p.lab_filter = 'without_lab' AND NOT v.has_lab)
+      )
+      AND (
+          p.exclude_annual_blood = 0
+          OR NOT v.is_annual_blood_spclty
       )
       AND (
           p.depcode = 'all'
@@ -564,7 +570,34 @@ summary_out AS (
             'within_120_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min <= 120),
             'over_120_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min > 120),
             'excluded_outlier_segments', (SELECT count(*) FROM cleaned_events ce WHERE ce.is_outlier_segment),
-            'excluded_outlier_visits', count(DISTINCT vm.vn) FILTER (WHERE vm.is_outlier_visit)
+            'excluded_outlier_visits', count(DISTINCT vm.vn) FILTER (WHERE vm.is_outlier_visit),
+            'excluded_annual_blood_visits', (
+                SELECT CASE WHEN p.exclude_annual_blood = 1 THEN count(DISTINCT bv.vn) ELSE 0 END
+                FROM base_visits bv
+                CROSS JOIN params p
+                WHERE bv.open_ts IS NOT NULL
+                  AND bv.is_annual_blood_spclty
+                  AND (
+                      p.time_window = 'all'
+                      OR (p.time_window = 'office' AND bv.open_time BETWEEN time '08:30:00' AND time '16:30:00')
+                      OR (p.time_window = 'after_hours' AND (bv.open_time < time '08:30:00' OR bv.open_time > time '16:30:00'))
+                  )
+                  AND (
+                      p.day_type = 'all'
+                      OR (p.day_type = 'workday' AND NOT bv.is_holiday)
+                      OR (p.day_type = 'holiday' AND bv.is_holiday)
+                  )
+                  AND (
+                      p.visit_group = 'all'
+                      OR (p.visit_group = 'appointed' AND bv.is_appointed)
+                      OR (p.visit_group = 'walk_in' AND NOT bv.is_appointed)
+                  )
+                  AND (
+                      p.lab_filter = 'all'
+                      OR (p.lab_filter = 'with_lab' AND bv.has_lab)
+                      OR (p.lab_filter = 'without_lab' AND NOT bv.has_lab)
+                  )
+            )
         ) AS payload
     FROM visit_metrics vm
 ),
