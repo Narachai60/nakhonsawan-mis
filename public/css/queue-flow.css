@@ -3071,3 +3071,125 @@
 .qf-mm-edge-path.is-subbranch {
     opacity: 0.72;
 }
+
+.qf-mm-edge-pill.is-parallel {
+    background: #f5f3ff;
+    border-color: #c4b5fd;
+    color: #5b21b6;
+}
+
+/* ===== Executive Summary & Data Reliability Notes Card ===== */
+.qf-reliability-card {
+    border: 1px solid #dbeafe;
+    background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.qf-rel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.qf-rel-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.qf-rel-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+}
+
+.qf-rel-mode-badge.is-high {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #a7f3d0;
+}
+
+.qf-rel-mode-badge.is-warn {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #fde68a;
+}
+
+.qf-rel-mode-badge.is-raw {
+    background: #fef2f2;
+    color: #b91c1c;
+    border-color: #fecaca;
+}
+
+.qf-rel-body.is-collapsed {
+    display: none;
+}
+
+.qf-rel-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+.qf-rel-col {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px 16px;
+}
+
+.qf-rel-col-title {
+    margin: 0 0 10px 0;
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #0f2a5f;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.qf-rel-list,
+.qf-rel-notes {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #334155;
+}
+
+.qf-rel-notes li strong,
+.qf-rel-list li strong {
+    color: #0f172a;
+}
+
+.qf-rel-tag {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 5px;
+    margin-right: 4px;
+    vertical-align: middle;
+}
+
+.qf-rel-tag.is-ok { background: #dcfce7; color: #166534; }
+.qf-rel-tag.is-warn { background: #fef3c7; color: #92400e; }
+.qf-rel-tag.is-info { background: #e0f2fe; color: #075985; }
+
+@media (max-width: 960px) {
+    .qf-rel-grid {
+        grid-template-columns: 1fr;
+    }
+}

@@ -1131,7 +1131,13 @@
                     pill.style.top = gObj.midY.toFixed(1) + 'px';
 
                     var waitVal = self._getEdgeMetricVal(edgeObj);
-                    var waitStr = waitVal !== null ? ('รอ ' + fmtNum(waitVal, 1) + ' น.') : (edgeObj.label || 'เชื่อมต่อ');
+                    var isParallel = waitVal !== null && waitVal < 0;
+                    if (isParallel) {
+                        pill.classList.add('is-parallel');
+                    }
+                    var waitStr = isParallel
+                        ? 'ทำคู่ขนาน'
+                        : (waitVal !== null ? ('รอ ' + fmtNum(waitVal, 1) + ' น.') : (edgeObj.label || 'เชื่อมต่อ'));
                     pill.innerHTML =
                         '<span class="qf-mm-pill-main">' + escapeHtml(waitStr) + '</span>' +
                         (edgeObj.transition_count > 0
@@ -1725,12 +1731,18 @@
         var toN = this._findRenderedNode(edge.to) || this.nodeMap[edge.to];
         var title = (fromN ? fromN.label : edge.from) + ' → ' + (toN ? toN.label : edge.to);
 
+        var avgVal = toNum(edge.avg_wait_min);
+        var parallelNote = (avgVal !== null && avgVal < 0)
+            ? '<div class="qf-tt-row"><span>หมายเหตุ</span><strong>ทำคู่ขนาน/เวลาซ้อนทับกัน (เฉลี่ย ' + escapeHtml(fmtNum(avgVal, 1)) + ' น.)</strong></div>'
+            : '';
+
         this.tooltipEl.innerHTML =
             '<div class="qf-tt-title">' + escapeHtml(title) + '</div>' +
             '<div class="qf-tt-row"><span>จำนวนผ่านเส้นทาง</span><strong>' + escapeHtml(fmtInt(edge.transition_count)) + ' คน (' + escapeHtml(fmtNum(edge.share_pct, 1)) + '%)</strong></div>' +
             '<div class="qf-tt-row"><span>รอเฉลี่ย (Mean)</span><strong>' + escapeHtml(fmtNum(edge.avg_wait_min, 1)) + ' นาที</strong></div>' +
             '<div class="qf-tt-row"><span>มัธยฐาน (Median)</span><strong>' + escapeHtml(fmtNum(edge.median_wait_min, 1)) + ' นาที</strong></div>' +
             '<div class="qf-tt-row"><span>P90</span><strong>' + escapeHtml(fmtNum(edge.p90_wait_min, 1)) + ' นาที</strong></div>' +
+            parallelNote +
             '<div class="qf-tt-row"><span>ระดับคอขวด</span><strong>' + escapeHtml(severityLabelTh(edge.severity)) + '</strong></div>';
 
         this.tooltipEl.classList.add('is-show');

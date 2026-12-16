@@ -408,6 +408,7 @@
         renderDeptJourneyChart(data.departments || []);
         renderCohortMatrix(data.cohort_matrix || []);
         renderDataQuality(data.data_quality || {});
+        renderReliabilitySummary(data, collectMainFilters());
         renderTimePeriods(data.time_periods || []);
         renderTrendChart(data.trends || {});
         renderHeatmap(data.density || {});
@@ -1322,6 +1323,181 @@
                 '<span>ฐานประเมิน: <strong>' + escapeHtml(fmtInt(total)) + '</strong> Visit</span>' +
                 '<span>เส้นแนวตั้ง = เกณฑ์ สธ. 80%</span>' +
             '</div>';
+    }
+
+    function renderReliabilitySummary(data, filters) {
+        var badgeEl = document.getElementById('qfRelModeBadge');
+        var summaryEl = document.getElementById('qfRelSummaryList');
+        var notesEl = document.getElementById('qfRelNotesList');
+        if (!summaryEl || !notesEl) return;
+
+        var s = (data && data.summary) || {};
+        var dq = (data && data.data_quality) || {};
+        var recon = s.reconciliation || {};
+        var bottlenecks = Array.isArray(data && data.bottlenecks) ? data.bottlenecks : [];
+        var cohorts = Array.isArray(data && data.cohort_matrix) ? data.cohort_matrix : [];
+        var mmNodes = (data && data.mindmap && Array.isArray(data.mindmap.nodes)) ? data.mindmap.nodes : [];
+        var f = filters || {};
+
+        var isStandard = f.exclude_one_stop === '1' &&
+            f.exclude_annual_blood === '1' &&
+            f.exclude_abnormal === '1' &&
+            f.exclude_lunch_break === '1' &&
+            f.exclude_retroactive === '1' &&
+            f.include_outliers === '0';
+        var isRawAll = f.exclude_one_stop === '0' &&
+            f.exclude_annual_blood === '0' &&
+            f.exclude_abnormal === '0' &&
+            f.exclude_lunch_break === '0' &&
+            f.exclude_retroactive === '0' &&
+            f.include_outliers === '1';
+
+        var dqPct = toNum(dq.overall_pct);
+        if (badgeEl) {
+            badgeEl.classList.remove('is-high', 'is-warn', 'is-raw');
+            if (isStandard) {
+                badgeEl.classList.add('is-high');
+                badgeEl.innerHTML = '<i class="fas fa-check-circle"></i> โหมดกรองมาตรฐาน OPD • น่าเชื่อถือสูง' +
+                    (dqPct !== null ? (' (ความครบถ้วนเวลา ' + fmtPct(dqPct) + ')') : '');
+            } else if (isRawAll) {
+                badgeEl.classList.add('is-raw');
+                badgeEl.innerHTML = '<i class="fas fa-exclamation-triangle"></i> โหมดยอดดิบ 100% ovst • ใช้เช็กยอด Visit (ไม่เหมาะรายงานเวลารอ)';
+            } else {
+                badgeEl.classList.add('is-warn');
+                badgeEl.innerHTML = '<i class="fas fa-sliders-h"></i> โหมดกรองกำหนดเอง • ตรวจสอบตัวกรองที่ปิดไว้ก่อนใช้อ้างอิง';
+            }
+        }
+
+        // ---- Column 1: Executive Summary ----
+        var targetMin = toNum(s.target_total_min) || 120;
+        var visits = toNum(s.visit_count) || 0;
+        var rawVisits = toNum(recon.raw_total_visits) || visits;
+        var avgTot = toNum(s.avg_total_min);
+        var medTot = toNum(s.median_total_min);
+        var p90Tot = toNum(s.p90_total_min);
+        var passPct = toNum(s.within_120_pct);
+
+        var summaryItems = [];
+        if (visits === 0) {
+            summaryItems.push('ไม่พบข้อมูลผู้ป่วยตามเงื่อนไขที่เลือก ลองขยายช่วงวันที่หรือสลับตัวกรองด้านบน');
+        } else {
+            var passTag = (passPct !== null && passPct >= 80)
+                ? '<span class="qf-rel-tag is-ok">ผ่านเกณฑ์ดี</span>'
+                : '<span class="qf-rel-tag is-warn">ต้องเร่งปรับปรุง</span>';
+            summaryItems.push(
+                passTag + 'ผ่านเป้าหมาย ≤ ' + escapeHtml(String(targetMin)) + ' นาที จำนวน <strong>' +
+                escapeHtml(passPct !== null ? fmtPct(passPct) : '—') + '</strong> (' +
+                escapeHtml(fmtInt(s.within_120_count)) + ' จาก ' + escapeHtml(fmtInt(s.valid_timed_visits || visits)) +
+                ' รายที่คำนวณเวลาได้) • เฉลี่ย <strong>' + escapeHtml(fmtNum(avgTot, 1)) +
+                ' น.</strong> / มัธยฐาน <strong>' + escapeHtml(fmtNum(medTot, 1)) +
+                ' น.</strong> / P90 <strong>' + escapeHtml(fmtNum(p90Tot, 1)) + ' น.</strong>'
+            );
+
+            if (avgTot !== null && medTot !== null && (avgTot - medTot) >= 15) {
+                summaryItems.push(
+                    '<span class="qf-rel-tag is-info">ค่ากระจายตัว</span>ค่าเฉลี่ยสูงกว่ามัธยฐาน <strong>' +
+                    escapeHtml(fmtNum(avgTot - medTot, 1)) + ' น.</strong> แสดงว่ามีผู้ป่วยบางกลุ่มรอนานมากดึงค่าเฉลี่ยขึ้น แนะนำดูค่า <strong>มัธยฐาน (Median)</strong> ควบคู่ด้วย'
+                );
+            }
+
+            if (bottlenecks.length > 0) {
+                var topBn = bottlenecks[0];
+                summaryItems.push(
+                    '<span class="qf-rel-tag is-warn">คอขวดอันดับ 1</span><strong>' +
+                    escapeHtml(topBn.label || topBn.stage || '—') + '</strong> รอเฉลี่ย <strong>' +
+                    escapeHtml(fmtNum(topBn.avg_min, 1)) + ' น.</strong> (P90: ' +
+                    escapeHtml(fmtNum(topBn.p90_min, 1)) + ' น.) • ช่วงพีคทั้งโรงพยาบาลเวลา <strong>' +
+                    escapeHtml((s.peak_slot && s.peak_slot.slot) || '—') + '</strong>'
+                );
+            }
+
+            // Compare No-Lab vs With-Lab from cohort_matrix if available
+            var noLabSum = 0, noLabCnt = 0, labSum = 0, labCnt = 0;
+            for (var c = 0; c < cohorts.length; c++) {
+                var co = cohorts[c] || {};
+                var cv = toNum(co.valid_visits) || 0;
+                var ca = toNum(co.avg_total_min);
+                if (cv > 0 && ca !== null) {
+                    if (String(co.key || '').indexOf('no_lab') !== -1) {
+                        noLabSum += ca * cv; noLabCnt += cv;
+                    } else if (String(co.key || '').indexOf('with_lab') !== -1) {
+                        labSum += ca * cv; labCnt += cv;
+                    }
+                }
+            }
+            if (noLabCnt > 0 && labCnt > 0) {
+                var avgNoLab = noLabSum / noLabCnt;
+                var avgWithLab = labSum / labCnt;
+                summaryItems.push(
+                    '<span class="qf-rel-tag is-info">ผลกระทบ Lab/X-Ray</span>กลุ่มไม่มีแลปเฉลี่ย <strong>' +
+                    escapeHtml(fmtNum(avgNoLab, 1)) + ' น.</strong> (' + escapeHtml(fmtInt(noLabCnt)) +
+                    ' ราย) เทียบกับกลุ่มมี Lab/X-Ray เฉลี่ย <strong>' + escapeHtml(fmtNum(avgWithLab, 1)) +
+                    ' น.</strong> (' + escapeHtml(fmtInt(labCnt)) + ' ราย, ต่างกัน +' +
+                    escapeHtml(fmtNum(Math.max(0, avgWithLab - avgNoLab), 1)) + ' น.)'
+                );
+            }
+
+            var diffRecon = Math.max(0, rawVisits - visits);
+            summaryItems.push(
+                '<span class="qf-rel-tag is-ok">กระทบยอด Visit</span>ยอดดิบ <code>ovst</code> <strong>' +
+                escapeHtml(fmtInt(rawVisits)) + ' ราย</strong> → นำมาวิเคราะห์ <strong>' +
+                escapeHtml(fmtInt(visits)) + ' ราย</strong>' +
+                (diffRecon > 0
+                    ? (' (คัดออกตามตัวกรองที่เปิดไว้ ' + escapeHtml(fmtInt(diffRecon)) + ' ราย — ดูรายละเอียดที่แถบสรุปยอดด้านบน หรือกด "ดูยอดดิบทั้งหมด" เพื่อตรวจสอบ)')
+                    : ' (แสดงครบ 100% ของยอดดิบ ไม่มีการคัดออก)')
+            );
+        }
+
+        summaryEl.innerHTML = summaryItems.map(function (t) { return '<li>' + t + '</li>'; }).join('');
+
+        // ---- Column 2: Data Reliability Notes (Why data looks this way) ----
+        var hasPostDoctorData = false;
+        var doctorScreenSub = null;
+        for (var ni = 0; ni < mmNodes.length; ni++) {
+            var nd = mmNodes[ni] || {};
+            if (nd.id === 'post_doctor' && (toNum(nd.visit_count) || 0) > 0) {
+                hasPostDoctorData = true;
+            }
+            if (nd.id === 'doctor' && Array.isArray(nd.sub_items)) {
+                for (var si = 0; si < nd.sub_items.length; si++) {
+                    if (String(nd.sub_items[si].type_code || '').toUpperCase() === 'OPD-SCREEN') {
+                        doctorScreenSub = nd.sub_items[si];
+                    }
+                }
+            }
+        }
+
+        var notes = [];
+        if (!isStandard) {
+            notes.push(
+                '<strong>กำลังปิดตัวกรองบางข้อ:</strong> ตัวเลขเวลารอคอยอาจสูงหรือต่ำกว่าความจริงเนื่องจากมีเคส One-Stop / Admit / ER / ติดพักเที่ยง หรือการบันทึกย้อนหลังปนอยู่ — หากต้องการนำไปรายงานผล สธ. แนะนำกดปุ่ม <strong>"กรองมาตรฐาน OPD (แนะนำ)"</strong> ด้านบน'
+            );
+        }
+        notes.push(
+            '<strong>เวลาให้บริการจริง (Service Time) เชื่อถือได้สูง:</strong> คำนวณจาก <code>service_time_second</code> ใน <code>ovst_service_time</code> เพื่อป้องกันปัญหาเจ้าหน้าที่เปิดหน้าจอค้างไว้ทั้งวันแล้วทำให้เวลาบวม'
+        );
+        notes.push(
+            '<strong>เปิด Visit ล่วงหน้า / เช้ามืด (&lt;08:00 น.):</strong> หากคนไข้มาเปิด Visit หรือเจาะเลือดก่อนคลินิกเปิด เวลาที่รอคลินิกเปิดจะถูกนับรวมในช่วง <em>เปิด Visit → ซักประวัติ</em> สามารถใช้ตัวกรอง <strong>ช่วงเวลา "08:00–16:00"</strong> หรือแยกดู <strong>"ไม่มีแลป"</strong> เพื่อเปรียบเทียบได้โดยไม่เสียข้อมูล'
+        );
+        notes.push(
+            '<strong>จุดหลังพบแพทย์ (008):</strong> ' +
+            (hasPostDoctorData
+                ? 'พบข้อมูลลงเวลาจุดหลังพบแพทย์ในช่วงวันที่เลือก'
+                : 'ในช่วงวันที่เลือก <strong>ไม่มีการลงเวลาจุด 008 ใน HOSxP (0 ราย)</strong> เวลารอหลังพบแพทย์จึงถูกรวมอยู่ในช่วง <em>ห้องตรวจ → การเงิน / ห้องยา</em> แทน')
+        );
+        notes.push(
+            '<strong>ห้องยา (010) และห้องการเงิน (007):</strong> ระบบอิงเวลาจาก <code>ovst_service_time</code> หากเจ้าหน้าที่กดปิดบิลสิทธิบัตรทอง/ข้าราชการ หรือกดยืนยันจ่ายยาช้ากว่าเวลาที่คนไข้รับยาจริงภายใน 10–30 นาที จะทำให้เวลารวมสูงขึ้นเล็กน้อย (เคสที่กดย้อนหลังเกินเกณฑ์จะถูกตัดเมื่อเปิดสวิตช์ <em>ตัดบันทึกย้อนหลัง</em>)'
+        );
+        if (doctorScreenSub && (toNum(doctorScreenSub.visit_count) || 0) > 0) {
+            notes.push(
+                '<strong>ห้องตรวจ (009) พบ "เปิดหน้าซักประวัติในห้องตรวจ" (' + escapeHtml(fmtInt(doctorScreenSub.visit_count)) + ' ราย):</strong> เกิดจากเครื่องคอมพิวเตอร์ในห้องตรวจแพทย์เปิดหน้าจอซักประวัติเพื่อแก้ไขข้อมูล (ไม่ใช่พยาบาลมาใช้ห้องตรวจ) ระบบแยกแสดงให้ตรวจสอบได้และไม่นำไปปนกับเวลาซักประวัติของพยาบาล'
+            );
+        }
+        notes.push(
+            '<strong>เส้นเชื่อม Lab ที่แสดงว่า "ทำคู่ขนาน":</strong> หมายถึงมีการสั่งหรือรับสิ่งส่งตรวจทางห้องปฏิบัติการคู่ขนานก่อนที่ขั้นตอนก่อนหน้าจะกดเสร็จสิ้น (เวลาซ้อนทับกัน ไม่ใช่เวลารอติดลบ)'
+        );
+
+        notesEl.innerHTML = notes.map(function (t) { return '<li>' + t + '</li>'; }).join('');
     }
 
     function renderTimePeriods(periods) {
@@ -2240,6 +2416,25 @@
                     resBtns[k].classList.toggle('is-active', resBtns[k] === this);
                 }
                 loadAllData(false);
+            });
+        }
+
+        // Reliability Summary collapse/expand toggle
+        var toggleRelBtn = document.getElementById('qfToggleRelBodyBtn');
+        if (toggleRelBtn) {
+            toggleRelBtn.addEventListener('click', function () {
+                var body = document.getElementById('qfReliabilityBody');
+                if (!body) return;
+                var collapsed = body.classList.toggle('is-collapsed');
+                this.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+                var icon = this.querySelector('i');
+                var lbl = this.querySelector('span');
+                if (icon) {
+                    icon.className = collapsed ? 'fas fa-chevron-down' : 'fas fa-chevron-up';
+                }
+                if (lbl) {
+                    lbl.textContent = collapsed ? 'แสดงรายละเอียด' : 'ซ่อนรายละเอียด';
+                }
             });
         }
 
