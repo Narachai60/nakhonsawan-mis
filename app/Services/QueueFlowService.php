@@ -120,19 +120,11 @@ class QueueFlowService
      */
     private const CANONICAL_NODES = [
         'open_visit' => [
-            'code' => 'OVST',
-            'label' => 'เปิด Visit (ovst)',
-            'sublabel' => 'จุดเริ่มต้นผู้ป่วยนอก',
+            'code' => '006',
+            'label' => 'เปิด Visit / ห้องเวชระเบียน',
+            'sublabel' => 'จุดเริ่มต้นผู้ป่วยนอก (ovst / 006)',
             'lane' => 'root',
             'order' => 0,
-            'depcodes' => [],
-        ],
-        'new_visit' => [
-            'code' => '006',
-            'label' => 'ทำบัตร / ลงทะเบียนใหม่',
-            'sublabel' => 'OPD-NEW-VISIT',
-            'lane' => 'opd_spine',
-            'order' => 1,
             'depcodes' => ['006'],
         ],
         'screen' => [
@@ -140,8 +132,8 @@ class QueueFlowService
             'label' => 'ซักประวัติ / คัดกรอง',
             'sublabel' => 'OPD-SCREEN',
             'lane' => 'opd_spine',
-            'order' => 2,
-            'depcodes' => ['031', '024', '026', '027', '038', '041', '042', '006', '040', '043'],
+            'order' => 1,
+            'depcodes' => ['031', '024', '026', '027', '038', '041', '042', '040', '043'],
         ],
         'lab' => [
             'code' => 'LAB',
@@ -940,8 +932,8 @@ SQL
             return 'one_stop_' . ($dep !== '' ? $dep : 'other');
         }
 
-        if ($tc === 'OPD-NEW-VISIT') {
-            return 'new_visit';
+        if ($tc === 'OPD-NEW-VISIT' || $dep === '006') {
+            return 'open_visit';
         }
         if (in_array($tc, ['OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE'], true) || in_array($dep, ['010', '034'], true)) {
             return 'pharmacy';
@@ -955,7 +947,7 @@ SQL
         if (in_array($dep, ['001', '017'], true)) {
             return 'lab';
         }
-        if (in_array($dep, ['031', '024', '026', '027', '038', '041', '042', '006', '040', '043'], true)) {
+        if (in_array($dep, ['031', '024', '026', '027', '038', '041', '042', '040', '043'], true)) {
             return 'screen';
         }
         if ($dep === '009') {
@@ -1456,18 +1448,18 @@ SQL
             if ($nodeId === 'open_visit') {
                 $visitCount = $totalVisits;
                 $sharePct = $totalVisits > 0 ? 100.0 : 0.0;
-                $avgService = 0.0;
-                $medService = 0.0;
-                $p90Service = 0.0;
-                $avgWaitIn = 0.0;
-                $medWaitIn = 0.0;
-                $p90WaitIn = 0.0;
+                $avgService = round((float) ($rn['avg_service_min'] ?? 0), 2);
+                $medService = round((float) ($rn['median_service_min'] ?? 0), 2);
+                $p90Service = round((float) ($rn['p90_service_min'] ?? 0), 2);
+                $avgWaitIn = round((float) ($rn['avg_wait_in_min'] ?? 0), 2);
+                $medWaitIn = round((float) ($rn['median_wait_in_min'] ?? 0), 2);
+                $p90WaitIn = round((float) ($rn['p90_wait_in_min'] ?? 0), 2);
                 $avgTotalVisit = (float) ($summary['avg_total_min'] ?? 0);
                 $peakSlot = (string) ($summary['peak_slot']['slot'] ?? '-');
                 $severity = $totalVisits > 0
                     ? $this->classifySeverity($avgTotalVisit, 'total_visit')
                     : 'ok';
-                $subItems = [];
+                $subItems = $subItemsByNode['open_visit'] ?? [];
             } elseif ($nodeId === 'lab') {
                 $labVisits = max((int) ($labDetail['visit_count'] ?? 0), (int) ($rn['visit_count'] ?? 0));
                 $visitCount = $labVisits;

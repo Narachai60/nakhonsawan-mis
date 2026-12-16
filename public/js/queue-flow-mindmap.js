@@ -709,7 +709,7 @@
             if (hasFin && !hasRx) {
                 expandParents.push(financeNode);
             }
-            var subH = 74;
+            var subH = 86;
             var subGapY = 10;
             var subOffsetX = 16;
             var subW = TREE_NODE_W - subOffsetX;
@@ -736,8 +736,12 @@
                     var subSev = subWait === null ? 'neutral' : (subWait <= waitOk ? 'ok' : (subWait <= waitWarn ? 'warn' : 'critical'));
 
                     var subTitle = sub.name || sub.type_label || sub.depcode || 'จุดย่อย';
+                    var subTypeLabel = sub.type_label || '';
                     if (pNode.id === 'pharmacy' && sub.type_label) {
                         subTitle = sub.type_label;
+                        subTypeLabel = '';
+                    } else if (pNode.id === 'doctor' && String(sub.type_code || '').toUpperCase() === 'OPD-SCREEN') {
+                        subTypeLabel = 'เปิดหน้าซักประวัติในห้องตรวจ';
                     }
 
                     this.positions[subId] = { x: sx, y: sy, w: subW, h: subH };
@@ -748,7 +752,7 @@
                         lane: 'subitem',
                         code: sub.depcode || '',
                         label: subTitle,
-                        sublabel: sub.type_label || '',
+                        sublabel: subTypeLabel,
                         visit_count: toNum(sub.visit_count) || 0,
                         share_pct: pNode.visit_count > 0 ? Math.round(((toNum(sub.visit_count) || 0) * 1000) / pNode.visit_count) / 10 : 0,
                         avg_service_min: toNum(sub.avg_service_min),
@@ -1255,11 +1259,15 @@
                 '</div>';
         } else if (kind === 'subitem') {
             var waitCls = node.severity === 'critical' ? 'is-crit' : (node.severity === 'warn' ? 'is-warn' : 'is-ok');
+            var typeTagHtml = (node.sublabel && node.sublabel !== node.label)
+                ? '<div class="qf-mm-sub-type" title="' + escapeHtml(node.sublabel) + '">' + escapeHtml(node.sublabel) + '</div>'
+                : '';
             card.innerHTML =
                 '<div class="qf-mm-sub-head">' +
                     '<div class="qf-mm-sub-title" title="' + escapeHtml(node.label) + '">' + escapeHtml(node.label) + '</div>' +
                     '<span class="qf-mm-sub-cnt">' + escapeHtml(fmtInt(node.visit_count)) + ' ราย</span>' +
                 '</div>' +
+                typeTagHtml +
                 '<div class="qf-mm-sub-metrics">' +
                     '<span class="qf-mm-sub-wait ' + waitCls + '">รอ ' + escapeHtml(fmtNum(waitVal, 1)) + ' น.</span>' +
                     '<span class="qf-mm-sub-svc">บริการ <strong>' + escapeHtml(fmtNum(svcVal, 1)) + ' น.</strong></span>' +

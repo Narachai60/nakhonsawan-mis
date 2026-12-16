@@ -354,12 +354,12 @@ sequenced_events AS MATERIALIZED (
                      AND e.depcode NOT IN ('006','031','024','026','027','038','041','042','040','043','001','017','009','008','007','039','010','034','046')
                  )
                 THEN 'one_stop_' || COALESCE(NULLIF(e.depcode, ''), 'other')
-            WHEN e.type_code = 'OPD-NEW-VISIT' THEN 'new_visit'
+            WHEN e.type_code = 'OPD-NEW-VISIT' OR e.depcode = '006' THEN 'open_visit'
             WHEN e.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR e.depcode IN ('010', '034') THEN 'pharmacy'
             WHEN e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039') THEN 'finance'
             WHEN e.depcode IN ('008', '046') THEN 'post_doctor'
             WHEN e.depcode IN ('001', '017') THEN 'lab'
-            WHEN e.depcode IN ('031', '024', '026', '027', '038', '041', '042', '006', '040', '043') THEN 'screen'
+            WHEN e.depcode IN ('031', '024', '026', '027', '038', '041', '042', '040', '043') THEN 'screen'
             WHEN e.depcode = '009' THEN 'doctor'
             WHEN e.type_code = 'OPD-SCREEN' THEN 'screen'
             WHEN e.type_code = 'OPD-DOCTOR' THEN 'doctor'
@@ -448,7 +448,8 @@ visit_paths AS (
             min(begin_ts) AS first_ts,
             min(step_no) AS first_step,
             CASE node_id
-                WHEN 'new_visit' THEN 'ทำบัตร'
+                WHEN 'open_visit' THEN 'เวชระเบียน'
+                WHEN 'new_visit' THEN 'เวชระเบียน'
                 WHEN 'screen' THEN 'ซักประวัติ'
                 WHEN 'lab' THEN 'แลป'
                 WHEN 'doctor' THEN 'พบแพทย์'
@@ -482,8 +483,8 @@ visit_event_agg AS (
         ce.vn,
         count(*) AS step_count,
         max(ce.effective_end_ts) AS last_event_end_ts,
-        min(ce.begin_ts) FILTER (WHERE ce.type_code = 'OPD-SCREEN' OR ce.depcode = '031') AS first_screen_begin_ts,
-        sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-SCREEN' OR ce.depcode = '031') AS service_screen_min,
+        min(ce.begin_ts) FILTER (WHERE ce.node_id = 'screen') AS first_screen_begin_ts,
+        sum(ce.service_min) FILTER (WHERE ce.node_id = 'screen') AS service_screen_min,
         min(ce.begin_ts) FILTER (WHERE ce.type_code = 'OPD-DOCTOR' OR ce.depcode = '009') AS first_doctor_begin_ts,
         sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-DOCTOR' OR ce.depcode = '009') AS service_doctor_min,
         sum(COALESCE(ce.wait_before_min, 0) + COALESCE(ce.service_min, 0)) FILTER (WHERE ce.depcode IN ('008', '046')) AS post_doctor_min,
@@ -499,7 +500,7 @@ screen_before_doctor AS (
     FROM cleaned_events ce
     JOIN visit_event_agg vea ON vea.vn = ce.vn
     WHERE vea.first_doctor_begin_ts IS NOT NULL
-      AND (ce.type_code = 'OPD-SCREEN' OR ce.depcode = '031')
+      AND ce.node_id = 'screen'
       AND ce.effective_end_ts <= vea.first_doctor_begin_ts
     GROUP BY ce.vn
 ),

@@ -246,7 +246,8 @@ check($service->resolveDepartmentGroup('039') === 'finance', '039 => finance');
 check($service->resolveDepartmentGroup('001') === 'ancillary', '001 => ancillary');
 check($service->resolveDepartmentGroup('017') === 'ancillary', '017 => ancillary');
 
-check($service->resolveNodeId('006', 'OPD-NEW-VISIT') === 'new_visit', '006 OPD-NEW-VISIT => new_visit');
+check($service->resolveNodeId('006', 'OPD-NEW-VISIT') === 'open_visit', '006 OPD-NEW-VISIT => open_visit');
+check($service->resolveNodeId('006', 'OPD-SCREEN') === 'open_visit', '006 OPD-SCREEN => open_visit');
 check($service->resolveNodeId('031', 'OPD-SCREEN') === 'screen', '031 => screen');
 check($service->resolveNodeId('040', 'OPD-SCREEN') === 'screen', '040 => screen');
 check($service->resolveNodeId('001', 'OPD-SCREEN') === 'lab', '001 => lab');
@@ -465,8 +466,8 @@ foreach ($report60['mindmap']['nodes'] as $node) {
     $mmNodes[$node['id']] = $node;
     check(($node['lane'] ?? '') !== 'one_stop', "Mind-Map node {$node['id']} is not in one_stop lane");
 }
-check(count($mmNodes) === 8, 'Mind-Map has exactly 8 pure OPD canonical nodes');
-foreach (['open_visit', 'new_visit', 'screen', 'lab', 'doctor', 'post_doctor', 'finance', 'pharmacy'] as $nid) {
+check(count($mmNodes) === 7, 'Mind-Map has exactly 7 pure OPD canonical nodes (006 merged into open_visit)');
+foreach (['open_visit', 'screen', 'lab', 'doctor', 'post_doctor', 'finance', 'pharmacy'] as $nid) {
     check(isset($mmNodes[$nid]), "Mind-Map contains pure OPD node: {$nid}");
 }
 foreach (['er_030', 'dental_011', 'physio_016', 'thai_med_005', 'dep_012', 'dep_047', 'dep_029', 'dep_038'] as $osNid) {
@@ -606,7 +607,7 @@ check(count($sheetsPop['mindmap']['rows']) > 0, 'MindMap edges sheet populated')
 
 // Verify MindMap sheet resolves node IDs to Thai labels (not raw IDs)
 $mmRowLabels = array_column($sheetsPop['mindmap']['rows'], 'from_label');
-check(in_array('เปิด Visit (ovst)', $mmRowLabels, true), 'MindMap sheet resolves open_visit to Thai label');
+check(in_array('เปิด Visit / ห้องเวชระเบียน', $mmRowLabels, true), 'MindMap sheet resolves open_visit to Thai label');
 check(!in_array('open_visit', $mmRowLabels, true), 'MindMap sheet does not leave raw open_visit ID');
 
 // Verify Density sheet has dual tables & hospital_wave first row
