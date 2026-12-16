@@ -94,11 +94,15 @@ check(($config['exclude_lunch_break_default'] ?? false) === true, 'exclude_lunch
 check(($config['exclude_retroactive_default'] ?? false) === true, 'exclude_retroactive_default is true');
 check(($config['include_outliers_default'] ?? true) === false, 'include_outliers_default is false');
 
-$expectedOpdDepcodes = ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'];
+$expectedOpdDepcodes = ['006', '031', '024', '026', '027', '038', '041', '042', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'];
 $actualOpdDepcodes = $config['opd_allowed_depcodes'] ?? [];
-check($actualOpdDepcodes === $expectedOpdDepcodes, 'opd_allowed_depcodes matches exact 13 OPD depcodes');
+check($actualOpdDepcodes === $expectedOpdDepcodes, 'opd_allowed_depcodes matches exact 19 OPD depcodes (including 024,026,027,031,038,041,042)');
 
-$excludedOneStopDepcodes = ['005', '011', '016', '012', '047', '030', '029', '038'];
+foreach (['031', '024', '026', '027', '038', '041', '042'] as $opdClinicDep) {
+    check(in_array($opdClinicDep, $actualOpdDepcodes, true), "OPD clinic depcode {$opdClinicDep} IS in opd_allowed_depcodes");
+}
+
+$excludedOneStopDepcodes = ['005', '011', '016', '012', '047', '030', '029', '053'];
 foreach ($excludedOneStopDepcodes as $osDep) {
     check(!in_array($osDep, $actualOpdDepcodes, true), "One-Stop depcode {$osDep} is NOT in opd_allowed_depcodes");
 }
@@ -183,7 +187,7 @@ check(!preg_match('/\bhn\b/i', $visitsFinalSelect), 'Visits SQL final SELECT nev
 $serviceSource = (string) file_get_contents($root . '/app/Services/QueueFlowService.php');
 check(!str_contains($visitsSql, "interval '543 years'"), 'Visits SQL avoids leap-day interval 543 years bug');
 check(!str_contains($serviceSource, "interval '543 years'"), 'QueueFlowService avoids leap-day interval 543 years bug');
-check(str_contains($serviceSource, 'queue_flow_v8:'), 'QueueFlowService cache key bumped to queue_flow_v8:');
+check(str_contains($serviceSource, 'queue_flow_v9:'), 'QueueFlowService cache key bumped to queue_flow_v9:');
 
 /* ============================================================================
  * 3. QueueFlowService Unit Tests (Timing, SLA, OPD Groups, Node Mapping)
@@ -291,7 +295,7 @@ $deptCatalog = [
     '047' => 'คลินิกจิตเวช',
     '030' => 'ห้องอุบัติเหตุ-ฉุกเฉิน (ER)',
     '029' => 'คลินิกฝากครรภ์ (ANC)',
-    '038' => 'คลินิกเบาหวาน/NCD',
+    '053' => 'รพ.สต.',
 ];
 
 $mockVisits = [
@@ -318,8 +322,8 @@ $mockVisits = [
     ['vn' => '691209094016', 'hn' => 'SYN-OS-030', 'vstdate' => '2026-12-09', 'vsttime' => '09:40:00', 'main_dep' => '030', 'is_appointed' => false, 'is_holiday' => false],
     // OS7: ANC (029)
     ['vn' => '691209095017', 'hn' => 'SYN-OS-029', 'vstdate' => '2026-12-09', 'vsttime' => '09:50:00', 'main_dep' => '029', 'is_appointed' => true, 'is_holiday' => false],
-    // OS8: เบาหวาน (038)
-    ['vn' => '691209100018', 'hn' => 'SYN-OS-038', 'vstdate' => '2026-12-09', 'vsttime' => '10:00:00', 'main_dep' => '038', 'is_appointed' => true, 'is_holiday' => false],
+    // OS8: รพ.สต. (053)
+    ['vn' => '691209100018', 'hn' => 'SYN-OS-053', 'vstdate' => '2026-12-09', 'vsttime' => '10:00:00', 'main_dep' => '053', 'is_appointed' => true, 'is_holiday' => false],
     // OS9: OPD main_dep (031) BUT touches One-Stop type_code (OPD-PCU) in events -> must ALSO be excluded!
     ['vn' => '691209101519', 'hn' => 'SYN-OS-PCU', 'vstdate' => '2026-12-09', 'vsttime' => '10:15:00', 'main_dep' => '031', 'is_appointed' => false, 'is_holiday' => false],
 ];
@@ -358,7 +362,7 @@ $mockEvents = [
     ['ovst_service_time_id' => 26, 'vn' => '691209093015', 'depcode' => '047', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-09 09:35:00', 'service_end_datetime' => '2026-12-09 09:55:00', 'service_time_second' => 1200],
     ['ovst_service_time_id' => 27, 'vn' => '691209094016', 'depcode' => '030', 'ovst_service_time_type_code' => 'OPD-ER', 'service_begin_datetime' => '2026-12-09 09:42:00', 'service_end_datetime' => '2026-12-09 10:12:00', 'service_time_second' => 1800],
     ['ovst_service_time_id' => 28, 'vn' => '691209095017', 'depcode' => '029', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 09:55:00', 'service_end_datetime' => '2026-12-09 10:15:00', 'service_time_second' => 1200],
-    ['ovst_service_time_id' => 29, 'vn' => '691209100018', 'depcode' => '038', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 10:05:00', 'service_end_datetime' => '2026-12-09 10:20:00', 'service_time_second' => 900],
+    ['ovst_service_time_id' => 29, 'vn' => '691209100018', 'depcode' => '053', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-09 10:05:00', 'service_end_datetime' => '2026-12-09 10:20:00', 'service_time_second' => 900],
     ['ovst_service_time_id' => 30, 'vn' => '691209101519', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-PCU', 'service_begin_datetime' => '2026-12-09 10:20:00', 'service_end_datetime' => '2026-12-09 10:30:00', 'service_time_second' => 600],
 ];
 

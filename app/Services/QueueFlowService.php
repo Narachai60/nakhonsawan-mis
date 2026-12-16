@@ -141,7 +141,7 @@ class QueueFlowService
             'sublabel' => 'OPD-SCREEN',
             'lane' => 'opd_spine',
             'order' => 2,
-            'depcodes' => ['031', '006', '040', '043'],
+            'depcodes' => ['031', '024', '026', '027', '038', '041', '042', '006', '040', '043'],
         ],
         'lab' => [
             'code' => 'LAB',
@@ -236,7 +236,7 @@ class QueueFlowService
             'group_labels' => [],
             'default_group' => 'main_opd',
             'opd_only' => true,
-            'opd_allowed_depcodes' => ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'],
+            'opd_allowed_depcodes' => ['006', '031', '024', '026', '027', '038', '041', '042', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'],
             'excluded_one_stop_type_codes' => ['OPD-ER', 'OPD-DENTAL', 'OPD-PCU'],
         ];
     }
@@ -356,7 +356,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v8:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v9:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -929,7 +929,7 @@ SQL
 
         $opdAllowed = array_map(
             fn ($c): string => $this->padDepcode((string) $c),
-            (array) ($this->config['opd_allowed_depcodes'] ?? ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'])
+            (array) ($this->config['opd_allowed_depcodes'] ?? ['006', '031', '024', '026', '027', '038', '041', '042', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'])
         );
         $excludedOneStopTypes = array_map(
             static fn ($c): string => strtoupper(trim((string) $c)),
@@ -955,7 +955,7 @@ SQL
         if (in_array($dep, ['001', '017'], true)) {
             return 'lab';
         }
-        if (in_array($dep, ['031', '006', '040', '043'], true)) {
+        if (in_array($dep, ['031', '024', '026', '027', '038', '041', '042', '006', '040', '043'], true)) {
             return 'screen';
         }
         if ($dep === '009') {
@@ -2114,7 +2114,7 @@ SQL
         );
         $opdAllowedDepcodes = array_map(
             fn ($c): string => $this->padDepcode((string) $c),
-            (array) ($this->config['opd_allowed_depcodes'] ?? ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'])
+            (array) ($this->config['opd_allowed_depcodes'] ?? ['006', '031', '024', '026', '027', '038', '041', '042', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'])
         );
         $excludedOneStopTypeCodes = array_map(
             static fn ($c): string => strtoupper(trim((string) $c)),

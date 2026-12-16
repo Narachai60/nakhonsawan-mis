@@ -78,7 +78,7 @@ base_visits AS MATERIALIZED (
         (
             (
                 NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
-                AND lpad(btrim(o.main_dep::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                AND lpad(btrim(o.main_dep::text), 3, '0') NOT IN ('006','031','024','026','027','038','041','042','040','043','001','017','009','008','007','039','010','034','046')
             )
             OR EXISTS (
                 SELECT 1
@@ -88,20 +88,20 @@ base_visits AS MATERIALIZED (
                       UPPER(btrim(COALESCE(ost_os.ovst_service_time_type_code::text, ''))) IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
                       OR (
                           NULLIF(btrim(COALESCE(ost_os.depcode::text, '')), '') IS NOT NULL
-                          AND lpad(btrim(ost_os.depcode::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                          AND lpad(btrim(ost_os.depcode::text), 3, '0') NOT IN ('006','031','024','026','027','038','041','042','040','043','001','017','009','008','007','039','010','034','046')
                       )
                   )
             )
             OR NOT (
                 (
                     NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
-                    AND lpad(btrim(o.main_dep::text), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                    AND lpad(btrim(o.main_dep::text), 3, '0') IN ('006','031','024','026','027','038','041','042','040','043','001','017','009','008','007','039','010','034','046')
                 )
                 OR EXISTS (
                     SELECT 1
                     FROM ovst_service_time ost_opd
                     WHERE ost_opd.vn = o.vn
-                      AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                      AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','024','026','027','038','041','042','040','043','001','017','009','008','007','039','010','034','046')
                 )
             )
         ) AS is_one_stop_visit
@@ -210,7 +210,7 @@ raw_ost AS MATERIALIZED (
       AND (
           p.exclude_one_stop = 0
           OR (
-              lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+              lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','024','026','027','038','041','042','040','043','001','017','009','008','007','039','010','034','046')
               AND UPPER(btrim(COALESCE(ost.ovst_service_time_type_code::text, ''))) NOT IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
           )
       )
@@ -351,7 +351,7 @@ sequenced_events AS MATERIALIZED (
             WHEN e.type_code IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
                  OR (
                      e.depcode <> ''
-                     AND e.depcode NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                     AND e.depcode NOT IN ('006','031','024','026','027','038','041','042','040','043','001','017','009','008','007','039','010','034','046')
                  )
                 THEN 'one_stop_' || COALESCE(NULLIF(e.depcode, ''), 'other')
             WHEN e.type_code = 'OPD-NEW-VISIT' THEN 'new_visit'
@@ -359,7 +359,7 @@ sequenced_events AS MATERIALIZED (
             WHEN e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039') THEN 'finance'
             WHEN e.depcode IN ('008', '046') THEN 'post_doctor'
             WHEN e.depcode IN ('001', '017') THEN 'lab'
-            WHEN e.depcode IN ('031', '006', '040', '043') THEN 'screen'
+            WHEN e.depcode IN ('031', '024', '026', '027', '038', '041', '042', '006', '040', '043') THEN 'screen'
             WHEN e.depcode = '009' THEN 'doctor'
             WHEN e.type_code = 'OPD-SCREEN' THEN 'screen'
             WHEN e.type_code = 'OPD-DOCTOR' THEN 'doctor'
