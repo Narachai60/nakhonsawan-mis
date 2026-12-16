@@ -359,6 +359,9 @@
                     <button type="button" class="qf-zoom-btn qf-zoom-pct" id="qfZoomPct" title="รีเซ็ต 100%">100%</button>
                     <button type="button" class="qf-zoom-btn" id="qfZoomInBtn" title="ซูมเข้า (+)"><i class="fas fa-plus"></i></button>
                 </div>
+                <button type="button" class="qf-btn qf-btn-primary qf-btn-sm" id="qfMmExpandSubBtn" data-expanded="1" title="เปิด/ปิดการแตกจุดย่อยบนแผนผัง">
+                    <i class="fas fa-code-branch"></i> แตกจุดย่อย
+                </button>
                 <button type="button" class="qf-btn qf-btn-ghost qf-btn-sm" id="qfMmFitBtn">
                     <i class="fas fa-compress-arrows-alt"></i> จัดกึ่งกลาง (Fit)
                 </button>

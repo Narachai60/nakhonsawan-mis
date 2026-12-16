@@ -2189,9 +2189,20 @@
         var zoomInBtn = document.getElementById('qfZoomInBtn');
         var zoomOutBtn = document.getElementById('qfZoomOutBtn');
         var zoomResetBtn = document.getElementById('qfZoomPct');
+        var expandSubBtn = document.getElementById('qfMmExpandSubBtn');
         var fitBtn = document.getElementById('qfMmFitBtn');
         var fsBtn = document.getElementById('qfMmFullscreenBtn');
 
+        if (expandSubBtn) {
+            expandSubBtn.addEventListener('click', function () {
+                var isExp = this.getAttribute('data-expanded') === '1';
+                var next = !isExp;
+                this.setAttribute('data-expanded', next ? '1' : '0');
+                this.classList.toggle('qf-btn-primary', next);
+                this.classList.toggle('qf-btn-ghost', !next);
+                if (state.mindmap) state.mindmap.setExpandSubItems(next);
+            });
+        }
         if (zoomInBtn) zoomInBtn.addEventListener('click', function () { if (state.mindmap) state.mindmap.zoomIn(); });
         if (zoomOutBtn) zoomOutBtn.addEventListener('click', function () { if (state.mindmap) state.mindmap.zoomOut(); });
         if (zoomResetBtn) zoomResetBtn.addEventListener('click', function () { if (state.mindmap) state.mindmap.resetZoom(); });
