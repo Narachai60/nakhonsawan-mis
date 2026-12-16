@@ -125,44 +125,64 @@
                 </div>
             </div>
 
-            <div class="qf-filter-bottom">
-                <span class="qf-chip qf-chip-opd" id="qfOneStopBadge" title="วิเคราะห์เฉพาะผู้ป่วยนอก (OPD) เท่านั้น ตัดจุดบริการ One-Stop Service ออกอัตโนมัติ">
-                    <i class="fas fa-stethoscope"></i> เฉพาะผู้ป่วยนอก OPD (ตัด One-Stop ออก 0 visits)
-                </span>
+            <div class="qf-hygiene-panel" aria-label="ตัวกรองคัดกรองความถูกต้องข้อมูล">
+                <div class="qf-hygiene-head">
+                    <div class="qf-hygiene-title">
+                        <i class="fas fa-sliders-h"></i>
+                        <span>ตัวกรองคัดกรองความถูกต้องข้อมูล (เปิด/ปิดได้ทุกข้อ)</span>
+                    </div>
+                    <div class="qf-hygiene-presets" role="group" aria-label="ชุดตัวกรองด่วน">
+                        <button type="button" class="qf-preset-mode-btn is-active" id="qfPresetStandardOpd" title="เปิดการคัดกรองมาตรฐานผู้ป่วยนอก OPD ทั้งหมดตามเกณฑ์ สธ.">
+                            <i class="fas fa-check-double"></i> กรองมาตรฐาน OPD (แนะนำ)
+                        </button>
+                        <button type="button" class="qf-preset-mode-btn" id="qfPresetRawAll" title="ปิดการตัดออกทั้งหมดเพื่อดูยอดดิบ 100% จากตาราง ovst">
+                            <i class="fas fa-database"></i> ดูยอดดิบทั้งหมด (100% ovst)
+                        </button>
+                    </div>
+                </div>
 
-                <span class="qf-chip qf-chip-outlier is-hidden" id="qfHygieneBadge" title="คัดกรองเคส Admit (ipt), ER (er_regist), ยกเลิก Visit (ovst_cancel), ไม่รอตรวจ (Z532) และไม่นับปิดบิลการเงินย้อนหลังหลังจ่ายยา >30 นาที">
-                    <i class="fas fa-shield-alt"></i> คัดกรองเคสไม่ปกติออก 0 visits
-                </span>
+                <div class="qf-switch-grid">
+                    <label class="qf-switch-wrap qf-switch-card" for="qfExcludeOneStop" title="ตัดจุดบริการ One-Stop Service (แพทย์แผนไทย, กายภาพ, ทันตกรรม, ส่งเสริมฯ, จิตเวช, คลินิกพิเศษ) ออกเพื่อให้เหลือเฉพาะ OPD หลัก">
+                        <input type="checkbox" id="qfExcludeOneStop" class="qf-switch-input" checked>
+                        <span class="qf-switch-track"></span>
+                        <span class="qf-switch-text">ตัด One-Stop Service <small>(แผนไทย/กายภาพ/ทันตกรรม/ส่งเสริม/จิตเวช/คลินิก)</small></span>
+                    </label>
 
-                <label class="qf-switch-wrap" for="qfExcludeAnnualBlood" title="ตัดเคสเจาะเลือดประจำปี รพ.สต. โดยใช้ ovst.spclty = 31 (30 เจาะเลือด) ไม่เกี่ยวกับ depcode 030 (ER)">
-                    <input type="checkbox" id="qfExcludeAnnualBlood" class="qf-switch-input" checked>
-                    <span class="qf-switch-track"></span>
-                    <span>ไม่รวมเจาะเลือดประจำปี รพ.สต. (แผนก 30 เจาะเลือด)</span>
-                </label>
+                    <label class="qf-switch-wrap qf-switch-card" for="qfExcludeAnnualBlood" title="ตัดเคสเจาะเลือดประจำปี รพ.สต. โดยใช้ ovst.spclty = 31 (แผนก 30 เจาะเลือด)">
+                        <input type="checkbox" id="qfExcludeAnnualBlood" class="qf-switch-input" checked>
+                        <span class="qf-switch-track"></span>
+                        <span class="qf-switch-text">ตัดเจาะเลือดประจำปี รพ.สต. <small>(แผนก 30 / spclty 31)</small></span>
+                    </label>
 
-                <span class="qf-chip qf-chip-outlier is-hidden" id="qfAnnualBloodBadge">
-                    <i class="fas fa-vial"></i> ตัด 30 เจาะเลือด ออก 0 visits
-                </span>
+                    <label class="qf-switch-wrap qf-switch-card" for="qfExcludeAbnormal" title="ตัดเคส Admit (ipt), ฉุกเฉิน ER (er_regist), ยกเลิก Visit (ovst_cancel) และไม่รอตรวจ (Z532)">
+                        <input type="checkbox" id="qfExcludeAbnormal" class="qf-switch-input" checked>
+                        <span class="qf-switch-track"></span>
+                        <span class="qf-switch-text">ตัด Admit (ipt) / ER / ยกเลิก / ไม่รอตรวจ <small>(Z532)</small></span>
+                    </label>
 
-                <label class="qf-switch-wrap" for="qfExcludeLunchBreak" title="ไม่นับผู้ป่วยที่ช่วงเวลารับบริการทับซ้อนพักเที่ยง 12:00–13:00 น.">
-                    <input type="checkbox" id="qfExcludeLunchBreak" class="qf-switch-input" checked>
-                    <span class="qf-switch-track"></span>
-                    <span>ไม่รวมเคสติดพักเที่ยง (12:00–13:00)</span>
-                </label>
+                    <label class="qf-switch-wrap qf-switch-card" for="qfExcludeLunchBreak" title="ไม่นับผู้ป่วยที่ช่วงเวลารับบริการทับซ้อนพักเที่ยง 12:00–13:00 น.">
+                        <input type="checkbox" id="qfExcludeLunchBreak" class="qf-switch-input" checked>
+                        <span class="qf-switch-track"></span>
+                        <span class="qf-switch-text">ตัดติดพักเที่ยง <small>(12:00–13:00)</small></span>
+                    </label>
 
-                <span class="qf-chip qf-chip-outlier is-hidden" id="qfLunchBreakBadge">
-                    <i class="fas fa-utensils"></i> ตัดพักเที่ยง 12:00–13:00 ออก 0 visits
-                </span>
+                    <label class="qf-switch-wrap qf-switch-card" for="qfExcludeRetroactive" title="ไม่นับเวลาที่เจ้าหน้าที่กดปิดบิลการเงินหรือยืนยันจ่ายยาย้อนหลัง/ข้ามวัน (ยังคงนับจำนวน Visit ตามปกติ)">
+                        <input type="checkbox" id="qfExcludeRetroactive" class="qf-switch-input" checked>
+                        <span class="qf-switch-track"></span>
+                        <span class="qf-switch-text">ตัดบันทึกย้อนหลัง <small>(ปิดบิล/จ่ายยาย้อนหลัง/ข้ามวัน)</small></span>
+                    </label>
 
-                <label class="qf-switch-wrap" for="qfIncludeOutliers">
-                    <input type="checkbox" id="qfIncludeOutliers" class="qf-switch-input">
-                    <span class="qf-switch-track"></span>
-                    <span>รวมค่าค้างจอ/ผิดปกติ (&gt;12 ชม.)</span>
-                </label>
+                    <label class="qf-switch-wrap qf-switch-card" for="qfIncludeOutliers" title="รวมเคสที่มีเวลารวมผิดปกติ (< 1 นาที หรือ > 8 ชั่วโมง / 480 นาที)">
+                        <input type="checkbox" id="qfIncludeOutliers" class="qf-switch-input">
+                        <span class="qf-switch-track"></span>
+                        <span class="qf-switch-text">รวมเคสเวลาผิดปกติ <small>(&lt; 1 น. หรือ &gt; 8 ชม. / 480 น.)</small></span>
+                    </label>
+                </div>
 
-                <span class="qf-chip qf-chip-outlier is-hidden" id="qfOutlierBadge">
-                    <i class="fas fa-filter"></i> ตัดเคสผิดปกติออก 0 ช่วง (0 visits)
-                </span>
+                {{-- Visit Reconciliation Strip ("สรุปยอด Visit หายไปไหน?") --}}
+                <div class="qf-recon-bar" id="qfReconciliationBar" aria-label="สรุปยอด Visit หายไปไหน">
+                    <div class="qf-recon-loading">กำลังคำนวณสรุปยอด Visit (Reconciliation)...</div>
+                </div>
             </div>
         </div>
     </section>
@@ -427,6 +447,119 @@
                 </div>
             </div>
         </article>
+    </section>
+
+    {{-- ===== Section D3: Executive MOPH 2570 Analytics ===== --}}
+    <section class="qf-moph-section" aria-label="รายงานผู้บริหารมาตรฐาน สธ. 2570">
+        {{-- Row 1: 4-Group Cohort Matrix (Left) + Data Quality >= 80% (Right) --}}
+        <div class="qf-moph-grid-top">
+            <article class="qf-card qf-moph-card">
+                <div class="qf-card-header">
+                    <div class="qf-card-title-wrap">
+                        <div class="qf-card-icon" style="background:#eff6ff;color:#1d4ed8;"><i class="fas fa-th-large"></i></div>
+                        <div>
+                            <h2 class="qf-card-title">ตารางสรุปผู้บริหาร 4 กลุ่มผู้ป่วย (Walk-in vs นัดหมาย × มี/ไม่มี Lab/X-Ray)</h2>
+                            <p class="qf-card-desc">เปรียบเทียบอัตราผ่านเกณฑ์ ≤{{ $qfTargetMin }} นาที เวลารอแต่ละช่วง และคอขวดหลักแยกตามกลุ่มผู้รับบริการ</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="qf-card-body">
+                    <div class="qf-table-wrap">
+                        <table class="qf-table qf-moph-table">
+                            <thead>
+                                <tr>
+                                    <th>กลุ่มผู้ป่วย</th>
+                                    <th class="is-right">Visit</th>
+                                    <th class="is-right">Valid</th>
+                                    <th class="is-right">% ผ่าน ≤{{ $qfTargetMin }} น.</th>
+                                    <th class="is-right">เฉลี่ย (น.)</th>
+                                    <th class="is-right">มัธยฐาน</th>
+                                    <th class="is-right">รอซักประวัติ</th>
+                                    <th class="is-right">รอหมอ</th>
+                                    <th class="is-right">ห้องยา</th>
+                                    <th>คอขวดหลัก</th>
+                                </tr>
+                            </thead>
+                            <tbody id="qfCohortTableBody">
+                                <tr><td colspan="10" class="qf-empty-row">กำลังโหลดตารางสรุป 4 กลุ่มผู้ป่วย...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </article>
+
+            <article class="qf-card qf-moph-card">
+                <div class="qf-card-header">
+                    <div class="qf-card-title-wrap">
+                        <div class="qf-card-icon" style="background:#ecfdf5;color:#059669;"><i class="fas fa-clipboard-check"></i></div>
+                        <div>
+                            <h2 class="qf-card-title">คุณภาพและความครบถ้วนการลงเวลา</h2>
+                            <p class="qf-card-desc">Data Quality — เกณฑ์มาตรฐาน สธ. ≥ 80%</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="qf-card-body">
+                    <div class="qf-dq-box" id="qfDataQualityBox">
+                        <div class="qf-empty-row">กำลังประเมินความครบถ้วนการลงเวลา...</div>
+                    </div>
+                </div>
+            </article>
+        </div>
+
+        {{-- Row 2: 5 Time Periods Summary (Left) + Daily/Weekly Trend Chart (Right) --}}
+        <div class="qf-moph-grid-bottom">
+            <article class="qf-card qf-moph-card">
+                <div class="qf-card-header">
+                    <div class="qf-card-title-wrap">
+                        <div class="qf-card-icon" style="background:#fffbeb;color:#d97706;"><i class="fas fa-clock"></i></div>
+                        <div>
+                            <h2 class="qf-card-title">สรุป 5 ช่วงเวลาบริการ</h2>
+                            <p class="qf-card-desc">เช้ามืด / เช้าหลัก / ใกล้เที่ยง / บ่าย / นอกเวลา</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="qf-card-body">
+                    <div class="qf-table-wrap">
+                        <table class="qf-table qf-moph-table">
+                            <thead>
+                                <tr>
+                                    <th>ช่วงเวลาบริการ</th>
+                                    <th class="is-right">Visit</th>
+                                    <th class="is-right">Valid</th>
+                                    <th class="is-right">% ผ่าน ≤{{ $qfTargetMin }} น.</th>
+                                    <th class="is-right">เฉลี่ย (น.)</th>
+                                    <th class="is-right">มัธยฐาน</th>
+                                </tr>
+                            </thead>
+                            <tbody id="qfTimePeriodsBody">
+                                <tr><td colspan="6" class="qf-empty-row">กำลังโหลดข้อมูล 5 ช่วงเวลา...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </article>
+
+            <article class="qf-card qf-moph-card">
+                <div class="qf-card-header">
+                    <div class="qf-card-title-wrap">
+                        <div class="qf-card-icon" style="background:#f5f3ff;color:#7c3aed;"><i class="fas fa-chart-line"></i></div>
+                        <div>
+                            <h2 class="qf-card-title">แนวโน้มรายวัน / รายสัปดาห์ (% ผ่าน ≤{{ $qfTargetMin }} น. &amp; นาทีเฉลี่ย)</h2>
+                            <p class="qf-card-desc">ติดตามผลการดำเนินงานเทียบเป้าหมาย สธ. อย่างต่อเนื่อง</p>
+                        </div>
+                    </div>
+                    <div class="qf-segmented" role="group" aria-label="สลับมุมมองแนวโน้ม">
+                        <button type="button" class="qf-seg-btn is-active" data-trend-mode="daily">รายวัน</button>
+                        <button type="button" class="qf-seg-btn" data-trend-mode="weekly">รายสัปดาห์</button>
+                    </div>
+                </div>
+                <div class="qf-card-body">
+                    <div class="qf-chart-box qf-trend-chart-box">
+                        <canvas id="qfTrendChart"></canvas>
+                    </div>
+                </div>
+            </article>
+        </div>
     </section>
 
     {{-- ===== Section E: Time-of-Day Density Heatmap ===== --}}

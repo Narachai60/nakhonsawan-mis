@@ -84,8 +84,15 @@ check(is_array($config), 'config/queue_flow.php returns array');
 check(($config['connection'] ?? '') === 'pgsql', 'Default DB connection is pgsql');
 check(($config['timezone'] ?? '') === 'Asia/Bangkok', 'Timezone is Asia/Bangkok');
 check((int) ($config['default_range_days'] ?? 0) === 7, 'default_range_days is 7');
-check((int) ($config['max_segment_minutes'] ?? 0) === 720, 'max_segment_minutes is 720');
+check((int) ($config['min_valid_total_minutes'] ?? 0) === 1, 'min_valid_total_minutes is 1');
+check((int) ($config['max_segment_minutes'] ?? 0) === 480, 'max_segment_minutes is 480');
 check(($config['opd_only'] ?? false) === true, 'opd_only is true');
+check(($config['exclude_one_stop_default'] ?? false) === true, 'exclude_one_stop_default is true');
+check(($config['exclude_annual_blood_default'] ?? false) === true, 'exclude_annual_blood_default is true');
+check(($config['exclude_abnormal_default'] ?? false) === true, 'exclude_abnormal_default is true');
+check(($config['exclude_lunch_break_default'] ?? false) === true, 'exclude_lunch_break_default is true');
+check(($config['exclude_retroactive_default'] ?? false) === true, 'exclude_retroactive_default is true');
+check(($config['include_outliers_default'] ?? true) === false, 'include_outliers_default is false');
 
 $expectedOpdDepcodes = ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'];
 $actualOpdDepcodes = $config['opd_allowed_depcodes'] ?? [];
@@ -100,11 +107,12 @@ $expectedExcludedTypes = ['OPD-ER', 'OPD-DENTAL', 'OPD-PCU'];
 check(($config['excluded_one_stop_type_codes'] ?? []) === $expectedExcludedTypes, 'excluded_one_stop_type_codes matches ER/DENTAL/PCU');
 
 $sla = $config['sla'] ?? [];
-foreach (['wait_between_points' => [15, 30], 'lab_turnaround' => [45, 60], 'total_visit' => [90, 120]] as $group => [$ok, $warn]) {
+foreach (['wait_between_points' => [15, 30], 'lab_turnaround' => [45, 60], 'total_visit' => [90, 150]] as $group => [$ok, $warn]) {
     check(isset($sla[$group]['ok'], $sla[$group]['warn']), "SLA group {$group} defined");
     check((int) $sla[$group]['ok'] === $ok && (int) $sla[$group]['warn'] === $warn, "SLA {$group} thresholds are {$ok}/{$warn}");
     check($sla[$group]['ok'] < $sla[$group]['warn'], "SLA {$group} ok < warn");
 }
+check((int) ($sla['total_visit']['target'] ?? 0) === 120, 'SLA total_visit target is 120');
 
 $expectedTypeCodes = [
     'OPD-NEW-VISIT', 'OPD-SCREEN', 'OPD-DOCTOR', 'OPD-DENTAL', 'OPD-ER',
@@ -135,29 +143,32 @@ check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $analyticsSql) === 0, 'queu
 check(preg_match('/[^\x00-\x7F\x{0E00}-\x{0E7F}]/u', $visitsSql) === 0, 'queue-flow-visits.sql is WIN874-safe (ASCII/Thai only)');
 
 check(str_contains($analyticsSql, 'is_one_stop_visit'), 'queue-flow-analytics.sql computes is_one_stop_visit');
-check(str_contains($analyticsSql, 'NOT v.is_one_stop_visit'), 'queue-flow-analytics.sql filters out One-Stop visits');
+check(str_contains($analyticsSql, 'NOT v.excl_one_stop'), 'queue-flow-analytics.sql filters One-Stop visits via excl_one_stop');
 check(str_contains($analyticsSql, 'excluded_one_stop_visits'), 'queue-flow-analytics.sql outputs excluded_one_stop_visits');
+check(str_contains($analyticsSql, 'xray_head'), 'queue-flow-analytics.sql checks xray_head');
 check(!str_contains($analyticsSql, 'one_stop_service'), 'queue-flow-analytics.sql removed one_stop_service stage');
 check(str_contains($visitsSql, 'is_one_stop_visit'), 'queue-flow-visits.sql computes is_one_stop_visit');
-check(str_contains($visitsSql, 'NOT v.is_one_stop_visit'), 'queue-flow-visits.sql filters out One-Stop visits');
+check(str_contains($visitsSql, 'xray_head'), 'queue-flow-visits.sql checks xray_head');
 
 $expectedAnalyticsParams = [
-    'bucket_minutes', 'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'exclude_lunch_break',
-    'include_outliers', 'lab_filter', 'max_segment_minutes', 'start_date', 'time_window', 'visit_group',
+    'bucket_minutes', 'day_type', 'depcode', 'end_date', 'exclude_abnormal', 'exclude_annual_blood',
+    'exclude_lunch_break', 'exclude_one_stop', 'exclude_retroactive', 'include_outliers', 'lab_filter',
+    'max_segment_minutes', 'min_valid_total_minutes', 'start_date', 'time_window', 'visit_group',
 ];
 check(
     extractSqlNamedParams($analyticsSql) === $expectedAnalyticsParams,
-    'queue-flow-analytics.sql named parameters match QueueFlowService bindings'
+    'queue-flow-analytics.sql named parameters match QueueFlowService bindings (16 params)'
 );
 
 $expectedVisitsParams = [
-    'day_type', 'depcode', 'end_date', 'exclude_annual_blood', 'exclude_lunch_break', 'include_outliers',
-    'lab_filter', 'limit', 'max_segment_minutes', 'min_wait', 'node_id', 'offset',
+    'day_type', 'depcode', 'end_date', 'exclude_abnormal', 'exclude_annual_blood', 'exclude_lunch_break',
+    'exclude_one_stop', 'exclude_retroactive', 'include_outliers', 'lab_filter', 'limit',
+    'max_segment_minutes', 'min_valid_total_minutes', 'min_wait', 'node_id', 'offset',
     'search', 'sort', 'start_date', 'time_window', 'visit_group',
 ];
 check(
     extractSqlNamedParams($visitsSql) === $expectedVisitsParams,
-    'queue-flow-visits.sql named parameters match QueueFlowService bindings'
+    'queue-flow-visits.sql named parameters match QueueFlowService bindings (21 params)'
 );
 
 // PDPA check: zero PII columns in SQL output SELECTs or JSONB keys
@@ -172,7 +183,7 @@ check(!preg_match('/\bhn\b/i', $visitsFinalSelect), 'Visits SQL final SELECT nev
 $serviceSource = (string) file_get_contents($root . '/app/Services/QueueFlowService.php');
 check(!str_contains($visitsSql, "interval '543 years'"), 'Visits SQL avoids leap-day interval 543 years bug');
 check(!str_contains($serviceSource, "interval '543 years'"), 'QueueFlowService avoids leap-day interval 543 years bug');
-check(str_contains($serviceSource, 'queue_flow_v7:'), 'QueueFlowService cache key bumped to queue_flow_v7:');
+check(str_contains($serviceSource, 'queue_flow_v8:'), 'QueueFlowService cache key bumped to queue_flow_v8:');
 
 /* ============================================================================
  * 3. QueueFlowService Unit Tests (Timing, SLA, OPD Groups, Node Mapping)
@@ -215,7 +226,8 @@ check($service->classifySeverity(61.0, 'lab_turnaround') === 'critical', 'lab 61
 check($service->classifySeverity(90.0, 'total_visit') === 'ok', 'total 90.0 => ok');
 check($service->classifySeverity(105.0, 'total_visit') === 'warn', 'total 105.0 => warn');
 check($service->classifySeverity(120.0, 'total_visit') === 'warn', 'total 120.0 => warn');
-check($service->classifySeverity(120.5, 'total_visit') === 'critical', 'total 120.5 => critical');
+check($service->classifySeverity(150.0, 'total_visit') === 'warn', 'total 150.0 => warn');
+check($service->classifySeverity(150.5, 'total_visit') === 'critical', 'total 150.5 => critical');
 
 // 3c. OPD Department groups & Node ID resolution
 check($service->resolveDepartmentGroup('006') === 'main_opd', '006 => main_opd');
@@ -378,8 +390,8 @@ $report60 = $service->analyzeRawData(
     '09/12/2026 11:00:00'
 );
 
-// Verify top-level contract keys
-foreach (['ok', 'filters', 'sla', 'summary', 'stages', 'lab_detail', 'mindmap', 'departments', 'bottlenecks', 'density', 'filter_options'] as $k) {
+// Verify top-level contract keys (including MOPH 2570 sections)
+foreach (['ok', 'filters', 'sla', 'summary', 'cohort_matrix', 'data_quality', 'time_periods', 'trends', 'stages', 'lab_detail', 'mindmap', 'departments', 'bottlenecks', 'density', 'filter_options'] as $k) {
     check(array_key_exists($k, $report60), "Report contains top-level key: {$k}");
 }
 check($report60['ok'] === true, 'Report ok === true');
@@ -565,7 +577,10 @@ $metaCombined = implode(' | ', $sheetsPop['overview']['metadata']);
 check(str_contains($metaCombined, 'เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service'), 'Workbook metadata states OPD-only excluding One-Stop Service');
 check(str_contains($metaCombined, '09/12/2569'), 'Workbook metadata uses Thai BE date 09/12/2569');
 check(str_contains($metaCombined, 'ในเวลาราชการ (08:30–16:30)'), 'Workbook metadata maps time_window=office to Thai office-hours label');
-check(str_contains($metaCombined, 'ราย 30 นาที'), 'Workbook metadata reflects 30-min bucket');
+check(str_contains($metaCombined, 'ราย 30 น.'), 'Workbook metadata reflects 30-min bucket');
+check(isset($sheetsPop['overview']['reconciliation']['rows']) && count($sheetsPop['overview']['reconciliation']['rows']) >= 6, 'Overview sheet includes Visit Reconciliation table');
+check(isset($sheetsPop['overview']['cohort_matrix']['rows']) && count($sheetsPop['overview']['cohort_matrix']['rows']) === 4, 'Overview sheet includes 4-Group Cohort Matrix table');
+check(isset($sheetsPop['overview']['time_periods']['rows']) && count($sheetsPop['overview']['time_periods']['rows']) === 5, 'Overview sheet includes 5 Time-Period Summary table');
 
 // Verify excluded_one_stop_visits KPI row in Sheet 1
 $popKpisByLabel = [];
@@ -630,10 +645,26 @@ foreach (['queue-flow.index', 'queue-flow.data', 'queue-flow.visits', 'queue-flo
 }
 check(str_contains($layoutBlade, "route('queue-flow.index')"), 'layouts/app.blade.php links to queue-flow.index');
 check(str_contains($indexBlade, "@extends('layouts.app')"), 'index.blade.php extends layouts.app');
-check(str_contains($indexBlade, 'id="qfOneStopBadge"'), 'index.blade.php includes #qfOneStopBadge pill');
 check(!str_contains($indexBlade, 'data-dept-group="one_stop"'), 'index.blade.php removed One-Stop department group tab');
-check(str_contains($dashboardJs, 'qfOneStopBadge'), 'queue-flow-dashboard.js populates #qfOneStopBadge');
-check(str_contains($dashboardJs, 'excluded_one_stop_visits'), 'queue-flow-dashboard.js reads excluded_one_stop_visits');
+foreach ([
+    'qfPresetStandardOpd', 'qfPresetRawAll',
+    'qfExcludeOneStop', 'qfExcludeAnnualBlood', 'qfExcludeAbnormal',
+    'qfExcludeLunchBreak', 'qfExcludeRetroactive', 'qfIncludeOutliers',
+    'qfReconciliationBar', 'qfCohortTableBody', 'qfDataQualityBox',
+    'qfTimePeriodsBody', 'qfTrendChart',
+] as $elId) {
+    check(str_contains($indexBlade, 'id="' . $elId . '"'), "index.blade.php includes #{$elId}");
+    check(str_contains($dashboardJs, $elId), "queue-flow-dashboard.js wires #{$elId}");
+}
+foreach ([
+    'exclude_one_stop', 'exclude_annual_blood', 'exclude_abnormal',
+    'exclude_lunch_break', 'exclude_retroactive', 'include_outliers',
+    'reconciliation', 'band_121_150_pct', 'over_150_pct',
+    'cohort_matrix', 'data_quality', 'time_periods', 'trends',
+] as $contractKey) {
+    check(str_contains($dashboardJs, $contractKey), "queue-flow-dashboard.js reads/sends {$contractKey}");
+}
+check(str_contains($mindmapJs, 'one_stop'), 'queue-flow-mindmap.js supports optional one_stop summary row when toggle is OFF');
 foreach (['queue-flow.data', 'queue-flow.visits', 'queue-flow.export'] as $r) {
     check(str_contains($indexBlade, "route('{$r}')"), "index.blade.php references route('{$r}')");
 }
@@ -776,4 +807,210 @@ $lunchInclRep = $service->analyzeRawData($lunchVisits, $lunchEvents, [], [], [
 check((int) $lunchInclRep['summary']['visit_count'] === 4, 'exclude_lunch_break=0 includes all 4 visits');
 check((int) $lunchInclRep['summary']['excluded_lunch_break_visits'] === 0, 'excluded_lunch_break_visits = 0 when toggle off');
 
-echo "PASS: All {$assertions} Queue-Flow OPD-only unit, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";
+/* ============================================================================
+ * 10. All 6 Filter Toggles ON (Default) vs ALL 6 OFF (100% Raw ovst) &
+ *     Exact Visit Reconciliation Funnel Math + 1-480 Min Valid Range
+ * ============================================================================ */
+$reconVisits = [
+    // R01: Normal OPD Walk-in, no Lab/X-Ray, 50m (08:00 -> 08:50), full timestamps + 1 late batch billing event
+    ['vn' => 'R01', 'hn' => 'RH1', 'vstdate' => '2026-12-07', 'vsttime' => '08:00:00', 'main_dep' => '031', 'spclty' => '01', 'is_appointed' => false],
+    // R02: Normal OPD Appointed + X-Ray ONLY (no Lab!), 135m (07:30 -> 09:45, band 121-150)
+    ['vn' => 'R02', 'hn' => 'RH2', 'vstdate' => '2026-12-07', 'vsttime' => '07:30:00', 'main_dep' => '009', 'spclty' => '01', 'is_appointed' => true, 'has_xray' => true],
+    // R03: Normal OPD Walk-in + Lab, 165m (13:10 -> 15:55, band >150)
+    ['vn' => 'R03', 'hn' => 'RH3', 'vstdate' => '2026-12-14', 'vsttime' => '13:10:00', 'main_dep' => '009', 'spclty' => '01', 'is_appointed' => false],
+    // R04: Normal OPD Appointed, no Lab/X-Ray, 75m (16:15 -> 17:30, after_hours, band 61-90), missing doctor (for data_quality)
+    ['vn' => 'R04', 'hn' => 'RH4', 'vstdate' => '2026-12-14', 'vsttime' => '16:15:00', 'main_dep' => '031', 'spclty' => '01', 'is_appointed' => true],
+    // R05: Short outlier (<1 min: 0.5 min = 30s) -> excluded when include_outliers=0, included when include_outliers=1
+    ['vn' => 'R05', 'hn' => 'RH5', 'vstdate' => '2026-12-07', 'vsttime' => '09:00:00', 'main_dep' => '031', 'spclty' => '01', 'is_appointed' => false],
+    // R06: Long outlier (>480 min: 490 min = 8h10m, afternoon 13:05 -> 21:15 so no lunch overlap) -> excluded when include_outliers=0, included when include_outliers=1
+    ['vn' => 'R06', 'hn' => 'RH6', 'vstdate' => '2026-12-07', 'vsttime' => '13:05:00', 'main_dep' => '031', 'spclty' => '01', 'is_appointed' => false],
+    // R07: One-Stop Service (Thai Med 005)
+    ['vn' => 'R07', 'hn' => 'RH7', 'vstdate' => '2026-12-07', 'vsttime' => '09:15:00', 'main_dep' => '005', 'spclty' => '01', 'is_appointed' => false],
+    // R08: Annual Blood (spclty 31) on OPD depcode 031
+    ['vn' => 'R08', 'hn' => 'RH8', 'vstdate' => '2026-12-07', 'vsttime' => '09:20:00', 'main_dep' => '031', 'spclty' => '31', 'is_appointed' => false],
+    // R09: Admit (an)
+    ['vn' => 'R09', 'hn' => 'RH9', 'vstdate' => '2026-12-07', 'vsttime' => '09:25:00', 'main_dep' => '031', 'spclty' => '01', 'an' => '690099999'],
+    // R10: ER (is_er)
+    ['vn' => 'R10', 'hn' => 'RH10', 'vstdate' => '2026-12-07', 'vsttime' => '09:30:00', 'main_dep' => '031', 'spclty' => '01', 'is_er' => true],
+    // R11: Cancelled (is_cancelled)
+    ['vn' => 'R11', 'hn' => 'RH11', 'vstdate' => '2026-12-07', 'vsttime' => '09:35:00', 'main_dep' => '031', 'spclty' => '01', 'is_cancelled' => true],
+    // R12: Left Without Seen Z532 (is_left_without_seen)
+    ['vn' => 'R12', 'hn' => 'RH12', 'vstdate' => '2026-12-07', 'vsttime' => '09:40:00', 'main_dep' => '031', 'spclty' => '01', 'is_left_without_seen' => true],
+    // R13: Lunch break overlap (11:30 -> 13:10)
+    ['vn' => 'R13', 'hn' => 'RH13', 'vstdate' => '2026-12-07', 'vsttime' => '11:30:00', 'main_dep' => '031', 'spclty' => '01', 'is_appointed' => false],
+];
+$reconEvents = [
+    // R01: 08:00 -> 08:50 (50m) + 19:00 batch billing
+    ['vn' => 'R01', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 08:10:00', 'service_end_datetime' => '2026-12-07 08:15:00', 'service_time_second' => 300],
+    ['vn' => 'R01', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-07 08:25:00', 'service_end_datetime' => '2026-12-07 08:35:00', 'service_time_second' => 600],
+    ['vn' => 'R01', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-07 08:45:00', 'service_end_datetime' => '2026-12-07 08:50:00', 'service_time_second' => 300],
+    ['vn' => 'R01', 'depcode' => '007', 'ovst_service_time_type_code' => 'OPD-FINANCE', 'service_begin_datetime' => '2026-12-07 19:00:00', 'service_end_datetime' => '2026-12-07 19:02:00', 'service_time_second' => 120],
+    // R02: 07:30 -> 09:45 (135m, band 121-150)
+    ['vn' => 'R02', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 07:50:00', 'service_end_datetime' => '2026-12-07 07:55:00', 'service_time_second' => 300],
+    ['vn' => 'R02', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-07 09:00:00', 'service_end_datetime' => '2026-12-07 09:15:00', 'service_time_second' => 900],
+    ['vn' => 'R02', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-07 09:40:00', 'service_end_datetime' => '2026-12-07 09:45:00', 'service_time_second' => 300],
+    // R03: 13:10 -> 15:55 (165m, band >150)
+    ['vn' => 'R03', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-14 13:20:00', 'service_end_datetime' => '2026-12-14 13:25:00', 'service_time_second' => 300],
+    ['vn' => 'R03', 'depcode' => '009', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-14 15:10:00', 'service_end_datetime' => '2026-12-14 15:25:00', 'service_time_second' => 900],
+    ['vn' => 'R03', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-14 15:50:00', 'service_end_datetime' => '2026-12-14 15:55:00', 'service_time_second' => 300],
+    // R04: 16:15 -> 17:30 (75m, band 61-90), no doctor event
+    ['vn' => 'R04', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-14 16:25:00', 'service_end_datetime' => '2026-12-14 16:30:00', 'service_time_second' => 300],
+    ['vn' => 'R04', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-14 17:25:00', 'service_end_datetime' => '2026-12-14 17:30:00', 'service_time_second' => 300],
+    // R05: 09:00:00 -> 09:00:30 (0.5m < 1m)
+    ['vn' => 'R05', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 09:00:10', 'service_end_datetime' => '2026-12-07 09:00:30', 'service_time_second' => 20],
+    // R06: 13:05:00 -> 21:15:00 (490m > 480m)
+    ['vn' => 'R06', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 21:10:00', 'service_end_datetime' => '2026-12-07 21:15:00', 'service_time_second' => 300],
+    // R07..R13 events
+    ['vn' => 'R07', 'depcode' => '005', 'ovst_service_time_type_code' => 'OPD-DOCTOR', 'service_begin_datetime' => '2026-12-07 09:20:00', 'service_end_datetime' => '2026-12-07 09:40:00', 'service_time_second' => 1200],
+    ['vn' => 'R08', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 09:25:00', 'service_end_datetime' => '2026-12-07 09:30:00', 'service_time_second' => 300],
+    ['vn' => 'R09', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 09:30:00', 'service_end_datetime' => '2026-12-07 09:35:00', 'service_time_second' => 300],
+    ['vn' => 'R10', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 09:35:00', 'service_end_datetime' => '2026-12-07 09:40:00', 'service_time_second' => 300],
+    ['vn' => 'R11', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 09:40:00', 'service_end_datetime' => '2026-12-07 09:45:00', 'service_time_second' => 300],
+    ['vn' => 'R12', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 09:45:00', 'service_end_datetime' => '2026-12-07 09:50:00', 'service_time_second' => 300],
+    ['vn' => 'R13', 'depcode' => '031', 'ovst_service_time_type_code' => 'OPD-SCREEN', 'service_begin_datetime' => '2026-12-07 11:40:00', 'service_end_datetime' => '2026-12-07 11:45:00', 'service_time_second' => 300],
+    ['vn' => 'R13', 'depcode' => '010', 'ovst_service_time_type_code' => 'OPD-RX-DISPENSE', 'service_begin_datetime' => '2026-12-07 13:05:00', 'service_end_datetime' => '2026-12-07 13:10:00', 'service_time_second' => 300],
+];
+$reconLabs = [
+    ['vn' => 'R03', 'lab_order_number' => 2001, 'order_date' => '2026-12-14', 'order_time' => '13:30:00', 'receive_date' => '2026-12-14', 'receive_time' => '13:45:00', 'report_date' => '2026-12-14', 'report_time' => '14:30:00'],
+];
+
+// 10a. ALL 6 switches ON (default standard OPD)
+$repAllOn = $service->analyzeRawData($reconVisits, $reconEvents, $reconLabs, $deptCatalog, [
+    'start_date' => '2026-12-07',
+    'end_date' => '2026-12-14',
+]);
+$recOn = $repAllOn['summary']['reconciliation'];
+check($recOn['raw_total_visits'] === 13, 'Reconciliation (all ON): raw_total_visits === 13');
+check($recOn['excluded_one_stop'] === 1, 'Reconciliation (all ON): excluded_one_stop === 1 (R07)');
+check($recOn['excluded_annual_blood'] === 1, 'Reconciliation (all ON): excluded_annual_blood === 1 (R08)');
+check($recOn['excluded_admit'] === 1, 'Reconciliation (all ON): excluded_admit === 1 (R09)');
+check($recOn['excluded_er'] === 1, 'Reconciliation (all ON): excluded_er === 1 (R10)');
+check($recOn['excluded_cancelled'] === 1, 'Reconciliation (all ON): excluded_cancelled === 1 (R11)');
+check($recOn['excluded_left_without_seen'] === 1, 'Reconciliation (all ON): excluded_left_without_seen === 1 (R12)');
+check($recOn['excluded_abnormal_total'] === 4, 'Reconciliation (all ON): excluded_abnormal_total === 4');
+check($recOn['excluded_lunch_break'] === 1, 'Reconciliation (all ON): excluded_lunch_break === 1 (R13)');
+check($recOn['excluded_short_or_outlier_visits'] === 2, 'Reconciliation (all ON): excluded_short_or_outlier_visits === 2 (R05 <1m, R06 >480m)');
+check($recOn['analyzed_visits'] === 4, 'Reconciliation (all ON): analyzed_visits === 4 (R01..R04)');
+check($recOn['excluded_retroactive_events'] === 1, 'Reconciliation (all ON): excluded_retroactive_events === 1 (R01 19:00 finance)');
+check(
+    ($recOn['raw_total_visits']
+        - $recOn['excluded_one_stop']
+        - $recOn['excluded_annual_blood']
+        - $recOn['excluded_abnormal_total']
+        - $recOn['excluded_lunch_break']
+        - $recOn['excluded_short_or_outlier_visits']) === $recOn['analyzed_visits'],
+    'Exact reconciliation equation holds when all 6 switches ON (13 - 1 - 1 - 4 - 1 - 2 === 4)'
+);
+
+// 10b. ALL 6 switches OFF (100% raw ovst!)
+$repAllOff = $service->analyzeRawData($reconVisits, $reconEvents, $reconLabs, $deptCatalog, [
+    'start_date' => '2026-12-07',
+    'end_date' => '2026-12-14',
+    'exclude_one_stop' => '0',
+    'exclude_annual_blood' => '0',
+    'exclude_abnormal' => '0',
+    'exclude_lunch_break' => '0',
+    'exclude_retroactive' => '0',
+    'include_outliers' => '1',
+]);
+$recOff = $repAllOff['summary']['reconciliation'];
+check($repAllOff['summary']['visit_count'] === 13, 'ALL 6 switches OFF: visit_count === 13 (100% raw ovst)');
+check($repAllOff['summary']['visit_count'] === $recOff['raw_total_visits'], 'ALL 6 switches OFF: visit_count === raw_total_visits');
+check($recOff['excluded_one_stop'] === 0, 'ALL 6 switches OFF: excluded_one_stop === 0');
+check($recOff['excluded_annual_blood'] === 0, 'ALL 6 switches OFF: excluded_annual_blood === 0');
+check($recOff['excluded_abnormal_total'] === 0, 'ALL 6 switches OFF: excluded_abnormal_total === 0');
+check($recOff['excluded_lunch_break'] === 0, 'ALL 6 switches OFF: excluded_lunch_break === 0');
+check($recOff['excluded_short_or_outlier_visits'] === 0, 'ALL 6 switches OFF: excluded_short_or_outlier_visits === 0');
+check($recOff['excluded_retroactive_events'] === 0, 'ALL 6 switches OFF: excluded_retroactive_events === 0');
+check($recOff['analyzed_visits'] === 13, 'ALL 6 switches OFF: analyzed_visits === 13 (100% of raw visits)');
+// When exclude_one_stop=0, One-Stop node (005) appears in mindmap with lane='one_stop'
+$hasOneStopLane = false;
+foreach ($repAllOff['mindmap']['nodes'] as $mmNode) {
+    if (($mmNode['lane'] ?? '') === 'one_stop') {
+        $hasOneStopLane = true;
+    }
+}
+check($hasOneStopLane, 'When exclude_one_stop=0, mindmap includes lane=one_stop node for dep 005');
+
+// 10c. 1-480 min valid range toggle check (include_outliers=0 vs 1 while keeping other 5 filters ON)
+$repOutliersOn = $service->analyzeRawData($reconVisits, $reconEvents, $reconLabs, $deptCatalog, [
+    'start_date' => '2026-12-07',
+    'end_date' => '2026-12-14',
+    'include_outliers' => '1',
+]);
+check($repOutliersOn['summary']['reconciliation']['excluded_short_or_outlier_visits'] === 0, 'include_outliers=1 keeps R05 (<1m) and R06 (>480m)');
+check($repOutliersOn['summary']['reconciliation']['analyzed_visits'] === 6, 'include_outliers=1 analyzed_visits increases from 4 to 6');
+checkApprox((float) $repOutliersOn['summary']['min_total_min'], 0.5, 0.01, 'include_outliers=1 includes 0.5m (<1m) visit');
+checkApprox((float) $repOutliersOn['summary']['max_total_min'], 490.0, 0.01, 'include_outliers=1 includes 490m (>480m) visit');
+
+/* ============================================================================
+ * 11. MOPH 2570 Executive Sections: 5-Band Traffic-Light, 4-Group Cohort Matrix
+ *     (with xray_head), Data Quality (>=80%), 5 Time Periods, Daily & Weekly Trends
+ * ============================================================================ */
+// 5-band Traffic-Light on $repAllOn (4 analyzed visits: R01=50m, R04=75m, R02=135m, R03=165m)
+$sOn = $repAllOn['summary'];
+check($sOn['valid_timed_visits'] === 4, '5-band: valid_timed_visits === 4');
+checkApprox((float) $sOn['within_60_pct'], 25.0, 0.01, '5-band: <=60m is 25% (R01=50m)');
+checkApprox((float) $sOn['band_61_90_pct'], 25.0, 0.01, '5-band: 61-90m is 25% (R04=75m)');
+checkApprox((float) $sOn['within_90_pct'], 50.0, 0.01, '5-band: <=90m is 50%');
+checkApprox((float) $sOn['band_91_120_pct'], 0.0, 0.01, '5-band: 91-120m is 0%');
+checkApprox((float) $sOn['within_120_pct'], 50.0, 0.01, '5-band: <=120m is 50%');
+checkApprox((float) $sOn['band_121_150_pct'], 25.0, 0.01, '5-band: 121-150m is 25% (R02=135m)');
+check($sOn['band_121_150_count'] === 1, '5-band: band_121_150_count === 1');
+checkApprox((float) $sOn['over_150_pct'], 25.0, 0.01, '5-band: >150m is 25% (R03=165m)');
+check($sOn['over_150_count'] === 1, '5-band: over_150_count === 1');
+checkApprox((float) $sOn['over_120_pct'], 50.0, 0.01, '5-band: >120m is 50%');
+
+// 4-Group Cohort Matrix (including xray_head routing R02 to appointed_with_ancillary!)
+check(count($repAllOn['cohort_matrix']) === 4, 'cohort_matrix has exactly 4 groups');
+$cohortByKey = [];
+foreach ($repAllOn['cohort_matrix'] as $cg) {
+    $cohortByKey[$cg['group_key']] = $cg;
+}
+check($cohortByKey['walk_in_no_ancillary']['valid_visits'] === 1, 'Cohort walk_in_no_ancillary has R01 (1 valid visit)');
+check($cohortByKey['walk_in_with_ancillary']['valid_visits'] === 1, 'Cohort walk_in_with_ancillary has R03 (Lab, 1 valid visit)');
+check($cohortByKey['appointed_no_ancillary']['valid_visits'] === 1, 'Cohort appointed_no_ancillary has R04 (1 valid visit)');
+check($cohortByKey['appointed_with_ancillary']['valid_visits'] === 1, 'Cohort appointed_with_ancillary has R02 (X-Ray only via xray_head, 1 valid visit)');
+checkApprox((float) $cohortByKey['walk_in_no_ancillary']['pass_120_pct'], 100.0, 0.01, 'Cohort walk_in_no_ancillary pass_120_pct = 100%');
+checkApprox((float) $cohortByKey['appointed_with_ancillary']['pass_120_pct'], 0.0, 0.01, 'Cohort appointed_with_ancillary pass_120_pct = 0% (135m)');
+
+// Data Quality (>=80% standard): in $repAllOn effective_visits = 6 (R01..R06); only R01,R02,R03 have all 3 (screen+doctor+exit) => 3/6 = 50% (<80%)
+$dqFail = $repAllOn['data_quality'];
+check($dqFail['total_visits'] === 6, 'data_quality total_visits === 6');
+checkApprox((float) $dqFail['pct_screen'], 100.0, 0.01, 'data_quality pct_screen === 100%');
+checkApprox((float) $dqFail['full_completeness_pct'], 50.0, 0.01, 'data_quality full_completeness_pct === 50% (3/6)');
+check($dqFail['passes_80_pct'] === false, 'data_quality passes_80_pct === false when 50% < 80%');
+
+// Data Quality passing >=80% on $report60? Wait: test a clean 100% dataset (R01 + R02 + R03)
+$repDqPass = $service->analyzeRawData(
+    array_slice($reconVisits, 0, 3),
+    array_slice($reconEvents, 0, 10),
+    $reconLabs,
+    $deptCatalog,
+    ['start_date' => '2026-12-07', 'end_date' => '2026-12-14']
+);
+checkApprox((float) $repDqPass['data_quality']['full_completeness_pct'], 100.0, 0.01, 'data_quality full_completeness_pct === 100% when all visits have screen+doctor+exit');
+check($repDqPass['data_quality']['passes_80_pct'] === true, 'data_quality passes_80_pct === true when >= 80%');
+
+// 5 Time-Period Summary
+check(count($repAllOn['time_periods']) === 5, 'time_periods returns all 5 standard periods');
+$tpByKey = [];
+foreach ($repAllOn['time_periods'] as $tp) {
+    $tpByKey[$tp['key']] = $tp;
+}
+foreach (['early_morning', 'morning_peak', 'late_morning', 'afternoon', 'after_hours'] as $tpKey) {
+    check(isset($tpByKey[$tpKey]), "time_periods contains {$tpKey}");
+}
+check($tpByKey['early_morning']['valid_visits'] === 1, 'time_periods early_morning (<08:00) has R02');
+check($tpByKey['morning_peak']['valid_visits'] === 1, 'time_periods morning_peak (08:00-10:59) has R01');
+check($tpByKey['afternoon']['valid_visits'] === 1, 'time_periods afternoon (13:00-15:59) has R03');
+check($tpByKey['after_hours']['valid_visits'] === 1, 'time_periods after_hours (>=16:00) has R04');
+
+// Daily & Weekly Trends (2 dates in 2 ISO weeks: 2026-12-07 & 2026-12-14)
+check(count($repAllOn['trends']['daily']) === 2, 'trends.daily has 2 dates (2026-12-07 & 2026-12-14)');
+check($repAllOn['trends']['daily'][0]['date'] === '2026-12-07', 'trends.daily sorted ascending (first 2026-12-07)');
+check($repAllOn['trends']['daily'][0]['date_th'] === '07/12/2569', 'trends.daily formats Thai BE date_th');
+check(count($repAllOn['trends']['weekly']) === 2, 'trends.weekly has 2 ISO weeks');
+check(!empty($repAllOn['trends']['weekly'][0]['year_week']) && !empty($repAllOn['trends']['weekly'][0]['week_label']), 'trends.weekly includes year_week and week_label');
+
+echo "PASS: All {$assertions} Queue-Flow MOPH 2570 KPI, 6-Toggle Reconciliation, SQL contract, PDPA, Excel workbook, and frontend wiring assertions passed.\n";

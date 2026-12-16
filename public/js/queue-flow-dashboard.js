@@ -26,6 +26,8 @@
         mindmap: null,
         bottleneckChart: null,
         deptJourneyChart: null,
+        trendChart: null,
+        trendMode: 'daily', // 'daily' | 'weekly'
         dataAbort: null,
         visitsAbort: null,
         timelineAbort: null,
@@ -195,8 +197,11 @@
         var visitGroupEl = document.getElementById('qfVisitGroup');
         var labFilterEl = document.getElementById('qfLabFilter');
         var depcodeEl = document.getElementById('qfDepcode');
+        var excludeOneStopEl = document.getElementById('qfExcludeOneStop');
         var excludeAnnualBloodEl = document.getElementById('qfExcludeAnnualBlood');
+        var excludeAbnormalEl = document.getElementById('qfExcludeAbnormal');
         var excludeLunchBreakEl = document.getElementById('qfExcludeLunchBreak');
+        var excludeRetroactiveEl = document.getElementById('qfExcludeRetroactive');
         var outliersEl = document.getElementById('qfIncludeOutliers');
 
         return {
@@ -207,11 +212,53 @@
             visit_group: visitGroupEl ? visitGroupEl.value : 'all',
             lab_filter: labFilterEl ? labFilterEl.value : 'all',
             depcode: depcodeEl ? depcodeEl.value : 'all',
+            exclude_one_stop: (!excludeOneStopEl || excludeOneStopEl.checked) ? '1' : '0',
             exclude_annual_blood: (!excludeAnnualBloodEl || excludeAnnualBloodEl.checked) ? '1' : '0',
+            exclude_abnormal: (!excludeAbnormalEl || excludeAbnormalEl.checked) ? '1' : '0',
             exclude_lunch_break: (!excludeLunchBreakEl || excludeLunchBreakEl.checked) ? '1' : '0',
+            exclude_retroactive: (!excludeRetroactiveEl || excludeRetroactiveEl.checked) ? '1' : '0',
             include_outliers: outliersEl && outliersEl.checked ? '1' : '0',
             bucket_minutes: String(state.bucketMinutes)
         };
+    }
+
+    function syncHygienePresetButtons() {
+        var f = collectMainFilters();
+        var isStandard = f.exclude_one_stop === '1' &&
+            f.exclude_annual_blood === '1' &&
+            f.exclude_abnormal === '1' &&
+            f.exclude_lunch_break === '1' &&
+            f.exclude_retroactive === '1' &&
+            f.include_outliers === '0';
+        var isRawAll = f.exclude_one_stop === '0' &&
+            f.exclude_annual_blood === '0' &&
+            f.exclude_abnormal === '0' &&
+            f.exclude_lunch_break === '0' &&
+            f.exclude_retroactive === '0' &&
+            f.include_outliers === '1';
+
+        var stdBtn = document.getElementById('qfPresetStandardOpd');
+        var rawBtn = document.getElementById('qfPresetRawAll');
+        if (stdBtn) stdBtn.classList.toggle('is-active', isStandard);
+        if (rawBtn) rawBtn.classList.toggle('is-active', isRawAll);
+    }
+
+    function applyHygienePreset(mode) {
+        var isRaw = mode === 'raw_all';
+        var map = {
+            qfExcludeOneStop: !isRaw,
+            qfExcludeAnnualBlood: !isRaw,
+            qfExcludeAbnormal: !isRaw,
+            qfExcludeLunchBreak: !isRaw,
+            qfExcludeRetroactive: !isRaw,
+            qfIncludeOutliers: isRaw
+        };
+        Object.keys(map).forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.checked = map[id];
+        });
+        syncHygienePresetButtons();
+        loadAllData(true);
     }
 
     function buildQueryString(params) {
@@ -349,70 +396,8 @@
         // Header metadata badges
         setElText('qfUpdatedAtText', filters.updated_at ? ('อัปเดตล่าสุด: ' + filters.updated_at) : 'อัปเดตล่าสุด: —');
 
-        var oneStopBadge = document.getElementById('qfOneStopBadge');
-        if (oneStopBadge) {
-            var exOs = fmtInt(summary.excluded_one_stop_visits || 0);
-            oneStopBadge.innerHTML =
-                '<i class="fas fa-stethoscope"></i> เฉพาะผู้ป่วยนอก OPD (ตัด One-Stop ออก ' + escapeHtml(exOs) + ' visits)';
-            oneStopBadge.classList.remove('is-hidden');
-        }
-
-        var hygieneBadge = document.getElementById('qfHygieneBadge');
-        if (hygieneBadge) {
-            var exAbn = toNum(summary.excluded_abnormal_visits) || 0;
-            var exBatch = toNum(summary.excluded_batch_billing_events) || 0;
-            var exAud = toNum(summary.excluded_audit_events) || 0;
-            if (exAbn > 0 || exBatch > 0 || exAud > 0) {
-                hygieneBadge.innerHTML =
-                    '<i class="fas fa-shield-alt"></i> คัดกรองเคสไม่ปกติ: ตัด Admit/ER/ยกเลิก ' +
-                    escapeHtml(fmtInt(exAbn)) + ' visits • ปิดบิลย้อนหลัง ' +
-                    escapeHtml(fmtInt(exBatch + exAud)) + ' รายการ';
-                hygieneBadge.classList.remove('is-hidden');
-            } else {
-                hygieneBadge.classList.add('is-hidden');
-            }
-        }
-
-        var annualBloodBadge = document.getElementById('qfAnnualBloodBadge');
-        var excludeAnnualBlood = filters.exclude_annual_blood !== false;
-        if (annualBloodBadge) {
-            if (excludeAnnualBlood) {
-                var exAb = fmtInt(summary.excluded_annual_blood_visits || 0);
-                annualBloodBadge.innerHTML =
-                    '<i class="fas fa-vial"></i> ตัด 30 เจาะเลือด (spclty 31) ออก ' + escapeHtml(exAb) + ' visits';
-                annualBloodBadge.classList.remove('is-hidden');
-            } else {
-                annualBloodBadge.classList.add('is-hidden');
-            }
-        }
-
-        var lunchBreakBadge = document.getElementById('qfLunchBreakBadge');
-        var excludeLunchBreak = filters.exclude_lunch_break !== false;
-        if (lunchBreakBadge) {
-            if (excludeLunchBreak) {
-                var exLb = fmtInt(summary.excluded_lunch_break_visits || 0);
-                lunchBreakBadge.innerHTML =
-                    '<i class="fas fa-utensils"></i> ตัดพักเที่ยง 12:00–13:00 ออก ' + escapeHtml(exLb) + ' visits';
-                lunchBreakBadge.classList.remove('is-hidden');
-            } else {
-                lunchBreakBadge.classList.add('is-hidden');
-            }
-        }
-
-        var outlierBadge = document.getElementById('qfOutlierBadge');
-        var includeOutliers = !!filters.include_outliers;
-        if (outlierBadge) {
-            if (!includeOutliers) {
-                var exSeg = fmtInt(summary.excluded_outlier_segments || 0);
-                var exVis = fmtInt(summary.excluded_outlier_visits || 0);
-                outlierBadge.innerHTML =
-                    '<i class="fas fa-filter"></i> ตัดเคสผิดปกติออก ' +
-                    escapeHtml(exSeg) + ' ช่วง (' + escapeHtml(exVis) + ' visits)';
-                outlierBadge.classList.remove('is-hidden');
-            } else {
-                outlierBadge.classList.add('is-hidden');
-            }
-        }
+        syncHygienePresetButtons();
+        renderReconciliationBar(summary, filters);
 
         populateDepartmentSelects(data.filter_options && data.filter_options.departments ? data.filter_options.departments : []);
         renderGoalBanner(summary);
@@ -421,8 +406,114 @@
         renderStagesGrid(data.stages || []);
         renderBottleneckChart(data.bottlenecks || []);
         renderDeptJourneyChart(data.departments || []);
+        renderCohortMatrix(data.cohort_matrix || []);
+        renderDataQuality(data.data_quality || {});
+        renderTimePeriods(data.time_periods || []);
+        renderTrendChart(data.trends || {});
         renderHeatmap(data.density || {});
         renderDepartmentsTable(data.departments || []);
+    }
+
+    function renderReconciliationBar(summary, filters) {
+        var bar = document.getElementById('qfReconciliationBar');
+        if (!bar) return;
+
+        var rec = (summary && summary.reconciliation && typeof summary.reconciliation === 'object')
+            ? summary.reconciliation
+            : {};
+        var f = filters || {};
+
+        var analyzed = toNum(rec.analyzed_visits);
+        if (analyzed === null) analyzed = toNum(summary.visit_count) || 0;
+
+        var exOneStop = toNum(rec.excluded_one_stop);
+        if (exOneStop === null) exOneStop = toNum(summary.excluded_one_stop_visits) || 0;
+
+        var exBlood = toNum(rec.excluded_annual_blood);
+        if (exBlood === null) exBlood = toNum(summary.excluded_annual_blood_visits) || 0;
+
+        var exAdmit = toNum(rec.excluded_admit) || 0;
+        var exEr = toNum(rec.excluded_er) || 0;
+        var exCancel = toNum(rec.excluded_cancelled) || 0;
+        var exLwbs = toNum(rec.excluded_left_without_seen) || 0;
+        var exAbnTotal = toNum(rec.excluded_abnormal_total);
+        if (exAbnTotal === null) {
+            exAbnTotal = toNum(summary.excluded_abnormal_visits);
+            if (exAbnTotal === null) exAbnTotal = exAdmit + exEr + exCancel + exLwbs;
+        }
+
+        var exLunch = toNum(rec.excluded_lunch_break);
+        if (exLunch === null) exLunch = toNum(summary.excluded_lunch_break_visits) || 0;
+
+        var exOutlier = toNum(rec.excluded_short_or_outlier_visits);
+        if (exOutlier === null) exOutlier = toNum(summary.excluded_outlier_visits) || 0;
+
+        var exRetro = toNum(rec.excluded_retroactive_events);
+        if (exRetro === null) {
+            exRetro = (toNum(summary.excluded_batch_billing_events) || 0) + (toNum(summary.excluded_audit_events) || 0);
+        }
+
+        var rawTotal = toNum(rec.raw_total_visits);
+        if (rawTotal === null) {
+            rawTotal = analyzed + exOneStop + exBlood + exAbnTotal + exLunch + exOutlier;
+        }
+        var keptPct = rawTotal > 0 ? ((analyzed / rawTotal) * 100) : 0;
+
+        var abnSubParts = [];
+        if (exAdmit > 0) abnSubParts.push('Admit ' + fmtInt(exAdmit));
+        if (exEr > 0) abnSubParts.push('ER ' + fmtInt(exEr));
+        if (exCancel > 0) abnSubParts.push('ยกเลิก ' + fmtInt(exCancel));
+        if (exLwbs > 0) abnSubParts.push('Z532 ' + fmtInt(exLwbs));
+        var abnSubText = abnSubParts.length > 0
+            ? abnSubParts.join(' • ')
+            : 'Admit 0 • ER 0 • ยกเลิก 0 • Z532 0';
+
+        var isOneStopOn = f.exclude_one_stop !== false;
+        var isBloodOn = f.exclude_annual_blood !== false;
+        var isAbnOn = f.exclude_abnormal !== false;
+        var isLunchOn = f.exclude_lunch_break !== false;
+        var isRetroOn = f.exclude_retroactive !== false;
+        var isOutlierCutOn = !f.include_outliers;
+
+        function minusChip(label, count, isActive, sub, titleAttr) {
+            var cls = 'qf-recon-chip is-minus' + (!isActive ? ' is-off' : (count <= 0 ? ' is-zero' : ''));
+            var statusTag = !isActive ? ' (ปิดกรอง)' : '';
+            return '<div class="' + cls + '"' + (titleAttr ? ' title="' + escapeHtml(titleAttr) + '"' : '') + '>' +
+                '<span>− ' + escapeHtml(label) + ': <strong>' + escapeHtml(fmtInt(count)) + '</strong>' + escapeHtml(statusTag) + '</span>' +
+                (sub ? '<span class="qf-recon-sub">' + escapeHtml(sub) + '</span>' : '') +
+            '</div>';
+        }
+
+        var html =
+            '<div class="qf-recon-head">' +
+                '<span><i class="fas fa-funnel-dollar"></i> สรุปยอด Visit หายไปไหน? (Visit Reconciliation)</span>' +
+                '<span style="font-size:11.5px;font-weight:600;color:#64748b;">เทียบยอดดิบตาราง ovst → ยอดวิเคราะห์จริง</span>' +
+            '</div>' +
+            '<div class="qf-recon-flow">' +
+                '<div class="qf-recon-chip is-raw" title="จำนวน Visit ดิบทั้งหมดในช่วงวันที่และตัวกรองหลักจากตาราง ovst">' +
+                    '<span>ยอด Visit ดิบทั้งหมด (ovst): <strong>' + escapeHtml(fmtInt(rawTotal)) + '</strong> ราย</span>' +
+                '</div>' +
+                '<span class="qf-recon-arrow">→</span>' +
+                minusChip('One-Stop', exOneStop, isOneStopOn, '', 'จุดบริการ One-Stop Service ที่ถูกตัดออก') +
+                '<span class="qf-recon-arrow">→</span>' +
+                minusChip('30 เจาะเลือด', exBlood, isBloodOn, '', 'เจาะเลือดประจำปี รพ.สต. (spclty 31)') +
+                '<span class="qf-recon-arrow">→</span>' +
+                minusChip('Admit/ER/ยกเลิก/Z532', exAbnTotal, isAbnOn, abnSubText, 'รายละเอียด: ' + abnSubText) +
+                '<span class="qf-recon-arrow">→</span>' +
+                minusChip('พักเที่ยง', exLunch, isLunchOn, '', 'เคสที่ทับซ้อนช่วงพักเที่ยง 12:00–13:00 น.') +
+                '<span class="qf-recon-arrow">→</span>' +
+                minusChip('เวลา <1 น. / >8 ชม.', exOutlier, isOutlierCutOn, '', 'เคสเวลารวมผิดปกติ (< 1 นาที หรือ > 480 นาที)') +
+                '<span class="qf-recon-arrow">→</span>' +
+                '<div class="qf-recon-chip is-result" title="ยอด Visit สุทธิที่ใช้คำนวณสถิติและกราฟทั้งหมดบนหน้านี้">' +
+                    '<span>= ยอดที่ใช้คำนวณจริง: <strong>' + escapeHtml(fmtInt(analyzed)) + '</strong> ราย (' + escapeHtml(fmtPct(keptPct)) + ')</span>' +
+                '</div>' +
+            '</div>' +
+            '<div class="qf-recon-note">' +
+                '<span><i class="fas fa-info-circle"></i> ตัดบันทึกย้อนหลังออก <strong>' + escapeHtml(fmtInt(exRetro)) + '</strong> รายการ (ยังนับ Visit อยู่' +
+                (isRetroOn ? '' : ' • ปัจจุบันปิดการตัดบันทึกย้อนหลัง') + ')</span>' +
+            '</div>';
+
+        bar.innerHTML = html;
     }
 
     function populateDepartmentSelects(departments) {
@@ -481,6 +572,24 @@
         var w120Cnt = toNum(summary.within_120_count) || 0;
         var over120Cnt = toNum(summary.over_120_count) || 0;
 
+        var b121_150Pct = toNum(summary.band_121_150_pct);
+        var over150Pct = toNum(summary.over_150_pct);
+        var b121_150Cnt = toNum(summary.band_121_150_count);
+        var over150Cnt = toNum(summary.over_150_count);
+        if (b121_150Pct === null && over150Pct === null) {
+            b121_150Pct = 0;
+            over150Pct = over120Pct;
+            b121_150Cnt = 0;
+            over150Cnt = over120Cnt;
+        } else {
+            if (b121_150Pct === null) b121_150Pct = Math.max(0, over120Pct - (over150Pct || 0));
+            if (over150Pct === null) over150Pct = Math.max(0, over120Pct - b121_150Pct);
+            if (b121_150Cnt === null) b121_150Cnt = Math.max(0, over120Cnt - (over150Cnt || 0));
+            if (over150Cnt === null) over150Cnt = Math.max(0, over120Cnt - b121_150Cnt);
+        }
+        var validTimed = toNum(summary.valid_timed_visits);
+        var timedCovPct = toNum(summary.timed_coverage_pct);
+
         var bannerEl = document.getElementById('qfGoalBanner');
         var passPctEl = document.getElementById('qfGoalPassPct');
         var countsEl = document.getElementById('qfGoalCounts');
@@ -517,10 +626,12 @@
             passPctEl.classList.toggle('is-crit', w120Pct < 60);
         }
         if (countsEl) {
+            var sampleBasis = validTimed !== null ? validTimed : totalSamples;
+            var covNote = timedCovPct !== null ? (' • ลงเวลาครบ ' + escapeHtml(fmtPct(timedCovPct))) : '';
             countsEl.innerHTML =
                 'ผ่านเกณฑ์ <strong>' + escapeHtml(fmtInt(w120Cnt)) + '</strong> ราย • ' +
                 'เกิน ' + escapeHtml(String(targetMin)) + ' น. <strong class="qf-text-crit">' +
-                escapeHtml(fmtInt(over120Cnt)) + '</strong> ราย (จาก ' + escapeHtml(fmtInt(totalSamples)) + ' ราย)';
+                escapeHtml(fmtInt(over120Cnt)) + '</strong> ราย (จาก ' + escapeHtml(fmtInt(sampleBasis)) + ' ราย' + covNote + ')';
         }
 
         var diff = avgMin - targetMin;
@@ -555,22 +666,24 @@
         placePin('qfRulerPinMean', 'qfRulerLblMean', avgMin, 'เฉลี่ย');
         placePin('qfRulerPinP90', 'qfRulerLblP90', p90Min, 'P90');
 
-        // 4-band distribution bar
+        // 5-band Traffic-Light distribution bar (MOPH 2570 Standard)
         var bandsBar = document.getElementById('qfGoalBandsBar');
         var bandsLegend = document.getElementById('qfGoalBandsLegend');
         if (bandsBar) {
             bandsBar.innerHTML =
                 '<div class="qf-band-seg is-fast" style="width:' + Math.max(0, w60Pct).toFixed(1) + '%;" title="≤60 น.: ' + escapeHtml(fmtInt(w60Cnt)) + ' ราย (' + escapeHtml(fmtPct(w60Pct)) + ')"></div>' +
                 '<div class="qf-band-seg is-good" style="width:' + Math.max(0, b61_90Pct).toFixed(1) + '%;" title="61–90 น.: ' + escapeHtml(fmtInt(b61_90Cnt)) + ' ราย (' + escapeHtml(fmtPct(b61_90Pct)) + ')"></div>' +
-                '<div class="qf-band-seg is-near" style="width:' + Math.max(0, b91_120Pct).toFixed(1) + '%;" title="91–120 น.: ' + escapeHtml(fmtInt(b91_120Cnt)) + ' ราย (' + escapeHtml(fmtPct(b91_120Pct)) + ')"></div>' +
-                '<div class="qf-band-seg is-over" style="width:' + Math.max(0, over120Pct).toFixed(1) + '%;" title=">120 น.: ' + escapeHtml(fmtInt(over120Cnt)) + ' ราย (' + escapeHtml(fmtPct(over120Pct)) + ')"></div>';
+                '<div class="qf-band-seg is-near" style="width:' + Math.max(0, b91_120Pct).toFixed(1) + '%;" title="91–120 น. (ผ่านเป้า): ' + escapeHtml(fmtInt(b91_120Cnt)) + ' ราย (' + escapeHtml(fmtPct(b91_120Pct)) + ')"></div>' +
+                '<div class="qf-band-seg is-warn-over" style="width:' + Math.max(0, b121_150Pct).toFixed(1) + '%;" title="121–150 น. (เฝ้าระวัง): ' + escapeHtml(fmtInt(b121_150Cnt)) + ' ราย (' + escapeHtml(fmtPct(b121_150Pct)) + ')"></div>' +
+                '<div class="qf-band-seg is-over" style="width:' + Math.max(0, over150Pct).toFixed(1) + '%;" title=">150 น. (เกินเกณฑ์วิกฤต): ' + escapeHtml(fmtInt(over150Cnt)) + ' ราย (' + escapeHtml(fmtPct(over150Pct)) + ')"></div>';
         }
         if (bandsLegend) {
             bandsLegend.innerHTML =
                 '<span><i class="qf-bdot is-fast"></i> ≤60 น.: <strong>' + escapeHtml(fmtNum(w60Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(w60Cnt)) + ')</span>' +
                 '<span><i class="qf-bdot is-good"></i> 61–90 น.: <strong>' + escapeHtml(fmtNum(b61_90Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(b61_90Cnt)) + ')</span>' +
-                '<span><i class="qf-bdot is-near"></i> 91–120 น.: <strong>' + escapeHtml(fmtNum(b91_120Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(b91_120Cnt)) + ')</span>' +
-                '<span class="qf-text-crit"><i class="qf-bdot is-over"></i> เกิน 120 น.: <strong>' + escapeHtml(fmtNum(over120Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(over120Cnt)) + ')</span>';
+                '<span><i class="qf-bdot is-near"></i> 91–120 น. (ผ่านเป้า): <strong>' + escapeHtml(fmtNum(b91_120Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(b91_120Cnt)) + ')</span>' +
+                '<span class="qf-text-warn"><i class="qf-bdot is-warn-over"></i> 121–150 น. (เฝ้าระวัง): <strong>' + escapeHtml(fmtNum(b121_150Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(b121_150Cnt)) + ')</span>' +
+                '<span class="qf-text-crit"><i class="qf-bdot is-over"></i> &gt;150 น. (วิกฤต): <strong>' + escapeHtml(fmtNum(over150Pct, 1)) + '%</strong> (' + escapeHtml(fmtInt(over150Cnt)) + ')</span>';
         }
     }
 
@@ -1112,6 +1225,240 @@
         });
     }
 
+    /* ================= 4B. Executive MOPH 2570 Analytics ================= */
+
+    function renderCohortMatrix(cohorts) {
+        var tbody = document.getElementById('qfCohortTableBody');
+        if (!tbody) return;
+
+        var list = Array.isArray(cohorts) ? cohorts : [];
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="10" class="qf-empty-row">ไม่มีข้อมูลแยกตาม 4 กลุ่มผู้ป่วยในช่วงวันที่ที่เลือก</td></tr>';
+            return;
+        }
+
+        var targetMin = (state.report && state.report.summary && toNum(state.report.summary.target_total_min)) || 120;
+        var html = '';
+        for (var i = 0; i < list.length; i++) {
+            var c = list[i] || {};
+            var passPct = toNum(c.pass_120_pct);
+            var avgTot = toNum(c.avg_total_min);
+            var passCls = passPct === null ? '' : (passPct >= 80 ? 'qf-text-ok' : (passPct >= 60 ? 'qf-text-warn' : 'qf-text-crit'));
+            var avgCls = avgTot === null ? '' : (avgTot <= 90 ? 'qf-text-ok' : (avgTot <= targetMin ? 'qf-text-warn' : 'qf-text-crit'));
+            var bnText = c.main_bottleneck && c.main_bottleneck !== '-' ? String(c.main_bottleneck) : 'ไม่พบคอขวดเด่น';
+            var bnCls = c.main_bottleneck && c.main_bottleneck !== '-' ? 'qf-cohort-bottleneck' : 'qf-cohort-bottleneck is-none';
+
+            html += '<tr>' +
+                '<td><strong style="color:#0f2a5f;">' + escapeHtml(c.label || c.group_key || '—') + '</strong></td>' +
+                '<td class="is-right qf-num"><strong>' + escapeHtml(fmtInt(c.visit_count)) + '</strong></td>' +
+                '<td class="is-right qf-num">' + escapeHtml(fmtInt(c.valid_visits)) + '</td>' +
+                '<td class="is-right qf-num"><strong class="' + passCls + '">' + escapeHtml(passPct !== null ? fmtPct(passPct) : '—') + '</strong></td>' +
+                '<td class="is-right qf-num"><strong class="' + avgCls + '">' + escapeHtml(fmtNum(c.avg_total_min, 1)) + '</strong></td>' +
+                '<td class="is-right qf-num">' + escapeHtml(fmtNum(c.median_total_min, 1)) + '</td>' +
+                '<td class="is-right qf-num">' + escapeHtml(fmtNum(c.avg_wait_screen_min, 1)) + '</td>' +
+                '<td class="is-right qf-num">' + escapeHtml(fmtNum(c.avg_wait_doctor_min, 1)) + '</td>' +
+                '<td class="is-right qf-num">' + escapeHtml(fmtNum(c.avg_pharmacy_min, 1)) + '</td>' +
+                '<td><span class="' + bnCls + '">' + escapeHtml(bnText) + '</span></td>' +
+            '</tr>';
+        }
+        tbody.innerHTML = html;
+    }
+
+    function renderDataQuality(dq) {
+        var box = document.getElementById('qfDataQualityBox');
+        if (!box) return;
+
+        var d = dq && typeof dq === 'object' ? dq : {};
+        var total = toNum(d.total_visits) || 0;
+        if (total <= 0) {
+            box.innerHTML = '<div class="qf-empty-row">ไม่มีข้อมูลประเมินความครบถ้วนการลงเวลา</div>';
+            return;
+        }
+
+        var pctScreen = Math.max(0, Math.min(100, toNum(d.pct_screen) || 0));
+        var pctDoctor = Math.max(0, Math.min(100, toNum(d.pct_doctor) || 0));
+        var pctExit = Math.max(0, Math.min(100, toNum(d.pct_exit) || 0));
+        var fullPct = Math.max(0, Math.min(100, toNum(d.full_completeness_pct) || 0));
+        var passes = typeof d.passes_80_pct === 'boolean' ? d.passes_80_pct : (fullPct >= 80);
+        var statusText = d.status_label || (passes ? 'ผ่านเกณฑ์ (≥80%)' : 'ควรปรับปรุง (<80%)');
+
+        function barClass(pct) {
+            if (pct >= 80) return 'is-pass';
+            if (pct >= 60) return 'is-warn';
+            return 'is-crit';
+        }
+
+        function dqRow(label, pct) {
+            return '<div class="qf-dq-item">' +
+                '<div class="qf-dq-item-head">' +
+                    '<span>' + escapeHtml(label) + '</span>' +
+                    '<strong class="qf-num ' + (pct >= 80 ? 'qf-text-ok' : (pct >= 60 ? 'qf-text-warn' : 'qf-text-crit')) + '">' + escapeHtml(fmtPct(pct)) + '</strong>' +
+                '</div>' +
+                '<div class="qf-dq-bar-track" title="เกณฑ์ สธ. ≥ 80%">' +
+                    '<div class="qf-dq-bar-fill ' + barClass(pct) + '" style="width:' + pct.toFixed(1) + '%;"></div>' +
+                    '<span class="qf-dq-threshold" title="เส้นเกณฑ์ สธ. 80%"></span>' +
+                '</div>' +
+            '</div>';
+        }
+
+        var badgeHtml = passes
+            ? '<span class="qf-badge qf-badge-ok"><span class="qf-dot qf-dot-ok"></span>' + escapeHtml(statusText) + '</span>'
+            : '<span class="qf-badge qf-badge-warn"><span class="qf-dot qf-dot-warn"></span>' + escapeHtml(statusText) + '</span>';
+
+        box.innerHTML =
+            '<div class="qf-dq-hero ' + (passes ? 'is-pass' : 'is-warn') + '">' +
+                '<div class="qf-dq-score-wrap">' +
+                    '<span class="qf-dq-score-lbl">ความครบถ้วนการลงเวลาทั้งเส้นทาง</span>' +
+                    '<div class="qf-dq-score">' + escapeHtml(fmtPct(fullPct)) + '</div>' +
+                '</div>' +
+                badgeHtml +
+            '</div>' +
+            '<div class="qf-dq-list">' +
+                dqRow('1. ลงเวลาซักประวัติ (Screen)', pctScreen) +
+                dqRow('2. ลงเวลาพบแพทย์ (Doctor)', pctDoctor) +
+                dqRow('3. ลงเวลาจบการบริการ / ห้องยา (Exit)', pctExit) +
+            '</div>' +
+            '<div class="qf-dq-foot">' +
+                '<span>ฐานประเมิน: <strong>' + escapeHtml(fmtInt(total)) + '</strong> Visit</span>' +
+                '<span>เส้นแนวตั้ง = เกณฑ์ สธ. 80%</span>' +
+            '</div>';
+    }
+
+    function renderTimePeriods(periods) {
+        var tbody = document.getElementById('qfTimePeriodsBody');
+        if (!tbody) return;
+
+        var list = (Array.isArray(periods) ? periods : []).slice().sort(function (a, b) {
+            return (toNum(a.order) || 99) - (toNum(b.order) || 99);
+        });
+
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="qf-empty-row">ไม่มีข้อมูลสรุปตามช่วงเวลาบริการ</td></tr>';
+            return;
+        }
+
+        var targetMin = (state.report && state.report.summary && toNum(state.report.summary.target_total_min)) || 120;
+        var html = '';
+        for (var i = 0; i < list.length; i++) {
+            var p = list[i] || {};
+            var passPct = toNum(p.pass_120_pct);
+            var avgTot = toNum(p.avg_total_min);
+            var passCls = passPct === null ? '' : (passPct >= 80 ? 'qf-text-ok' : (passPct >= 60 ? 'qf-text-warn' : 'qf-text-crit'));
+            var avgCls = avgTot === null ? '' : (avgTot <= 90 ? 'qf-text-ok' : (avgTot <= targetMin ? 'qf-text-warn' : 'qf-text-crit'));
+
+            html += '<tr>' +
+                '<td><strong style="color:#0f2a5f;">' + escapeHtml(p.label || p.key || '—') + '</strong></td>' +
+                '<td class="is-right qf-num"><strong>' + escapeHtml(fmtInt(p.visit_count)) + '</strong></td>' +
+                '<td class="is-right qf-num">' + escapeHtml(fmtInt(p.valid_visits)) + '</td>' +
+                '<td class="is-right qf-num"><strong class="' + passCls + '">' + escapeHtml(passPct !== null ? fmtPct(passPct) : '—') + '</strong></td>' +
+                '<td class="is-right qf-num"><strong class="' + avgCls + '">' + escapeHtml(fmtNum(p.avg_total_min, 1)) + '</strong></td>' +
+                '<td class="is-right qf-num">' + escapeHtml(fmtNum(p.median_total_min, 1)) + '</td>' +
+            '</tr>';
+        }
+        tbody.innerHTML = html;
+    }
+
+    function renderTrendChart(trends) {
+        var canvas = document.getElementById('qfTrendChart');
+        if (!canvas || typeof window.Chart === 'undefined') return;
+
+        if (state.trendChart) {
+            state.trendChart.destroy();
+            state.trendChart = null;
+        }
+
+        var t = trends && typeof trends === 'object' ? trends : {};
+        var mode = state.trendMode === 'weekly' ? 'weekly' : 'daily';
+        var rows = Array.isArray(t[mode]) ? t[mode] : [];
+
+        var labels = rows.map(function (r) {
+            return mode === 'weekly'
+                ? (r.week_label || r.year_week || '—')
+                : (r.date_th || r.date || '—');
+        });
+        var passData = rows.map(function (r) { return toNum(r.pass_120_pct); });
+        var avgData = rows.map(function (r) { return toNum(r.avg_total_min); });
+
+        state.trendChart = new window.Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        type: 'bar',
+                        label: '% ผ่าน ≤120 น.',
+                        data: passData,
+                        yAxisID: 'yPct',
+                        backgroundColor: 'rgba(16, 185, 129, 0.72)',
+                        borderColor: '#059669',
+                        borderWidth: 1,
+                        borderRadius: 6,
+                        maxBarThickness: 32,
+                        order: 2
+                    },
+                    {
+                        type: 'line',
+                        label: 'เวลาเฉลี่ยทั้งระบบ (นาที)',
+                        data: avgData,
+                        yAxisID: 'yMin',
+                        borderColor: '#1d4ed8',
+                        backgroundColor: 'rgba(29, 78, 216, 0.12)',
+                        pointBackgroundColor: '#1d4ed8',
+                        pointRadius: 4,
+                        pointHoverRadius: 6,
+                        borderWidth: 2.5,
+                        tension: 0.25,
+                        fill: false,
+                        order: 1
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { boxWidth: 12, padding: 12, font: { family: 'Sarabun', size: 12 } }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            afterBody: function (items) {
+                                var idx = items && items[0] ? items[0].dataIndex : -1;
+                                var row = idx >= 0 ? rows[idx] : null;
+                                if (!row) return '';
+                                return 'จำนวน Visit: ' + fmtInt(row.visit_count) + ' ราย (Valid: ' + fmtInt(row.valid_visits) + ')';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { display: false },
+                        ticks: { font: { family: 'Sarabun', size: 11.5 } }
+                    },
+                    yPct: {
+                        type: 'linear',
+                        position: 'left',
+                        min: 0,
+                        max: 100,
+                        title: { display: true, text: '% ผ่าน ≤120 น.' },
+                        grid: { color: '#f1f5f9' }
+                    },
+                    yMin: {
+                        type: 'linear',
+                        position: 'right',
+                        beginAtZero: true,
+                        suggestedMax: 150,
+                        title: { display: true, text: 'นาทีเฉลี่ย' },
+                        grid: { drawOnChartArea: false }
+                    }
+                }
+            }
+        });
+    }
+
     /* ================= 5. Time-of-Day Density Heatmap ================= */
 
     function heatColorCount(value, maxVal) {
@@ -1405,8 +1752,11 @@
             day_type: mainFilters.day_type,
             visit_group: mainFilters.visit_group,
             lab_filter: mainFilters.lab_filter,
+            exclude_one_stop: mainFilters.exclude_one_stop,
             exclude_annual_blood: mainFilters.exclude_annual_blood,
+            exclude_abnormal: mainFilters.exclude_abnormal,
             exclude_lunch_break: mainFilters.exclude_lunch_break,
+            exclude_retroactive: mainFilters.exclude_retroactive,
             include_outliers: mainFilters.include_outliers,
             depcode: state.visits.depcode || 'all',
             search: state.visits.search || '',
@@ -1705,14 +2055,55 @@
             });
         });
 
-        // Main filter dropdowns & switches
-        ['qfTimeWindow', 'qfDayType', 'qfVisitGroup', 'qfLabFilter', 'qfDepcode', 'qfExcludeAnnualBlood', 'qfExcludeLunchBreak', 'qfIncludeOutliers'].forEach(function (id) {
+        // Main filter dropdowns & 6 independent hygiene switches
+        [
+            'qfTimeWindow',
+            'qfDayType',
+            'qfVisitGroup',
+            'qfLabFilter',
+            'qfDepcode',
+            'qfExcludeOneStop',
+            'qfExcludeAnnualBlood',
+            'qfExcludeAbnormal',
+            'qfExcludeLunchBreak',
+            'qfExcludeRetroactive',
+            'qfIncludeOutliers'
+        ].forEach(function (id) {
             var el = document.getElementById(id);
             if (!el) return;
             el.addEventListener('change', function () {
+                syncHygienePresetButtons();
                 loadAllData(true);
             });
         });
+
+        // 2 quick hygiene presets ("กรองมาตรฐาน OPD" / "ดูยอดดิบทั้งหมด 100%")
+        var btnPresetStd = document.getElementById('qfPresetStandardOpd');
+        if (btnPresetStd) {
+            btnPresetStd.addEventListener('click', function () {
+                applyHygienePreset('standard_opd');
+            });
+        }
+        var btnPresetRaw = document.getElementById('qfPresetRawAll');
+        if (btnPresetRaw) {
+            btnPresetRaw.addEventListener('click', function () {
+                applyHygienePreset('raw_all');
+            });
+        }
+
+        // Daily / Weekly Trend Chart Toggle
+        var trendBtns = document.querySelectorAll('[data-trend-mode]');
+        for (var tb = 0; tb < trendBtns.length; tb++) {
+            trendBtns[tb].addEventListener('click', function () {
+                var mode = this.getAttribute('data-trend-mode') === 'weekly' ? 'weekly' : 'daily';
+                if (state.trendMode === mode) return;
+                state.trendMode = mode;
+                for (var k = 0; k < trendBtns.length; k++) {
+                    trendBtns[k].classList.toggle('is-active', trendBtns[k] === this);
+                }
+                if (state.report) renderTrendChart(state.report.trends || {});
+            });
+        }
 
         // Refresh button (bypass backend cache with refresh=1)
         var btnRefresh = document.getElementById('qfBtnRefresh');

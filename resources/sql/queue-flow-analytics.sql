@@ -7,9 +7,13 @@ WITH params AS (
         CAST(:visit_group AS text) AS visit_group,
         CAST(:lab_filter AS text) AS lab_filter,
         CAST(:depcode AS text) AS depcode,
+        CAST(:exclude_one_stop AS integer) AS exclude_one_stop,
         CAST(:exclude_annual_blood AS integer) AS exclude_annual_blood,
+        CAST(:exclude_abnormal AS integer) AS exclude_abnormal,
         CAST(:exclude_lunch_break AS integer) AS exclude_lunch_break,
+        CAST(:exclude_retroactive AS integer) AS exclude_retroactive,
         CAST(:include_outliers AS integer) AS include_outliers,
+        CAST(:min_valid_total_minutes AS numeric) AS min_valid_total_minutes,
         CAST(:max_segment_minutes AS numeric) AS max_segment_minutes,
         CAST(:bucket_minutes AS integer) AS bucket_minutes
 ),
@@ -48,6 +52,11 @@ base_visits AS MATERIALIZED (
             FROM lab_head lh
             WHERE lh.vn = o.vn
         ) AS has_lab,
+        EXISTS (
+            SELECT 1
+            FROM xray_head xh
+            WHERE xh.vn = o.vn
+        ) AS has_xray,
         (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty,
         (
             NULLIF(btrim(COALESCE(o.an::text, '')), '') IS NOT NULL
@@ -78,14 +87,64 @@ base_visits AS MATERIALIZED (
                       )
                   )
             )
+            OR NOT (
+                (
+                    NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
+                    AND lpad(btrim(o.main_dep::text), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM ovst_service_time ost_opd
+                    WHERE ost_opd.vn = o.vn
+                      AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                )
+            )
         ) AS is_one_stop_visit
     FROM ovst o
     CROSS JOIN params p
     WHERE o.vstdate::date BETWEEN p.start_date AND p.end_date
       AND NULLIF(btrim(o.vn::text), '') IS NOT NULL
 ),
-filtered_visits AS MATERIALIZED (
-    SELECT v.*
+context_visits AS MATERIALIZED (
+    SELECT
+        v.*,
+        (v.has_lab OR v.has_xray) AS has_lab_or_xray,
+        (p.exclude_one_stop = 1 AND v.is_one_stop_visit) AS excl_one_stop,
+        (
+            NOT (p.exclude_one_stop = 1 AND v.is_one_stop_visit)
+            AND p.exclude_annual_blood = 1
+            AND v.is_annual_blood_spclty
+        ) AS excl_annual_blood,
+        (
+            NOT (p.exclude_one_stop = 1 AND v.is_one_stop_visit)
+            AND NOT (p.exclude_annual_blood = 1 AND v.is_annual_blood_spclty)
+            AND p.exclude_abnormal = 1
+            AND v.is_admit_visit
+        ) AS excl_admit,
+        (
+            NOT (p.exclude_one_stop = 1 AND v.is_one_stop_visit)
+            AND NOT (p.exclude_annual_blood = 1 AND v.is_annual_blood_spclty)
+            AND p.exclude_abnormal = 1
+            AND NOT v.is_admit_visit
+            AND v.is_er_visit
+        ) AS excl_er,
+        (
+            NOT (p.exclude_one_stop = 1 AND v.is_one_stop_visit)
+            AND NOT (p.exclude_annual_blood = 1 AND v.is_annual_blood_spclty)
+            AND p.exclude_abnormal = 1
+            AND NOT v.is_admit_visit
+            AND NOT v.is_er_visit
+            AND v.is_cancelled_visit
+        ) AS excl_cancelled,
+        (
+            NOT (p.exclude_one_stop = 1 AND v.is_one_stop_visit)
+            AND NOT (p.exclude_annual_blood = 1 AND v.is_annual_blood_spclty)
+            AND p.exclude_abnormal = 1
+            AND NOT v.is_admit_visit
+            AND NOT v.is_er_visit
+            AND NOT v.is_cancelled_visit
+            AND v.is_left_without_seen
+        ) AS excl_left_without_seen
     FROM base_visits v
     CROSS JOIN params p
     WHERE v.open_ts IS NOT NULL
@@ -110,24 +169,6 @@ filtered_visits AS MATERIALIZED (
           OR (p.lab_filter = 'without_lab' AND NOT v.has_lab)
       )
       AND (
-          p.exclude_annual_blood = 0
-          OR NOT v.is_annual_blood_spclty
-      )
-      AND NOT v.is_one_stop_visit
-      AND NOT v.is_admit_visit
-      AND NOT v.is_er_visit
-      AND NOT v.is_cancelled_visit
-      AND NOT v.is_left_without_seen
-      AND (
-          v.main_dep IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
-          OR EXISTS (
-              SELECT 1
-              FROM ovst_service_time ost_opd
-              WHERE ost_opd.vn = v.vn
-                AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
-          )
-      )
-      AND (
           p.depcode = 'all'
           OR v.main_dep = p.depcode
           OR EXISTS (
@@ -137,6 +178,16 @@ filtered_visits AS MATERIALIZED (
                 AND lpad(btrim(COALESCE(ostf.depcode::text, '')), 3, '0') = p.depcode
           )
       )
+),
+filtered_visits AS MATERIALIZED (
+    SELECT v.*
+    FROM context_visits v
+    WHERE NOT v.excl_one_stop
+      AND NOT v.excl_annual_blood
+      AND NOT v.excl_admit
+      AND NOT v.excl_er
+      AND NOT v.excl_cancelled
+      AND NOT v.excl_left_without_seen
 ),
 raw_ost AS MATERIALIZED (
     SELECT
@@ -176,9 +227,15 @@ raw_ost AS MATERIALIZED (
         END AS raw_service_min
     FROM ovst_service_time ost
     JOIN filtered_visits v ON v.vn = ost.vn
+    CROSS JOIN params p
     WHERE ost.service_begin_datetime IS NOT NULL
-      AND lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
-      AND UPPER(btrim(COALESCE(ost.ovst_service_time_type_code::text, ''))) NOT IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+      AND (
+          p.exclude_one_stop = 0
+          OR (
+              lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+              AND UPPER(btrim(COALESCE(ost.ovst_service_time_type_code::text, ''))) NOT IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+          )
+      )
 ),
 rcpt_fallback AS (
     SELECT DISTINCT ON (v.vn)
@@ -284,10 +341,14 @@ visit_lunch_check AS MATERIALIZED (
         ) AS is_lunch_overlap
     FROM filtered_visits v
     LEFT JOIN (
-        SELECT vn, max(effective_end_ts) AS real_end_ts
-        FROM tagged_events
-        WHERE NOT is_batch_billing AND NOT is_audit_anomaly
-        GROUP BY vn
+        SELECT te.vn, max(te.effective_end_ts) AS real_end_ts
+        FROM tagged_events te
+        CROSS JOIN params p
+        WHERE (
+            p.exclude_retroactive = 0
+            OR (NOT te.is_batch_billing AND NOT te.is_audit_anomaly)
+        )
+        GROUP BY te.vn
     ) te_end ON te_end.vn = v.vn
 ),
 effective_visits AS MATERIALIZED (
@@ -311,6 +372,12 @@ sequenced_events AS MATERIALIZED (
         e.effective_end_ts,
         e.raw_service_min,
         CASE
+            WHEN e.type_code IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+                 OR (
+                     e.depcode <> ''
+                     AND e.depcode NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                 )
+                THEN 'one_stop_' || COALESCE(NULLIF(e.depcode, ''), 'other')
             WHEN e.type_code = 'OPD-NEW-VISIT' THEN 'new_visit'
             WHEN e.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR e.depcode IN ('010', '034') THEN 'pharmacy'
             WHEN e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039') THEN 'finance'
@@ -335,8 +402,10 @@ sequenced_events AS MATERIALIZED (
     CROSS JOIN params p
     LEFT JOIN kskdepartment k
         ON lpad(btrim(COALESCE(k.depcode::text, '')), 3, '0') = e.depcode
-    WHERE NOT e.is_batch_billing
-      AND NOT e.is_audit_anomaly
+    WHERE (
+        p.exclude_retroactive = 0
+        OR (NOT e.is_batch_billing AND NOT e.is_audit_anomaly)
+    )
 ),
 cleaned_events AS MATERIALIZED (
     SELECT
@@ -476,6 +545,9 @@ visit_event_agg AS MATERIALIZED (
         count(*) AS event_count,
         max(ce.effective_end_ts) AS last_event_end_ts,
         bool_or(ce.is_outlier_segment) AS has_outlier_segment,
+        bool_or(ce.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ce.depcode IN ('010', '034')) AS has_rx,
+        bool_or(ce.type_code = 'OPD-FINANCE' OR ce.depcode IN ('007', '039')) AS has_finance,
+        bool_or(ce.depcode IN ('008', '046')) AS has_post_doctor,
         sum(ce.service_min) FILTER (WHERE ce.type_code = 'OPD-NEW-VISIT') AS new_visit_min,
         min(ce.begin_ts) FILTER (WHERE ce.type_code = 'OPD-SCREEN' OR ce.depcode = '031') AS first_screen_begin_ts,
         max(ce.effective_end_ts) FILTER (WHERE ce.type_code = 'OPD-SCREEN' OR ce.depcode = '031') AS last_screen_end_ts,
@@ -505,8 +577,16 @@ visit_metrics AS MATERIALIZED (
     SELECT
         v.vn,
         v.patient_key,
+        v.visit_date,
+        v.open_time,
         v.open_ts,
+        v.is_appointed,
         v.has_lab,
+        v.has_xray,
+        v.has_lab_or_xray,
+        (vea.first_screen_begin_ts IS NOT NULL) AS has_screen,
+        (vea.first_doctor_begin_ts IS NOT NULL) AS has_doctor,
+        COALESCE(vea.has_rx OR vea.has_finance OR vea.has_post_doctor, false) AS has_exit,
         lpad(extract(hour FROM v.open_ts)::int::text, 2, '0')
             || ':'
             || CASE
@@ -560,7 +640,7 @@ visit_metrics AS MATERIALIZED (
                 CASE
                     WHEN p.include_outliers = 1
                         THEN extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0
-                    WHEN (extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0) BETWEEN 0 AND p.max_segment_minutes
+                    WHEN (extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0) BETWEEN p.min_valid_total_minutes AND p.max_segment_minutes
                         THEN extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0
                 END
         END AS total_visit_min,
@@ -570,7 +650,7 @@ visit_metrics AS MATERIALIZED (
                 OR (
                     GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) IS NOT NULL
                     AND (
-                        (extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0) < 0
+                        (extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0) < p.min_valid_total_minutes
                         OR (extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0) > p.max_segment_minutes
                     )
                 )
@@ -664,6 +744,33 @@ cleaned_transitions AS (
     FROM raw_transitions rt
     CROSS JOIN params p
 ),
+reconciliation_counts AS (
+    SELECT
+        count(*) AS raw_total_visits,
+        count(*) FILTER (WHERE excl_one_stop) AS excluded_one_stop,
+        count(*) FILTER (WHERE excl_annual_blood) AS excluded_annual_blood,
+        count(*) FILTER (WHERE excl_admit) AS excluded_admit,
+        count(*) FILTER (WHERE excl_er) AS excluded_er,
+        count(*) FILTER (WHERE excl_cancelled) AS excluded_cancelled,
+        count(*) FILTER (WHERE excl_left_without_seen) AS excluded_left_without_seen,
+        count(*) FILTER (WHERE excl_admit OR excl_er OR excl_cancelled OR excl_left_without_seen) AS excluded_abnormal_total
+    FROM context_visits
+),
+retroactive_counts AS (
+    SELECT
+        count(*) FILTER (WHERE p.exclude_retroactive = 1 AND te.is_batch_billing) AS excluded_batch_billing_events,
+        count(*) FILTER (WHERE p.exclude_retroactive = 1 AND te.is_audit_anomaly) AS excluded_audit_events,
+        count(*) FILTER (WHERE p.exclude_retroactive = 1 AND (te.is_batch_billing OR te.is_audit_anomaly)) AS excluded_retroactive_events
+    FROM tagged_events te
+    JOIN effective_visits ev ON ev.vn = te.vn
+    CROSS JOIN params p
+),
+lunch_counts AS (
+    SELECT
+        count(DISTINCT vlc.vn) FILTER (WHERE p.exclude_lunch_break = 1 AND vlc.is_lunch_overlap) AS excluded_lunch_break
+    FROM visit_lunch_check vlc
+    CROSS JOIN params p
+),
 summary_out AS (
     SELECT
         'summary'::text AS section,
@@ -672,120 +779,145 @@ summary_out AS (
             'patient_count', count(DISTINCT vm.patient_key),
             'department_count', (SELECT count(DISTINCT ce.depcode) FROM cleaned_events ce WHERE ce.depcode <> ''),
             'lab_visit_count', count(DISTINCT vm.vn) FILTER (WHERE vm.has_lab),
+            'xray_visit_count', count(DISTINCT vm.vn) FILTER (WHERE vm.has_xray),
             'avg_total_min', COALESCE(round(avg(vm.total_visit_min)::numeric, 2), 0),
             'median_total_min', COALESCE(round((percentile_cont(0.5) WITHIN GROUP (ORDER BY vm.total_visit_min))::numeric, 2), 0),
             'p90_total_min', COALESCE(round((percentile_cont(0.9) WITHIN GROUP (ORDER BY vm.total_visit_min))::numeric, 2), 0),
             'min_total_min', COALESCE(round(min(vm.total_visit_min)::numeric, 2), 0),
             'max_total_min', COALESCE(round(max(vm.total_visit_min)::numeric, 2), 0),
             'total_samples', count(vm.total_visit_min),
+            'valid_timed_visits', count(vm.total_visit_min),
             'within_60_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min <= 60),
             'band_61_90_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min > 60 AND vm.total_visit_min <= 90),
             'band_91_120_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min > 90 AND vm.total_visit_min <= 120),
             'within_90_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min <= 90),
             'over_90_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min > 90),
             'within_120_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min <= 120),
+            'band_121_150_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min > 120 AND vm.total_visit_min <= 150),
+            'over_150_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min > 150),
             'over_120_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min > 120),
             'excluded_outlier_segments', (SELECT count(*) FROM cleaned_events ce WHERE ce.is_outlier_segment),
             'excluded_outlier_visits', count(DISTINCT vm.vn) FILTER (WHERE vm.is_outlier_visit),
-            'excluded_annual_blood_visits', (
-                SELECT count(DISTINCT bv.vn) FILTER (WHERE p.exclude_annual_blood = 1)
-                FROM base_visits bv
-                CROSS JOIN params p
-                WHERE bv.open_ts IS NOT NULL
-                  AND bv.is_annual_blood_spclty
-                  AND (
-                      p.time_window = 'all'
-                      OR (p.time_window = 'office' AND bv.open_time BETWEEN time '08:30:00' AND time '16:30:00')
-                      OR (p.time_window = 'after_hours' AND (bv.open_time < time '08:30:00' OR bv.open_time > time '16:30:00'))
-                  )
-                  AND (
-                      p.day_type = 'all'
-                      OR (p.day_type = 'workday' AND NOT bv.is_holiday)
-                      OR (p.day_type = 'holiday' AND bv.is_holiday)
-                  )
-                  AND (
-                      p.visit_group = 'all'
-                      OR (p.visit_group = 'appointed' AND bv.is_appointed)
-                      OR (p.visit_group = 'walk_in' AND NOT bv.is_appointed)
-                  )
-                  AND (
-                      p.lab_filter = 'all'
-                      OR (p.lab_filter = 'with_lab' AND bv.has_lab)
-                      OR (p.lab_filter = 'without_lab' AND NOT bv.has_lab)
-                  )
-            ),
-            'excluded_one_stop_visits', (
-                SELECT count(DISTINCT bv.vn)
-                FROM base_visits bv
-                CROSS JOIN params p
-                WHERE bv.open_ts IS NOT NULL
-                  AND bv.is_one_stop_visit
-                  AND (
-                      p.time_window = 'all'
-                      OR (p.time_window = 'office' AND bv.open_time BETWEEN time '08:30:00' AND time '16:30:00')
-                      OR (p.time_window = 'after_hours' AND (bv.open_time < time '08:30:00' OR bv.open_time > time '16:30:00'))
-                  )
-                  AND (
-                      p.day_type = 'all'
-                      OR (p.day_type = 'workday' AND NOT bv.is_holiday)
-                      OR (p.day_type = 'holiday' AND bv.is_holiday)
-                  )
-                  AND (
-                      p.visit_group = 'all'
-                      OR (p.visit_group = 'appointed' AND bv.is_appointed)
-                      OR (p.visit_group = 'walk_in' AND NOT bv.is_appointed)
-                  )
-                  AND (
-                      p.lab_filter = 'all'
-                      OR (p.lab_filter = 'with_lab' AND bv.has_lab)
-                      OR (p.lab_filter = 'without_lab' AND NOT bv.has_lab)
-                  )
-                  AND (
-                      p.exclude_annual_blood = 0
-                      OR NOT bv.is_annual_blood_spclty
-                  )
-            ),
-            'excluded_abnormal_visits', (
-                SELECT count(DISTINCT bv.vn)
-                FROM base_visits bv
-                CROSS JOIN params p
-                WHERE bv.open_ts IS NOT NULL
-                  AND NOT bv.is_one_stop_visit
-                  AND (bv.is_admit_visit OR bv.is_er_visit OR bv.is_cancelled_visit OR bv.is_left_without_seen)
-                  AND (
-                      p.time_window = 'all'
-                      OR (p.time_window = 'office' AND bv.open_time BETWEEN time '08:30:00' AND time '16:30:00')
-                      OR (p.time_window = 'after_hours' AND (bv.open_time < time '08:30:00' OR bv.open_time > time '16:30:00'))
-                  )
-                  AND (
-                      p.day_type = 'all'
-                      OR (p.day_type = 'workday' AND NOT bv.is_holiday)
-                      OR (p.day_type = 'holiday' AND bv.is_holiday)
-                  )
-                  AND (
-                      p.visit_group = 'all'
-                      OR (p.visit_group = 'appointed' AND bv.is_appointed)
-                      OR (p.visit_group = 'walk_in' AND NOT bv.is_appointed)
-                  )
-                  AND (
-                      p.lab_filter = 'all'
-                      OR (p.lab_filter = 'with_lab' AND bv.has_lab)
-                      OR (p.lab_filter = 'without_lab' AND NOT bv.has_lab)
-                  )
-                  AND (
-                      p.exclude_annual_blood = 0
-                      OR NOT bv.is_annual_blood_spclty
-                  )
-            ),
-            'excluded_batch_billing_events', (SELECT count(*) FROM tagged_events te WHERE te.is_batch_billing),
-            'excluded_audit_events', (SELECT count(*) FROM tagged_events te WHERE te.is_audit_anomaly),
-            'excluded_lunch_break_visits', (
-                SELECT count(DISTINCT vlc.vn) FILTER (WHERE p.exclude_lunch_break = 1 AND vlc.is_lunch_overlap)
-                FROM visit_lunch_check vlc
-                CROSS JOIN params p
+            'excluded_annual_blood_visits', (SELECT excluded_annual_blood FROM reconciliation_counts),
+            'excluded_one_stop_visits', (SELECT excluded_one_stop FROM reconciliation_counts),
+            'excluded_abnormal_visits', (SELECT excluded_abnormal_total FROM reconciliation_counts),
+            'excluded_batch_billing_events', (SELECT excluded_batch_billing_events FROM retroactive_counts),
+            'excluded_audit_events', (SELECT excluded_audit_events FROM retroactive_counts),
+            'excluded_lunch_break_visits', (SELECT excluded_lunch_break FROM lunch_counts),
+            'reconciliation', jsonb_build_object(
+                'raw_total_visits', (SELECT raw_total_visits FROM reconciliation_counts),
+                'excluded_one_stop', (SELECT excluded_one_stop FROM reconciliation_counts),
+                'excluded_annual_blood', (SELECT excluded_annual_blood FROM reconciliation_counts),
+                'excluded_admit', (SELECT excluded_admit FROM reconciliation_counts),
+                'excluded_er', (SELECT excluded_er FROM reconciliation_counts),
+                'excluded_cancelled', (SELECT excluded_cancelled FROM reconciliation_counts),
+                'excluded_left_without_seen', (SELECT excluded_left_without_seen FROM reconciliation_counts),
+                'excluded_abnormal_total', (SELECT excluded_abnormal_total FROM reconciliation_counts),
+                'excluded_lunch_break', (SELECT excluded_lunch_break FROM lunch_counts),
+                'excluded_short_or_outlier_visits', count(DISTINCT vm.vn) - count(vm.total_visit_min),
+                'analyzed_visits', count(vm.total_visit_min),
+                'excluded_retroactive_events', (SELECT excluded_retroactive_events FROM retroactive_counts)
             )
         ) AS payload
     FROM visit_metrics vm
+),
+cohort_matrix_out AS (
+    SELECT
+        'cohort_group'::text AS section,
+        jsonb_build_object(
+            'group_key', cg.group_key,
+            'visit_count', count(DISTINCT cg.vn),
+            'valid_visits', count(cg.total_visit_min),
+            'within_120_count', count(cg.total_visit_min) FILTER (WHERE cg.total_visit_min <= 120),
+            'avg_total_min', COALESCE(round(avg(cg.total_visit_min)::numeric, 2), 0),
+            'median_total_min', COALESCE(round((percentile_cont(0.5) WITHIN GROUP (ORDER BY cg.total_visit_min))::numeric, 2), 0),
+            'avg_wait_screen_min', COALESCE(round(avg(cg.open_to_screen_min)::numeric, 2), 0),
+            'avg_wait_doctor_min', COALESCE(round(avg(COALESCE(cg.wait_to_doctor_min, cg.wait_to_doctor_after_lab_min))::numeric, 2), 0),
+            'avg_lab_min', COALESCE(round(avg(cg.lab_total_min)::numeric, 2), 0),
+            'avg_pharmacy_min', COALESCE(round(avg(
+                CASE
+                    WHEN cg.wait_rx_total_min IS NOT NULL OR cg.service_rx_min IS NOT NULL
+                        THEN COALESCE(cg.wait_rx_total_min, 0) + COALESCE(cg.service_rx_min, 0)
+                END
+            )::numeric, 2), 0)
+        ) AS payload
+    FROM (
+        SELECT
+            vm.*,
+            CASE
+                WHEN NOT vm.is_appointed AND NOT vm.has_lab_or_xray THEN 'walk_in_no_ancillary'
+                WHEN NOT vm.is_appointed AND vm.has_lab_or_xray THEN 'walk_in_with_ancillary'
+                WHEN vm.is_appointed AND NOT vm.has_lab_or_xray THEN 'appointed_no_ancillary'
+                ELSE 'appointed_with_ancillary'
+            END AS group_key
+        FROM visit_metrics vm
+    ) cg
+    GROUP BY cg.group_key
+),
+data_quality_out AS (
+    SELECT
+        'data_quality'::text AS section,
+        jsonb_build_object(
+            'total_visits', count(DISTINCT vm.vn),
+            'screen_count', count(DISTINCT vm.vn) FILTER (WHERE vm.has_screen),
+            'doctor_count', count(DISTINCT vm.vn) FILTER (WHERE vm.has_doctor),
+            'exit_count', count(DISTINCT vm.vn) FILTER (WHERE vm.has_exit),
+            'full_count', count(DISTINCT vm.vn) FILTER (WHERE vm.has_screen AND vm.has_doctor AND vm.has_exit)
+        ) AS payload
+    FROM visit_metrics vm
+),
+time_periods_out AS (
+    SELECT
+        'time_period'::text AS section,
+        jsonb_build_object(
+            'key', tp.period_key,
+            'visit_count', count(DISTINCT tp.vn),
+            'valid_visits', count(tp.total_visit_min),
+            'within_120_count', count(tp.total_visit_min) FILTER (WHERE tp.total_visit_min <= 120),
+            'avg_total_min', COALESCE(round(avg(tp.total_visit_min)::numeric, 2), 0),
+            'median_total_min', COALESCE(round((percentile_cont(0.5) WITHIN GROUP (ORDER BY tp.total_visit_min))::numeric, 2), 0)
+        ) AS payload
+    FROM (
+        SELECT
+            vm.*,
+            CASE
+                WHEN vm.open_time < time '08:00:00' THEN 'early_morning'
+                WHEN vm.open_time < time '11:00:00' THEN 'morning_peak'
+                WHEN vm.open_time < time '13:00:00' THEN 'late_morning'
+                WHEN vm.open_time < time '16:00:00' THEN 'afternoon'
+                ELSE 'after_hours'
+            END AS period_key
+        FROM visit_metrics vm
+    ) tp
+    GROUP BY tp.period_key
+),
+trend_daily_out AS (
+    SELECT
+        'trend_daily'::text AS section,
+        jsonb_build_object(
+            'date', vm.visit_date::text,
+            'visit_count', count(DISTINCT vm.vn),
+            'valid_visits', count(vm.total_visit_min),
+            'within_120_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min <= 120),
+            'avg_total_min', COALESCE(round(avg(vm.total_visit_min)::numeric, 2), 0)
+        ) AS payload
+    FROM visit_metrics vm
+    GROUP BY vm.visit_date
+),
+trend_weekly_out AS (
+    SELECT
+        'trend_weekly'::text AS section,
+        jsonb_build_object(
+            'year_week', to_char(vm.visit_date, 'IYYY-"W"IW'),
+            'week_start', date_trunc('week', vm.visit_date)::date::text,
+            'week_end', (date_trunc('week', vm.visit_date)::date + 6)::text,
+            'visit_count', count(DISTINCT vm.vn),
+            'valid_visits', count(vm.total_visit_min),
+            'within_120_count', count(vm.total_visit_min) FILTER (WHERE vm.total_visit_min <= 120),
+            'avg_total_min', COALESCE(round(avg(vm.total_visit_min)::numeric, 2), 0)
+        ) AS payload
+    FROM visit_metrics vm
+    GROUP BY to_char(vm.visit_date, 'IYYY-"W"IW'), date_trunc('week', vm.visit_date)::date
 ),
 stage_values AS (
     SELECT 'new_visit'::text AS stage_key, new_visit_min AS val FROM visit_metrics WHERE new_visit_min IS NOT NULL
@@ -1066,26 +1198,35 @@ filter_departments_out AS (
             lpad(btrim(k.depcode::text), 3, '0') AS depcode,
             COALESCE(NULLIF(btrim(k.department::text), ''), 'แผนก ' || lpad(btrim(k.depcode::text), 3, '0')) AS department
         FROM kskdepartment k
+        CROSS JOIN params p
         WHERE NULLIF(btrim(COALESCE(k.depcode::text, '')), '') IS NOT NULL
-          AND lpad(btrim(k.depcode::text), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+          AND (
+              p.exclude_one_stop = 0
+              OR lpad(btrim(k.depcode::text), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+          )
           AND (
               lpad(btrim(k.depcode::text), 3, '0') IN (
                   SELECT DISTINCT lpad(btrim(COALESCE(ost2.depcode::text, '')), 3, '0')
                   FROM ovst_service_time ost2
                   JOIN base_visits bv ON bv.vn = ost2.vn
-                  WHERE NOT bv.is_one_stop_visit
+                  WHERE (p.exclude_one_stop = 0 OR NOT bv.is_one_stop_visit)
                     AND NULLIF(btrim(COALESCE(ost2.depcode::text, '')), '') IS NOT NULL
               )
               OR lpad(btrim(k.depcode::text), 3, '0') IN (
                   SELECT DISTINCT bv.main_dep
                   FROM base_visits bv
-                  WHERE NOT bv.is_one_stop_visit
+                  WHERE (p.exclude_one_stop = 0 OR NOT bv.is_one_stop_visit)
                     AND bv.main_dep <> ''
               )
           )
     ) d
 )
 SELECT section, payload FROM summary_out
+UNION ALL SELECT section, payload FROM cohort_matrix_out
+UNION ALL SELECT section, payload FROM data_quality_out
+UNION ALL SELECT section, payload FROM time_periods_out
+UNION ALL SELECT section, payload FROM trend_daily_out
+UNION ALL SELECT section, payload FROM trend_weekly_out
 UNION ALL SELECT section, payload FROM stages_out
 UNION ALL SELECT section, payload FROM lab_detail_out
 UNION ALL SELECT section, payload FROM departments_out

@@ -690,17 +690,83 @@
         }
 
         var opdAreaRightX = goalX + TREE_GOAL_W;
-        var maxX = opdAreaRightX;
-        var maxY = Math.max(closingBottomY, goalY + TREE_GOAL_H, rootY + TREE_ROOT_H);
+        var opdMaxY = Math.max(closingBottomY, goalY + TREE_GOAL_H, rootY + TREE_ROOT_H);
         for (var k in this.positions) {
             if (!Object.prototype.hasOwnProperty.call(this.positions, k)) continue;
             var p = this.positions[k];
-            if (p.x + p.w > maxX) maxX = p.x + p.w;
-            if (p.y + p.h > maxY) maxY = p.y + p.h;
+            if (p.y + p.h > opdMaxY) opdMaxY = p.y + p.h;
         }
 
         var opdBandTop = hasLab ? 20 : Math.max(20, Math.min(rootY, spineTopY) - 38);
-        var opdBandH = maxY - opdBandTop + 22;
+        var opdBandH = opdMaxY - opdBandTop + 22;
+
+        // Optional compact One-Stop summary row below ONLY when lane === 'one_stop' nodes arrive
+        var oneStopNodes = [];
+        for (var oi = 0; oi < this.nodes.length; oi++) {
+            var on = this.nodes[oi];
+            if (on && on.lane === 'one_stop' && (toNum(on.visit_count) || 0) > 0) {
+                oneStopNodes.push(on);
+            }
+        }
+        oneStopNodes.sort(function (a, b) {
+            return (toNum(b.visit_count) || 0) - (toNum(a.visit_count) || 0);
+        });
+
+        var oneStopMeta = null;
+        if (oneStopNodes.length > 0) {
+            var osCardW = 224;
+            var osCardH = 128;
+            var osGapX = 18;
+            var osGapY = 18;
+            var osBandX = rootX + TREE_ROOT_W + 46;
+            var osBandY = opdBandTop + opdBandH + 26;
+            var osStartX = osBandX + 18;
+            var osStartY = osBandY + 38;
+            var availW = Math.max(opdAreaRightX - osStartX, osCardW * 4 + osGapX * 3);
+            var perRow = Math.max(3, Math.floor((availW + osGapX) / (osCardW + osGapX)));
+
+            var osMaxRight = osBandX + 300;
+            var osMaxBottom = osStartY + osCardH;
+            for (var idx = 0; idx < oneStopNodes.length; idx++) {
+                var osNode = oneStopNodes[idx];
+                var col = idx % perRow;
+                var row = Math.floor(idx / perRow);
+                var ox = osStartX + col * (osCardW + osGapX);
+                var oy = osStartY + row * (osCardH + osGapY);
+                this.positions[osNode.id] = { x: ox, y: oy, w: osCardW, h: osCardH };
+                this.renderedNodes.push(Object.assign({ _cardKind: 'onestop' }, osNode));
+                if (ox + osCardW > osMaxRight) osMaxRight = ox + osCardW;
+                if (oy + osCardH > osMaxBottom) osMaxBottom = oy + osCardH;
+            }
+
+            // Connect root to the first One-Stop card cleanly
+            this._pushTreeEdge(rootNode.id, oneStopNodes[0].id, 'One-Stop', null, oneStopNodes[0], {
+                curveKind: 'trunk_branch',
+                hidePill: true,
+                severity: 'neutral'
+            });
+
+            oneStopMeta = {
+                x: osBandX,
+                y: osBandY,
+                w: Math.max(opdAreaRightX - osBandX + 22, osMaxRight - osBandX + 20),
+                h: osMaxBottom - osBandY + 20,
+                count: oneStopNodes.length
+            };
+        }
+
+        var maxX = opdAreaRightX;
+        var maxY = opdMaxY;
+        for (var pk in this.positions) {
+            if (!Object.prototype.hasOwnProperty.call(this.positions, pk)) continue;
+            var pp = this.positions[pk];
+            if (pp.x + pp.w > maxX) maxX = pp.x + pp.w;
+            if (pp.y + pp.h > maxY) maxY = pp.y + pp.h;
+        }
+        if (oneStopMeta) {
+            if (oneStopMeta.x + oneStopMeta.w > maxX) maxX = oneStopMeta.x + oneStopMeta.w;
+            if (oneStopMeta.y + oneStopMeta.h > maxY) maxY = oneStopMeta.y + oneStopMeta.h;
+        }
 
         this.laneMeta = {
             mode: 'tree',
@@ -709,7 +775,8 @@
             opdX: rootX + TREE_ROOT_W + 46,
             opdY: opdBandTop,
             opdW: opdAreaRightX - (rootX + TREE_ROOT_W + 46) + 22,
-            opdH: opdBandH
+            opdH: opdBandH,
+            oneStop: oneStopMeta
         };
 
         this.stageBounds = {
@@ -1155,8 +1222,27 @@
             opdLbl.setAttribute('class', 'qf-mm-lane-label');
             opdLbl.setAttribute('x', String(lm.opdX + 16));
             opdLbl.setAttribute('y', String(lm.opdY + 22));
-            opdLbl.textContent = 'เส้นทางผู้ป่วยนอก (OPD ตั้งแต่เริ่มกิจกรรม → กลับบ้าน เป้าหมาย ≤ ' + this.targetMin + ' นาที • ไม่รวม One-Stop)';
+            opdLbl.textContent = lm.oneStop
+                ? ('เส้นทางผู้ป่วยนอก (OPD ตั้งแต่เริ่มกิจกรรม → กลับบ้าน เป้าหมาย ≤ ' + this.targetMin + ' นาที)')
+                : ('เส้นทางผู้ป่วยนอก (OPD ตั้งแต่เริ่มกิจกรรม → กลับบ้าน เป้าหมาย ≤ ' + this.targetMin + ' นาที • ไม่รวม One-Stop)');
             bandGroup.appendChild(opdLbl);
+
+            if (lm.oneStop) {
+                var osBand = document.createElementNS(SVG_NS, 'rect');
+                osBand.setAttribute('class', 'qf-mm-lane-band');
+                osBand.setAttribute('x', String(lm.oneStop.x));
+                osBand.setAttribute('y', String(lm.oneStop.y));
+                osBand.setAttribute('width', String(Math.max(300, lm.oneStop.w)));
+                osBand.setAttribute('height', String(Math.max(150, lm.oneStop.h)));
+                bandGroup.appendChild(osBand);
+
+                var osLbl = document.createElementNS(SVG_NS, 'text');
+                osLbl.setAttribute('class', 'qf-mm-lane-label');
+                osLbl.setAttribute('x', String(lm.oneStop.x + 16));
+                osLbl.setAttribute('y', String(lm.oneStop.y + 22));
+                osLbl.textContent = 'จุดบริการ One-Stop Service (แสดงเมื่อปิดตัวกรองตัด One-Stop • ' + lm.oneStop.count + ' จุดบริการ)';
+                bandGroup.appendChild(osLbl);
+            }
         } else {
             var spineBand = document.createElementNS(SVG_NS, 'rect');
             spineBand.setAttribute('class', 'qf-mm-lane-band');

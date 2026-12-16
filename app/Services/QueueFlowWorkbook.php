@@ -130,18 +130,31 @@ class QueueFlowWorkbook
 
         $includeOutliers = (bool) ($filters['include_outliers'] ?? false);
         if ($includeOutliers) {
-            $outlierText = 'รวมค่าค้างจอ/ผิดปกติ (>12 ชม.)';
+            $outlierText = 'รวมเคสเวลาผิดปกติ (<1 น. หรือ >8 ชม.)';
         } else {
             $excludedSegs = (int) ($summary['excluded_outlier_segments'] ?? 0);
             $excludedVisits = (int) ($summary['excluded_outlier_visits'] ?? 0);
             $outlierText = $excludedSegs > 0 || $excludedVisits > 0
                 ? "ตัดเคสผิดปกติออก ({$excludedSegs} ช่วง / {$excludedVisits} Visit)"
-                : 'ตัดเคสผิดปกติออก (>12 ชม.)';
+                : 'ตัดเคสผิดปกติออก (<1 น. หรือ >8 ชม.)';
         }
 
+        $excludeOneStop = array_key_exists('exclude_one_stop', $filters)
+            ? (bool) $filters['exclude_one_stop']
+            : true;
         $excludeAnnualBlood = array_key_exists('exclude_annual_blood', $filters)
             ? (bool) $filters['exclude_annual_blood']
             : true;
+        $excludeAbnormal = array_key_exists('exclude_abnormal', $filters)
+            ? (bool) $filters['exclude_abnormal']
+            : true;
+        $excludeLunchBreak = array_key_exists('exclude_lunch_break', $filters)
+            ? (bool) $filters['exclude_lunch_break']
+            : true;
+        $excludeRetroactive = array_key_exists('exclude_retroactive', $filters)
+            ? (bool) $filters['exclude_retroactive']
+            : true;
+
         $excludedAnnualBloodCount = (int) ($summary['excluded_annual_blood_visits'] ?? 0);
         $annualBloodText = $excludeAnnualBlood
             ? ($excludedAnnualBloodCount > 0
@@ -155,9 +168,20 @@ class QueueFlowWorkbook
         }
 
         $excludedOneStopCount = (int) ($summary['excluded_one_stop_visits'] ?? 0);
-        $scopeText = $excludedOneStopCount > 0
-            ? "เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service, ตัดออก {$excludedOneStopCount} Visit)"
-            : 'เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service)';
+        if ($excludeOneStop) {
+            $scopeText = $excludedOneStopCount > 0
+                ? "เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service, ตัดออก {$excludedOneStopCount} Visit)"
+                : 'เฉพาะผู้ป่วยนอก OPD (ไม่รวม One-Stop Service)';
+        } else {
+            $scopeText = 'รวมทุกจุดบริการ (OPD + One-Stop Service)';
+        }
+
+        $extraFlags = sprintf(
+            'Admit/ER/ยกเลิก/Z532: %s | พักเที่ยง: %s | บันทึกย้อนหลัง: %s',
+            $excludeAbnormal ? 'ตัดออก' : 'รวมทั้งหมด',
+            $excludeLunchBreak ? 'ตัดออก' : 'รวมทั้งหมด',
+            $excludeRetroactive ? 'ตัดออก' : 'รวมทั้งหมด'
+        );
 
         $updatedAt = trim((string) ($filters['updated_at'] ?? ''));
         $updatedLine = $updatedAt !== '' ? "อัปเดตข้อมูล {$updatedAt} น." : 'อัปเดตข้อมูล —';
@@ -165,7 +189,7 @@ class QueueFlowWorkbook
         return [
             "ขอบเขตข้อมูล: {$scopeText} | ช่วงวันที่ {$range}",
             "กลุ่มผู้ป่วย: {$visitGroup} | ช่วงเวลา: {$timeWindow} | ประเภทวัน: {$dayType} | แลป: {$labFilter}",
-            "แผนก: {$depText} | {$annualBloodText} | ค่าผิดปกติ: {$outlierText} | ความละเอียด: ราย {$bucket} นาที | {$updatedLine}",
+            "แผนก: {$depText} | {$annualBloodText} | {$extraFlags} | ค่าผิดปกติ: {$outlierText} | ราย {$bucket} น. | {$updatedLine}",
         ];
     }
 
@@ -210,6 +234,10 @@ class QueueFlowWorkbook
         $summary = is_array($report['summary'] ?? null) ? $report['summary'] : [];
         $stages = is_array($report['stages'] ?? null) ? $report['stages'] : [];
         $labDetail = is_array($report['lab_detail'] ?? null) ? $report['lab_detail'] : [];
+        $dataQuality = is_array($report['data_quality'] ?? null) ? $report['data_quality'] : [];
+        $cohortMatrix = is_array($report['cohort_matrix'] ?? null) ? $report['cohort_matrix'] : [];
+        $timePeriods = is_array($report['time_periods'] ?? null) ? $report['time_periods'] : [];
+        $reconciliation = is_array($summary['reconciliation'] ?? null) ? $summary['reconciliation'] : [];
 
         $visitCount = (int) ($summary['visit_count'] ?? 0);
         $hasVisits = $visitCount > 0;
@@ -254,8 +282,12 @@ class QueueFlowWorkbook
         $excludedSegments = (int) ($summary['excluded_outlier_segments'] ?? 0);
         $excludedVisits = (int) ($summary['excluded_outlier_visits'] ?? 0);
 
+        $dqFullPct = $this->numericOrNull($dataQuality['full_completeness_pct'] ?? null);
+        $dqPasses = (bool) ($dataQuality['passes_80_pct'] ?? false);
+        $dqStatus = (string) ($dataQuality['status_label'] ?? '');
+
         $kpis = [
-            ['label' => 'จำนวน Visit ทั้งหมด', 'value' => $visitCount, 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
+            ['label' => 'จำนวน Visit ทั้งหมด (หลังคัดกรอง)', 'value' => $visitCount, 'unit' => 'Visit', 'format' => '#,##0', 'note' => isset($summary['valid_timed_visits']) ? ('วิเคราะห์เวลาได้ ' . number_format((int) $summary['valid_timed_visits']) . ' Visit (' . number_format((float) ($summary['timed_coverage_pct'] ?? 0), 1) . '%)') : '', 'severity' => null],
             ['label' => 'จำนวนผู้ป่วยไม่ซ้ำ', 'value' => (int) ($summary['patient_count'] ?? 0), 'unit' => 'คน', 'format' => '#,##0', 'note' => '', 'severity' => null],
             ['label' => 'จำนวนแผนก/จุดบริการที่มีข้อมูล', 'value' => (int) ($summary['department_count'] ?? 0), 'unit' => 'แผนก', 'format' => '#,##0', 'note' => '', 'severity' => null],
             ['label' => 'จำนวน Visit ที่มีรายการแลป', 'value' => (int) ($summary['lab_visit_count'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
@@ -264,19 +296,94 @@ class QueueFlowWorkbook
             ['label' => 'เวลารวมทั้งระบบ P90', 'value' => $hasVisits ? $this->numericOrNull($summary['p90_total_min'] ?? null) : null, 'unit' => 'นาที', 'format' => '0.00', 'note' => '', 'severity' => null],
             ['label' => 'เวลารวมทั้งระบบต่ำสุด (Min)', 'value' => $hasVisits ? $this->numericOrNull($summary['min_total_min'] ?? null) : null, 'unit' => 'นาที', 'format' => '0.00', 'note' => '', 'severity' => null],
             ['label' => 'เวลารวมทั้งระบบสูงสุด (Max)', 'value' => $hasVisits ? $this->numericOrNull($summary['max_total_min'] ?? null) : null, 'unit' => 'นาที', 'format' => '0.00', 'note' => '', 'severity' => null],
-            ['label' => 'สัดส่วนเสร็จสิ้นภายใน 60 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['within_60_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => '', 'severity' => null],
-            ['label' => 'สัดส่วนเสร็จสิ้นภายใน 90 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['within_90_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => '', 'severity' => null],
-            ['label' => 'ผ่านเกณฑ์เป้าหมาย ≤ 120 นาที (เริ่มกิจกรรม→กลับบ้าน)', 'value' => $hasVisits ? $this->numericOrNull($summary['within_120_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['within_120_count']) ? ((int) $summary['within_120_count'] . ' Visit') : '', 'severity' => $hasVisits ? ((($summary['avg_total_min'] ?? 0) <= 120) ? 'ok' : 'critical') : null],
-            ['label' => 'เกินเกณฑ์เป้าหมาย > 120 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['over_120_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['over_120_count']) ? ((int) $summary['over_120_count'] . ' Visit') : '', 'severity' => $hasVisits && ((float) ($summary['over_120_pct'] ?? 0) > 20) ? 'critical' : null],
+            ['label' => 'ระดับดีมาก: ≤ 60 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['within_60_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['within_60_count']) ? ((int) $summary['within_60_count'] . ' Visit') : '', 'severity' => null],
+            ['label' => 'ระดับดีมาก: 61–90 นาที (รวม ≤90 น.)', 'value' => $hasVisits ? $this->numericOrNull($summary['band_61_90_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['within_90_pct']) ? ('รวม ≤90 น. = ' . number_format((float) $summary['within_90_pct'], 2) . '%') : '', 'severity' => null],
+            ['label' => 'ระดับผ่านเกณฑ์: 91–120 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['band_91_120_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['band_91_120_count']) ? ((int) $summary['band_91_120_count'] . ' Visit') : '', 'severity' => null],
+            ['label' => 'ผ่านเกณฑ์เป้าหมาย สธ. ≤ 120 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['within_120_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['within_120_count']) ? ((int) $summary['within_120_count'] . ' Visit') : '', 'severity' => $hasVisits ? ((($summary['avg_total_min'] ?? 0) <= 120) ? 'ok' : ((($summary['avg_total_min'] ?? 0) <= 150) ? 'warn' : 'critical')) : null],
+            ['label' => 'ระดับเฝ้าระวัง: 121–150 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['band_121_150_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['band_121_150_count']) ? ((int) $summary['band_121_150_count'] . ' Visit') : '', 'severity' => $hasVisits && ((float) ($summary['band_121_150_pct'] ?? 0) > 0) ? 'warn' : null],
+            ['label' => 'ระดับเกินเกณฑ์วิกฤต: > 150 นาที', 'value' => $hasVisits ? $this->numericOrNull($summary['over_150_pct'] ?? null) : null, 'unit' => '', 'format' => '0.00%', 'note' => isset($summary['over_150_count']) ? ((int) $summary['over_150_count'] . ' Visit') : '', 'severity' => $hasVisits && ((float) ($summary['over_150_pct'] ?? 0) > 0) ? 'critical' : null],
+            ['label' => 'ความครบถ้วนการลงเวลา (Data Quality เกณฑ์ สธ. ≥ 80%)', 'value' => $hasVisits ? $dqFullPct : null, 'unit' => '', 'format' => '0.00%', 'note' => $dqStatus !== '' ? sprintf('%s | ซักประวัติ %.1f%% · พบแพทย์ %.1f%% · จบบริการ %.1f%%', $dqStatus, (float) ($dataQuality['pct_screen'] ?? 0), (float) ($dataQuality['pct_doctor'] ?? 0), (float) ($dataQuality['pct_exit'] ?? 0)) : '', 'severity' => $hasVisits ? ($dqPasses ? 'ok' : 'warn') : null],
             ['label' => 'คอขวดอันดับ 1', 'value' => $bottleneckValue, 'unit' => '', 'format' => null, 'note' => $bottleneckNote, 'severity' => $bottleneckSeverity],
             ['label' => 'ช่วงเวลาหนาแน่นสูงสุด (Peak Slot)', 'value' => $peakValue, 'unit' => '', 'format' => null, 'note' => $peakNote, 'severity' => null],
-            ['label' => 'เคสผิดปกติที่ตัดออก (>12 ชม.)', 'value' => $excludedSegments, 'unit' => 'ช่วง', 'format' => '#,##0', 'note' => "{$excludedVisits} Visit", 'severity' => null],
+            ['label' => 'เคสผิดปกติที่ตัดออก (<1 น. หรือ >8 ชม.)', 'value' => $excludedSegments, 'unit' => 'ช่วง', 'format' => '#,##0', 'note' => "{$excludedVisits} Visit", 'severity' => null],
             ['label' => 'เจาะเลือดประจำปี รพ.สต. ที่ตัดออก (30 เจาะเลือด / spclty 31)', 'value' => (int) ($summary['excluded_annual_blood_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
-            ['label' => 'จุดบริการ One-Stop ที่ตัดออก (ER/ทันตกรรม/แผนไทย/กายภาพ/ฯลฯ)', 'value' => (int) ($summary['excluded_one_stop_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => 'แสดงเฉพาะผู้ป่วยนอก OPD', 'severity' => null],
+            ['label' => 'จุดบริการ One-Stop ที่ตัดออก (ER/ทันตกรรม/แผนไทย/กายภาพ/ฯลฯ)', 'value' => (int) ($summary['excluded_one_stop_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
             ['label' => 'เคสไม่ปกติที่ตัดออก (Admit/ER/ยกเลิก/ไม่รอตรวจ Z532)', 'value' => (int) ($summary['excluded_abnormal_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
-            ['label' => 'รายการปิดบิลการเงินย้อนหลังหลังรับยา >30 น. (ไม่นับรวม)', 'value' => (int) ($summary['excluded_batch_billing_events'] ?? 0), 'unit' => 'รายการ', 'format' => '#,##0', 'note' => '', 'severity' => null],
+            ['label' => 'รายการบันทึกย้อนหลังที่ตัดออก (ปิดบิล/จ่ายยาย้อนหลัง/ข้ามวัน)', 'value' => (int) ($reconciliation['excluded_retroactive_events'] ?? ((int) ($summary['excluded_batch_billing_events'] ?? 0) + (int) ($summary['excluded_audit_events'] ?? 0))), 'unit' => 'รายการ', 'format' => '#,##0', 'note' => 'ยังนับ Visit อยู่', 'severity' => null],
             ['label' => 'เคสติดช่วงพักเที่ยง 12:00–13:00 ที่ตัดออก', 'value' => (int) ($summary['excluded_lunch_break_visits'] ?? 0), 'unit' => 'Visit', 'format' => '#,##0', 'note' => '', 'severity' => null],
         ];
+
+        $rawTotalRecon = (int) ($reconciliation['raw_total_visits'] ?? $visitCount);
+        $reconColumns = [
+            'step' => ['ขั้นตอนการคัดกรองยอด Visit (Visit Reconciliation)', 44, null],
+            'count' => ['จำนวน (Visit)', 16, '#,##0'],
+            'pct_of_raw' => ['สัดส่วนจากยอดดิบ (%)', 18, '0.00%'],
+            'note' => ['หมายเหตุ', 36, null],
+        ];
+        $pctRaw = static fn (int $n) => $rawTotalRecon > 0 ? round(($n * 100.0) / $rawTotalRecon, 2) : 0.0;
+        $reconRows = [
+            ['step' => 'ยอด Visit ดิบทั้งหมดจาก ovst (ตามวันที่/กลุ่ม/แผนก)', 'count' => $rawTotalRecon, 'pct_of_raw' => $rawTotalRecon > 0 ? 100.0 : 0.0, 'note' => 'ฐานข้อมูลตั้งต้น 100%'],
+            ['step' => 'หัก: จุดบริการ One-Stop Service (ไม่ใช่ OPD หลัก)', 'count' => (int) ($reconciliation['excluded_one_stop'] ?? 0), 'pct_of_raw' => $pctRaw((int) ($reconciliation['excluded_one_stop'] ?? 0)), 'note' => 'ทันตกรรม/แผนไทย/กายภาพ/คลินิกเฉพาะทาง'],
+            ['step' => 'หัก: 30 เจาะเลือดประจำปี รพ.สต. (spclty 31)', 'count' => (int) ($reconciliation['excluded_annual_blood'] ?? 0), 'pct_of_raw' => $pctRaw((int) ($reconciliation['excluded_annual_blood'] ?? 0)), 'note' => 'ไม่ผ่านขั้นตอนตรวจปกติ'],
+            ['step' => 'หัก: Admit / ER / ยกเลิก Visit / ไม่รอตรวจ (Z532)', 'count' => (int) ($reconciliation['excluded_abnormal_total'] ?? 0), 'pct_of_raw' => $pctRaw((int) ($reconciliation['excluded_abnormal_total'] ?? 0)), 'note' => sprintf('Admit %d | ER %d | ยกเลิก %d | Z532 %d', (int) ($reconciliation['excluded_admit'] ?? 0), (int) ($reconciliation['excluded_er'] ?? 0), (int) ($reconciliation['excluded_cancelled'] ?? 0), (int) ($reconciliation['excluded_left_without_seen'] ?? 0))],
+            ['step' => 'หัก: เคสติดช่วงพักเที่ยง 12:00–13:00 น.', 'count' => (int) ($reconciliation['excluded_lunch_break'] ?? 0), 'pct_of_raw' => $pctRaw((int) ($reconciliation['excluded_lunch_break'] ?? 0)), 'note' => 'เปิด Visit หรือรอคอยคาบเกี่ยวพักเที่ยง'],
+            ['step' => 'หัก: เวลา < 1 น. หรือ > 8 ชม. (480 น.) / ไม่มีเวลาลงจุด', 'count' => (int) ($reconciliation['excluded_short_or_outlier_visits'] ?? 0), 'pct_of_raw' => $pctRaw((int) ($reconciliation['excluded_short_or_outlier_visits'] ?? 0)), 'note' => 'เกณฑ์ความถูกต้อง สธ. 2570 (1–480 นาที)'],
+            ['step' => 'ยอด Visit ที่ใช้คำนวณ KPI จริง (Analyzed Visits)', 'count' => (int) ($reconciliation['analyzed_visits'] ?? ($summary['valid_timed_visits'] ?? 0)), 'pct_of_raw' => $pctRaw((int) ($reconciliation['analyzed_visits'] ?? ($summary['valid_timed_visits'] ?? 0))), 'note' => 'ตัดบันทึกย้อนหลังออก ' . number_format((int) ($reconciliation['excluded_retroactive_events'] ?? 0)) . ' รายการ (ยังนับ Visit อยู่)'],
+        ];
+
+        $cohortColumns = [
+            'label' => ['กลุ่มผู้ป่วย (4 กลุ่มมาตรฐาน สธ.)', 32, null],
+            'visit_count' => ['Visit ทั้งหมด', 14, '#,##0'],
+            'valid_visits' => ['วิเคราะห์ได้', 14, '#,##0'],
+            'pass_120_pct' => ['ผ่าน ≤120 น. (%)', 16, '0.00%'],
+            'avg_total_min' => ['เฉลี่ยรวม (น.)', 14, '0.00'],
+            'median_total_min' => ['มัธยฐาน (น.)', 14, '0.00'],
+            'avg_wait_screen_min' => ['รอซักประวัติ (น.)', 15, '0.00'],
+            'avg_wait_doctor_min' => ['รอพบแพทย์ (น.)', 15, '0.00'],
+            'avg_pharmacy_min' => ['ห้องยา (น.)', 13, '0.00'],
+            'main_bottleneck' => ['คอขวดหลัก', 18, null],
+        ];
+        $cohortRows = [];
+        foreach ($cohortMatrix as $cg) {
+            if (!is_array($cg)) {
+                continue;
+            }
+            $cohortRows[] = [
+                'label' => (string) ($cg['label'] ?? '—'),
+                'visit_count' => (int) ($cg['visit_count'] ?? 0),
+                'valid_visits' => (int) ($cg['valid_visits'] ?? 0),
+                'pass_120_pct' => $this->numericOrNull($cg['pass_120_pct'] ?? null),
+                'avg_total_min' => $this->numericOrNull($cg['avg_total_min'] ?? null),
+                'median_total_min' => $this->numericOrNull($cg['median_total_min'] ?? null),
+                'avg_wait_screen_min' => $this->numericOrNull($cg['avg_wait_screen_min'] ?? null),
+                'avg_wait_doctor_min' => $this->numericOrNull($cg['avg_wait_doctor_min'] ?? null),
+                'avg_pharmacy_min' => $this->numericOrNull($cg['avg_pharmacy_min'] ?? null),
+                'main_bottleneck' => (string) ($cg['main_bottleneck'] ?? '—'),
+            ];
+        }
+
+        $periodColumns = [
+            'label' => ['ช่วงเวลาบริการ (5 ช่วงมาตรฐาน)', 34, null],
+            'visit_count' => ['Visit ทั้งหมด', 15, '#,##0'],
+            'valid_visits' => ['วิเคราะห์ได้', 15, '#,##0'],
+            'pass_120_pct' => ['ผ่าน ≤120 น. (%)', 16, '0.00%'],
+            'avg_total_min' => ['เฉลี่ยรวม (น.)', 15, '0.00'],
+            'median_total_min' => ['มัธยฐาน (น.)', 15, '0.00'],
+        ];
+        $periodRows = [];
+        foreach ($timePeriods as $tp) {
+            if (!is_array($tp)) {
+                continue;
+            }
+            $periodRows[] = [
+                'label' => (string) ($tp['label'] ?? '—'),
+                'visit_count' => (int) ($tp['visit_count'] ?? 0),
+                'valid_visits' => (int) ($tp['valid_visits'] ?? 0),
+                'pass_120_pct' => $this->numericOrNull($tp['pass_120_pct'] ?? null),
+                'avg_total_min' => $this->numericOrNull($tp['avg_total_min'] ?? null),
+                'median_total_min' => $this->numericOrNull($tp['median_total_min'] ?? null),
+            ];
+        }
 
         $stageColumns = [
             'label' => ['ขั้นตอน', 38, null],
@@ -345,6 +452,18 @@ class QueueFlowWorkbook
             'report_title' => 'ของขวัญปีใหม่ 2570 ระยะเวลารอคอยไม่เกิน 2 ชั่วโมง ตามนโยบาย สธ. (ภาพรวมและขั้นตอน)',
             'metadata' => $metadata,
             'kpis' => $kpis,
+            'reconciliation' => [
+                'columns' => $reconColumns,
+                'rows' => $reconRows,
+            ],
+            'cohort_matrix' => [
+                'columns' => $cohortColumns,
+                'rows' => $cohortRows,
+            ],
+            'time_periods' => [
+                'columns' => $periodColumns,
+                'rows' => $periodRows,
+            ],
             'stages' => [
                 'columns' => $stageColumns,
                 'rows' => $stageRows,
@@ -713,12 +832,15 @@ class QueueFlowWorkbook
     private function renderOverviewSheet(Worksheet $sheet, array $data): void
     {
         $stageColumns = $data['stages']['columns'];
-        $lastCol = Coordinate::stringFromColumnIndex(count($stageColumns));
+        $cohortColumns = $data['cohort_matrix']['columns'] ?? [];
+        $maxCols = max(count($stageColumns), count($cohortColumns));
+        $lastCol = Coordinate::stringFromColumnIndex($maxCols);
         $row = $this->writeTitle($sheet, $data['report_title'], $data['metadata'], $lastCol) + 1;
 
-        // Apply column widths from the widest table (16-stage table)
+        // Apply column widths from the widest table
+        $widthSource = count($cohortColumns) >= count($stageColumns) ? $cohortColumns : $stageColumns;
         $colIdx = 0;
-        foreach ($stageColumns as [$label, $width, $format]) {
+        foreach ($widthSource as [$label, $width, $format]) {
             $letter = Coordinate::stringFromColumnIndex(++$colIdx);
             $sheet->getColumnDimension($letter)->setWidth($width);
         }
@@ -767,15 +889,33 @@ class QueueFlowWorkbook
         $this->applyTableBorders($sheet, "A{$kpiStartRow}:{$lastCol}".($row - 1));
         $row++;
 
-        // Section 2: Full 15-Stage OPD Table
-        $this->writeSectionBanner($sheet, $row++, 'ส่วนที่ 2: ระยะเวลารอคอยและให้บริการรายขั้นตอน OPD (15 ขั้นตอน)', $lastCol);
+        // Section 2: Visit Reconciliation Waterfall
+        $recon = $data['reconciliation'] ?? ['columns' => [], 'rows' => []];
+        $this->writeSectionBanner($sheet, $row++, 'ส่วนที่ 2: สรุปการคัดกรองยอด Visit (Visit Reconciliation)', $lastCol);
+        $row = $this->renderColumnTable($sheet, $row, $recon['columns'], $recon['rows'], false, 'ไม่มีข้อมูลการคัดกรอง');
+        $row++;
+
+        // Section 3: Executive 4-Group Cohort Matrix
+        $cohort = $data['cohort_matrix'] ?? ['columns' => [], 'rows' => []];
+        $this->writeSectionBanner($sheet, $row++, 'ส่วนที่ 3: ตารางสรุปผู้บริหาร 4 กลุ่มผู้ป่วย (Walk-in / ผู้ป่วยนัด × Lab/X-Ray)', $lastCol);
+        $row = $this->renderColumnTable($sheet, $row, $cohort['columns'], $cohort['rows'], false, 'ไม่มีข้อมูลกลุ่มผู้ป่วยในช่วงที่เลือก');
+        $row++;
+
+        // Section 4: 5 Time-Period Summary
+        $periods = $data['time_periods'] ?? ['columns' => [], 'rows' => []];
+        $this->writeSectionBanner($sheet, $row++, 'ส่วนที่ 4: สรุป 5 ช่วงเวลาบริการ (MOPH 2570)', $lastCol);
+        $row = $this->renderColumnTable($sheet, $row, $periods['columns'], $periods['rows'], false, 'ไม่มีข้อมูลช่วงเวลาในช่วงที่เลือก');
+        $row++;
+
+        // Section 5: Full 15-Stage OPD Table
+        $this->writeSectionBanner($sheet, $row++, 'ส่วนที่ 5: ระยะเวลารอคอยและให้บริการรายขั้นตอน OPD (15 ขั้นตอน)', $lastCol);
         $row = $this->renderColumnTable($sheet, $row, $stageColumns, $data['stages']['rows'], false, 'ไม่มีข้อมูลขั้นตอนในช่วงที่เลือก');
         $row++;
 
-        // Section 3: Lab 3-Phase Summary
+        // Section 6: Lab 3-Phase Summary
         $labSummary = $data['lab_summary'];
         $labTitle = sprintf(
-            'ส่วนที่ 3: สรุประยะเวลาห้องปฏิบัติการ (Lab 3 ระยะ) — %s Visit | %s ใบสั่งแลป',
+            'ส่วนที่ 6: สรุประยะเวลาห้องปฏิบัติการ (Lab 3 ระยะ) — %s Visit | %s ใบสั่งแลป',
             number_format((int) $labSummary['visit_count']),
             number_format((int) $labSummary['order_count'])
         );

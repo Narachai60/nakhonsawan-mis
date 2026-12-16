@@ -15,6 +15,8 @@ class QueueFlowService
 
     private string $timezone;
 
+    private int $minValidTotalMinutes;
+
     private int $maxSegmentMinutes;
 
     /**
@@ -196,7 +198,8 @@ class QueueFlowService
 
         $this->connection = (string) ($this->config['connection'] ?? 'pgsql');
         $this->timezone = (string) ($this->config['timezone'] ?? 'Asia/Bangkok');
-        $this->maxSegmentMinutes = (int) ($this->config['max_segment_minutes'] ?? 720);
+        $this->minValidTotalMinutes = (int) ($this->config['min_valid_total_minutes'] ?? 1);
+        $this->maxSegmentMinutes = (int) ($this->config['max_segment_minutes'] ?? 480);
     }
 
     private function loadDefaultConfigFile(): array
@@ -213,13 +216,20 @@ class QueueFlowService
             'connection' => 'pgsql',
             'timezone' => 'Asia/Bangkok',
             'default_range_days' => 7,
-            'max_segment_minutes' => 720,
+            'min_valid_total_minutes' => 1,
+            'max_segment_minutes' => 480,
             'cache_ttl_today' => 60,
             'cache_ttl_past' => 300,
+            'exclude_one_stop_default' => true,
+            'exclude_annual_blood_default' => true,
+            'exclude_abnormal_default' => true,
+            'exclude_lunch_break_default' => true,
+            'exclude_retroactive_default' => true,
+            'include_outliers_default' => false,
             'sla' => [
                 'wait_between_points' => ['ok' => 15, 'warn' => 30],
                 'lab_turnaround' => ['ok' => 45, 'warn' => 60],
-                'total_visit' => ['ok' => 90, 'warn' => 120, 'target' => 120],
+                'total_visit' => ['ok' => 90, 'target' => 120, 'warn' => 150],
             ],
             'type_labels' => [],
             'department_groups' => [],
@@ -241,7 +251,7 @@ class QueueFlowService
         return $this->config['sla'] ?? [
             'wait_between_points' => ['ok' => 15, 'warn' => 30],
             'lab_turnaround' => ['ok' => 45, 'warn' => 60],
-            'total_visit' => ['ok' => 90, 'warn' => 120, 'target' => 120],
+            'total_visit' => ['ok' => 90, 'target' => 120, 'warn' => 150],
         ];
     }
 
@@ -288,15 +298,30 @@ class QueueFlowService
             $depcode = 'all';
         }
 
-        $includeOutliers = $this->toBool($input['include_outliers'] ?? false);
+        $defaultExcludeOneStop = (bool) ($this->config['exclude_one_stop_default'] ?? true);
+        $excludeOneStop = array_key_exists('exclude_one_stop', $input)
+            ? $this->toBool($input['exclude_one_stop'])
+            : $defaultExcludeOneStop;
         $defaultExcludeAnnualBlood = (bool) ($this->config['exclude_annual_blood_default'] ?? true);
         $excludeAnnualBlood = array_key_exists('exclude_annual_blood', $input)
             ? $this->toBool($input['exclude_annual_blood'])
             : $defaultExcludeAnnualBlood;
+        $defaultExcludeAbnormal = (bool) ($this->config['exclude_abnormal_default'] ?? true);
+        $excludeAbnormal = array_key_exists('exclude_abnormal', $input)
+            ? $this->toBool($input['exclude_abnormal'])
+            : $defaultExcludeAbnormal;
         $defaultExcludeLunchBreak = (bool) ($this->config['exclude_lunch_break_default'] ?? true);
         $excludeLunchBreak = array_key_exists('exclude_lunch_break', $input)
             ? $this->toBool($input['exclude_lunch_break'])
             : $defaultExcludeLunchBreak;
+        $defaultExcludeRetroactive = (bool) ($this->config['exclude_retroactive_default'] ?? true);
+        $excludeRetroactive = array_key_exists('exclude_retroactive', $input)
+            ? $this->toBool($input['exclude_retroactive'])
+            : $defaultExcludeRetroactive;
+        $defaultIncludeOutliers = (bool) ($this->config['include_outliers_default'] ?? false);
+        $includeOutliers = array_key_exists('include_outliers', $input)
+            ? $this->toBool($input['include_outliers'])
+            : $defaultIncludeOutliers;
 
         $bucketMinutes = (int) ($input['bucket_minutes'] ?? 60);
         if (!in_array($bucketMinutes, [30, 60], true)) {
@@ -311,11 +336,15 @@ class QueueFlowService
             'visit_group' => $visitGroup,
             'lab_filter' => $labFilter,
             'depcode' => $depcode,
-            'opd_only' => true,
+            'opd_only' => $excludeOneStop,
+            'exclude_one_stop' => $excludeOneStop,
             'exclude_annual_blood' => $excludeAnnualBlood,
+            'exclude_abnormal' => $excludeAbnormal,
             'exclude_lunch_break' => $excludeLunchBreak,
+            'exclude_retroactive' => $excludeRetroactive,
             'include_outliers' => $includeOutliers,
             'bucket_minutes' => $bucketMinutes,
+            'min_valid_total_minutes' => $this->minValidTotalMinutes,
             'max_segment_minutes' => $this->maxSegmentMinutes,
         ];
     }
@@ -327,7 +356,7 @@ class QueueFlowService
         $today = $now->format('Y-m-d');
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $cacheKey = 'queue_flow_v7:' . md5(json_encode($filters));
+        $cacheKey = 'queue_flow_v8:' . md5(json_encode($filters));
         $ttl = $filters['end_date'] < $today
             ? (int) ($this->config['cache_ttl_past'] ?? 300)
             : (int) ($this->config['cache_ttl_today'] ?? 60);
@@ -342,9 +371,13 @@ class QueueFlowService
                 'visit_group' => $filters['visit_group'],
                 'lab_filter' => $filters['lab_filter'],
                 'depcode' => $filters['depcode'],
+                'exclude_one_stop' => $filters['exclude_one_stop'] ? 1 : 0,
                 'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
+                'exclude_abnormal' => $filters['exclude_abnormal'] ? 1 : 0,
                 'exclude_lunch_break' => $filters['exclude_lunch_break'] ? 1 : 0,
+                'exclude_retroactive' => $filters['exclude_retroactive'] ? 1 : 0,
                 'include_outliers' => $filters['include_outliers'] ? 1 : 0,
+                'min_valid_total_minutes' => $filters['min_valid_total_minutes'],
                 'max_segment_minutes' => $filters['max_segment_minutes'],
                 'bucket_minutes' => $filters['bucket_minutes'],
             ];
@@ -401,10 +434,14 @@ class QueueFlowService
             'visit_group' => $filters['visit_group'],
             'lab_filter' => $filters['lab_filter'],
             'depcode' => $filters['depcode'],
+            'exclude_one_stop' => $filters['exclude_one_stop'] ? 1 : 0,
             'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
+            'exclude_abnormal' => $filters['exclude_abnormal'] ? 1 : 0,
             'exclude_lunch_break' => $filters['exclude_lunch_break'] ? 1 : 0,
+            'exclude_retroactive' => $filters['exclude_retroactive'] ? 1 : 0,
             'node_id' => $nodeId,
             'include_outliers' => $filters['include_outliers'] ? 1 : 0,
+            'min_valid_total_minutes' => $filters['min_valid_total_minutes'],
             'max_segment_minutes' => $filters['max_segment_minutes'],
             'search' => $search,
             'min_wait' => $minWait,
@@ -433,6 +470,7 @@ class QueueFlowService
                 'main_department' => (string) ($row['main_department'] ?? 'ไม่ระบุแผนก'),
                 'visit_type' => (string) ($row['visit_type'] ?? 'walk_in'),
                 'has_lab' => $this->toBool($row['has_lab'] ?? false),
+                'has_xray' => $this->toBool($row['has_xray'] ?? false),
                 'step_count' => (int) ($row['step_count'] ?? 0),
                 'wait_open_to_screen_min' => $this->nullableFloat($row['wait_open_to_screen_min'] ?? null),
                 'service_screen_min' => $this->nullableFloat($row['service_screen_min'] ?? null),
@@ -889,6 +927,19 @@ SQL
         $dep = $this->padDepcode($depcode);
         $tc = strtoupper(trim($typeCode));
 
+        $opdAllowed = array_map(
+            fn ($c): string => $this->padDepcode((string) $c),
+            (array) ($this->config['opd_allowed_depcodes'] ?? ['006', '031', '040', '043', '001', '017', '009', '008', '007', '039', '010', '034', '046'])
+        );
+        $excludedOneStopTypes = array_map(
+            static fn ($c): string => strtoupper(trim((string) $c)),
+            (array) ($this->config['excluded_one_stop_type_codes'] ?? ['OPD-ER', 'OPD-DENTAL', 'OPD-PCU'])
+        );
+
+        if (in_array($tc, $excludedOneStopTypes, true) || ($dep !== '' && !in_array($dep, $opdAllowed, true))) {
+            return 'one_stop_' . ($dep !== '' ? $dep : 'other');
+        }
+
         if ($tc === 'OPD-NEW-VISIT') {
             return 'new_visit';
         }
@@ -935,8 +986,13 @@ SQL
 
         $bucketMinutes = (int) ($filters['bucket_minutes'] ?? 60);
         $rawSummary = $sections['summary'] ?? [];
+        $visitCount = (int) ($rawSummary['visit_count'] ?? 0);
         $totalSamples = (int) ($rawSummary['total_samples'] ?? 0);
-        $targetTotalMin = (float) ($this->getSlaConfig()['total_visit']['target'] ?? $this->getSlaConfig()['total_visit']['warn'] ?? 120);
+        $validTimedVisits = isset($rawSummary['valid_timed_visits'])
+            ? (int) $rawSummary['valid_timed_visits']
+            : $totalSamples;
+        $timedCoveragePct = $visitCount > 0 ? round(($validTimedVisits * 100.0) / $visitCount, 2) : 0.0;
+        $targetTotalMin = (float) ($this->getSlaConfig()['total_visit']['target'] ?? 120);
         $within60Count = (int) ($rawSummary['within_60_count'] ?? 0);
         $within90Count = (int) ($rawSummary['within_90_count'] ?? 0);
         $over90Count = (int) ($rawSummary['over_90_count'] ?? 0);
@@ -952,6 +1008,12 @@ SQL
         $band91To120Count = isset($rawSummary['band_91_120_count'])
             ? (int) $rawSummary['band_91_120_count']
             : max(0, $within120Count - $within90Count);
+        $band121To150Count = isset($rawSummary['band_121_150_count'])
+            ? (int) $rawSummary['band_121_150_count']
+            : 0;
+        $over150Count = isset($rawSummary['over_150_count'])
+            ? (int) $rawSummary['over_150_count']
+            : max(0, $over120Count - $band121To150Count);
 
         $within60Pct = $totalSamples > 0 ? round(($within60Count * 100.0) / $totalSamples, 2) : 0.0;
         $band61To90Pct = $totalSamples > 0 ? round(($band61To90Count * 100.0) / $totalSamples, 2) : 0.0;
@@ -959,16 +1021,60 @@ SQL
         $within90Pct = $totalSamples > 0 ? round(($within90Count * 100.0) / $totalSamples, 2) : 0.0;
         $over90Pct = $totalSamples > 0 ? round(($over90Count * 100.0) / $totalSamples, 2) : 0.0;
         $within120Pct = $totalSamples > 0 ? round(($within120Count * 100.0) / $totalSamples, 2) : 0.0;
+        $band121To150Pct = $totalSamples > 0 ? round(($band121To150Count * 100.0) / $totalSamples, 2) : 0.0;
+        $over150Pct = $totalSamples > 0 ? round(($over150Count * 100.0) / $totalSamples, 2) : 0.0;
         $over120Pct = $totalSamples > 0 ? round(($over120Count * 100.0) / $totalSamples, 2) : 0.0;
         $avgTotalMin = round((float) ($rawSummary['avg_total_min'] ?? 0), 2);
 
+        $rawRecon = is_array($rawSummary['reconciliation'] ?? null) ? $rawSummary['reconciliation'] : [];
+        $exclOneStop = (int) ($rawRecon['excluded_one_stop'] ?? $rawSummary['excluded_one_stop_visits'] ?? 0);
+        $exclAnnualBlood = (int) ($rawRecon['excluded_annual_blood'] ?? $rawSummary['excluded_annual_blood_visits'] ?? 0);
+        $exclAdmit = (int) ($rawRecon['excluded_admit'] ?? 0);
+        $exclEr = (int) ($rawRecon['excluded_er'] ?? 0);
+        $exclCancelled = (int) ($rawRecon['excluded_cancelled'] ?? 0);
+        $exclLeftWithoutSeen = (int) ($rawRecon['excluded_left_without_seen'] ?? 0);
+        $exclAbnormalTotal = isset($rawRecon['excluded_abnormal_total'])
+            ? (int) $rawRecon['excluded_abnormal_total']
+            : (int) ($rawSummary['excluded_abnormal_visits'] ?? ($exclAdmit + $exclEr + $exclCancelled + $exclLeftWithoutSeen));
+        $exclLunchBreak = (int) ($rawRecon['excluded_lunch_break'] ?? $rawSummary['excluded_lunch_break_visits'] ?? 0);
+        $exclShortOrOutlier = isset($rawRecon['excluded_short_or_outlier_visits'])
+            ? (int) $rawRecon['excluded_short_or_outlier_visits']
+            : max(0, $visitCount - $validTimedVisits);
+        $analyzedVisits = isset($rawRecon['analyzed_visits'])
+            ? (int) $rawRecon['analyzed_visits']
+            : $validTimedVisits;
+        $rawTotalVisits = isset($rawRecon['raw_total_visits'])
+            ? (int) $rawRecon['raw_total_visits']
+            : ($visitCount + $exclOneStop + $exclAnnualBlood + $exclAbnormalTotal + $exclLunchBreak);
+        $exclRetroactiveEvents = isset($rawRecon['excluded_retroactive_events'])
+            ? (int) $rawRecon['excluded_retroactive_events']
+            : ((int) ($rawSummary['excluded_batch_billing_events'] ?? 0) + (int) ($rawSummary['excluded_audit_events'] ?? 0));
+
+        $reconciliation = [
+            'raw_total_visits' => $rawTotalVisits,
+            'excluded_one_stop' => $exclOneStop,
+            'excluded_annual_blood' => $exclAnnualBlood,
+            'excluded_admit' => $exclAdmit,
+            'excluded_er' => $exclEr,
+            'excluded_cancelled' => $exclCancelled,
+            'excluded_left_without_seen' => $exclLeftWithoutSeen,
+            'excluded_abnormal_total' => $exclAbnormalTotal,
+            'excluded_lunch_break' => $exclLunchBreak,
+            'excluded_short_or_outlier_visits' => $exclShortOrOutlier,
+            'analyzed_visits' => $analyzedVisits,
+            'excluded_retroactive_events' => $exclRetroactiveEvents,
+        ];
+
         $summary = [
-            'visit_count' => (int) ($rawSummary['visit_count'] ?? 0),
+            'visit_count' => $visitCount,
             'patient_count' => (int) ($rawSummary['patient_count'] ?? 0),
             'department_count' => (int) ($rawSummary['department_count'] ?? 0),
             'lab_visit_count' => (int) ($rawSummary['lab_visit_count'] ?? 0),
+            'xray_visit_count' => (int) ($rawSummary['xray_visit_count'] ?? 0),
             'target_total_min' => $targetTotalMin,
             'total_samples' => $totalSamples,
+            'valid_timed_visits' => $validTimedVisits,
+            'timed_coverage_pct' => $timedCoveragePct,
             'avg_total_min' => $avgTotalMin,
             'avg_vs_target_min' => $totalSamples > 0 ? round($avgTotalMin - $targetTotalMin, 2) : 0.0,
             'median_total_min' => round((float) ($rawSummary['median_total_min'] ?? 0), 2),
@@ -980,6 +1086,8 @@ SQL
             'band_91_120_count' => $band91To120Count,
             'within_90_count' => $within90Count,
             'within_120_count' => $within120Count,
+            'band_121_150_count' => $band121To150Count,
+            'over_150_count' => $over150Count,
             'over_120_count' => $over120Count,
             'within_60_pct' => $within60Pct,
             'band_61_90_pct' => $band61To90Pct,
@@ -987,15 +1095,18 @@ SQL
             'within_90_pct' => $within90Pct,
             'over_90_pct' => $over90Pct,
             'within_120_pct' => $within120Pct,
+            'band_121_150_pct' => $band121To150Pct,
+            'over_150_pct' => $over150Pct,
             'over_120_pct' => $over120Pct,
             'excluded_outlier_segments' => (int) ($rawSummary['excluded_outlier_segments'] ?? 0),
             'excluded_outlier_visits' => (int) ($rawSummary['excluded_outlier_visits'] ?? 0),
-            'excluded_annual_blood_visits' => (int) ($rawSummary['excluded_annual_blood_visits'] ?? 0),
-            'excluded_one_stop_visits' => (int) ($rawSummary['excluded_one_stop_visits'] ?? 0),
-            'excluded_abnormal_visits' => (int) ($rawSummary['excluded_abnormal_visits'] ?? 0),
+            'excluded_annual_blood_visits' => $exclAnnualBlood,
+            'excluded_one_stop_visits' => $exclOneStop,
+            'excluded_abnormal_visits' => $exclAbnormalTotal,
             'excluded_batch_billing_events' => (int) ($rawSummary['excluded_batch_billing_events'] ?? 0),
             'excluded_audit_events' => (int) ($rawSummary['excluded_audit_events'] ?? 0),
-            'excluded_lunch_break_visits' => (int) ($rawSummary['excluded_lunch_break_visits'] ?? 0),
+            'excluded_lunch_break_visits' => $exclLunchBreak,
+            'reconciliation' => $reconciliation,
             'top_bottleneck' => [
                 'label' => '-',
                 'avg_min' => 0.0,
@@ -1043,14 +1154,20 @@ SQL
             ];
         }
 
+        $excludeOneStop = (bool) ($filters['exclude_one_stop'] ?? true);
         $mindmap = $this->buildMindMap(
             $sections['nodes'] ?? [],
             $sections['node_sub_items'] ?? [],
             $sections['edges'] ?? [],
             $summary,
-            $labDetail
+            $labDetail,
+            $excludeOneStop
         );
         $bottlenecks = $this->buildBottlenecks($stages, $mindmap['edges']);
+        $cohortMatrix = $this->buildCohortMatrix($sections['cohort_groups'] ?? []);
+        $dataQuality = $this->buildDataQuality($sections['data_quality'] ?? [], $visitCount);
+        $timePeriods = $this->buildTimePeriods($sections['time_periods'] ?? []);
+        $trends = $this->buildTrends($sections['trend_daily'] ?? [], $sections['trend_weekly'] ?? []);
 
         if (!empty($bottlenecks)) {
             $top = $bottlenecks[0];
@@ -1097,15 +1214,24 @@ SQL
                 'visit_group' => (string) ($filters['visit_group'] ?? 'all'),
                 'lab_filter' => (string) ($filters['lab_filter'] ?? 'all'),
                 'depcode' => (string) ($filters['depcode'] ?? 'all'),
-                'opd_only' => true,
+                'opd_only' => $excludeOneStop,
+                'exclude_one_stop' => $excludeOneStop,
                 'exclude_annual_blood' => (bool) ($filters['exclude_annual_blood'] ?? true),
+                'exclude_abnormal' => (bool) ($filters['exclude_abnormal'] ?? true),
+                'exclude_lunch_break' => (bool) ($filters['exclude_lunch_break'] ?? true),
+                'exclude_retroactive' => (bool) ($filters['exclude_retroactive'] ?? true),
                 'include_outliers' => (bool) ($filters['include_outliers'] ?? false),
                 'bucket_minutes' => $bucketMinutes,
+                'min_valid_total_minutes' => (int) ($filters['min_valid_total_minutes'] ?? $this->minValidTotalMinutes),
                 'max_segment_minutes' => (int) ($filters['max_segment_minutes'] ?? $this->maxSegmentMinutes),
                 'updated_at' => $updatedAt,
             ],
             'sla' => $this->getSlaConfig(),
             'summary' => $summary,
+            'cohort_matrix' => $cohortMatrix,
+            'data_quality' => $dataQuality,
+            'time_periods' => $timePeriods,
+            'trends' => $trends,
             'stages' => $stages,
             'lab_detail' => $labDetail,
             'mindmap' => $mindmap,
@@ -1275,7 +1401,8 @@ SQL
         array $rawSubItems,
         array $rawEdges,
         array $summary,
-        array $labDetail
+        array $labDetail,
+        bool $excludeOneStop = true
     ): array {
         $totalVisits = max(0, (int) ($summary['visit_count'] ?? 0));
         $rawNodeMap = [];
@@ -1432,7 +1559,49 @@ SQL
             $nodeLabels[$nodeId] = $def['label'];
         }
 
-        // OPD-only mode: do not emit any lane === 'one_stop' dynamic nodes.
+        // When exclude_one_stop is OFF, emit dynamic lane === 'one_stop' nodes for non-OPD points.
+        if (!$excludeOneStop) {
+            $oneStopOrder = 100;
+            foreach ($rawNodeMap as $nodeId => $rn) {
+                if (isset($nodeLabels[$nodeId]) || !str_starts_with($nodeId, 'one_stop_')) {
+                    continue;
+                }
+                $visitCount = (int) ($rn['visit_count'] ?? 0);
+                if ($visitCount <= 0) {
+                    continue;
+                }
+                $depcodes = is_array($rn['depcodes'] ?? null) ? array_values($rn['depcodes']) : [];
+                $code = $depcodes[0] ?? strtoupper(str_replace('one_stop_', '', $nodeId));
+                $label = trim((string) ($rn['department_name'] ?? ''));
+                if ($label === '') {
+                    $label = "จุดบริการ {$code}";
+                }
+                $avgWaitIn = round((float) ($rn['avg_wait_in_min'] ?? 0), 2);
+                $nodes[] = [
+                    'id' => $nodeId,
+                    'code' => $code,
+                    'label' => $label,
+                    'sublabel' => 'One-Stop / คลินิกเฉพาะทาง',
+                    'lane' => 'one_stop',
+                    'order' => $oneStopOrder++,
+                    'visit_count' => $visitCount,
+                    'share_pct' => $totalVisits > 0 ? round(($visitCount * 100.0) / $totalVisits, 1) : 0.0,
+                    'avg_service_min' => round((float) ($rn['avg_service_min'] ?? 0), 2),
+                    'median_service_min' => round((float) ($rn['median_service_min'] ?? 0), 2),
+                    'p90_service_min' => round((float) ($rn['p90_service_min'] ?? 0), 2),
+                    'avg_wait_in_min' => $avgWaitIn,
+                    'median_wait_in_min' => round((float) ($rn['median_wait_in_min'] ?? 0), 2),
+                    'p90_wait_in_min' => round((float) ($rn['p90_wait_in_min'] ?? 0), 2),
+                    'avg_total_visit_min' => round((float) ($rn['avg_total_visit_min'] ?? 0), 2),
+                    'peak_slot' => (string) ($rn['peak_slot'] ?? '-'),
+                    'severity' => $this->classifySeverity($avgWaitIn, 'wait_between_points'),
+                    'depcodes' => $depcodes,
+                    'sub_items' => $subItemsByNode[$nodeId] ?? [],
+                ];
+                $nodeLabels[$nodeId] = $label;
+            }
+        }
+
         $edges = [];
         foreach ($rawEdges as $re) {
             if (!is_array($re)) {
@@ -1634,6 +1803,239 @@ SQL
         ];
     }
 
+    public function buildCohortMatrix(array $rawCohorts): array
+    {
+        $defs = [
+            'walk_in_no_ancillary' => 'Walk-in ไม่มี Lab/X-Ray',
+            'walk_in_with_ancillary' => 'Walk-in มี Lab/X-Ray',
+            'appointed_no_ancillary' => 'ผู้ป่วยนัด ไม่มี Lab/X-Ray',
+            'appointed_with_ancillary' => 'ผู้ป่วยนัด มี Lab/X-Ray',
+        ];
+
+        $byKey = [];
+        foreach ($rawCohorts as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $k = (string) ($row['group_key'] ?? '');
+            if ($k !== '') {
+                $byKey[$k] = $row;
+            }
+        }
+
+        $out = [];
+        foreach ($defs as $key => $label) {
+            $r = $byKey[$key] ?? [];
+            $visitCount = (int) ($r['visit_count'] ?? 0);
+            $validVisits = (int) ($r['valid_visits'] ?? 0);
+            $within120 = (int) ($r['within_120_count'] ?? 0);
+            $pass120Pct = isset($r['pass_120_pct'])
+                ? round((float) $r['pass_120_pct'], 2)
+                : ($validVisits > 0 ? round(($within120 * 100.0) / $validVisits, 2) : 0.0);
+
+            $avgWaitScreen = round((float) ($r['avg_wait_screen_min'] ?? 0), 2);
+            $avgWaitDoctor = round((float) ($r['avg_wait_doctor_min'] ?? 0), 2);
+            $avgLab = round((float) ($r['avg_lab_min'] ?? 0), 2);
+            $avgPharmacy = round((float) ($r['avg_pharmacy_min'] ?? 0), 2);
+
+            $candidates = [
+                'รอซักประวัติ' => $avgWaitScreen,
+                'รอพบแพทย์' => $avgWaitDoctor,
+                'ห้องยา' => $avgPharmacy,
+            ];
+            if (str_contains($key, 'with_ancillary') && $avgLab > 0) {
+                $candidates['ห้องแลป'] = $avgLab;
+            }
+
+            $mainBottleneck = '-';
+            $maxVal = 0.0;
+            foreach ($candidates as $bnLabel => $bnVal) {
+                if ($bnVal > $maxVal) {
+                    $maxVal = $bnVal;
+                    $mainBottleneck = $bnLabel;
+                }
+            }
+
+            $out[] = [
+                'group_key' => $key,
+                'label' => $label,
+                'visit_count' => $visitCount,
+                'valid_visits' => $validVisits,
+                'pass_120_pct' => $pass120Pct,
+                'avg_total_min' => round((float) ($r['avg_total_min'] ?? 0), 2),
+                'median_total_min' => round((float) ($r['median_total_min'] ?? 0), 2),
+                'avg_wait_screen_min' => $avgWaitScreen,
+                'avg_wait_doctor_min' => $avgWaitDoctor,
+                'avg_pharmacy_min' => $avgPharmacy,
+                'main_bottleneck' => $mainBottleneck,
+            ];
+        }
+
+        return $out;
+    }
+
+    public function buildDataQuality(array $rawQuality, int $fallbackTotalVisits = 0): array
+    {
+        $totalVisits = isset($rawQuality['total_visits'])
+            ? (int) $rawQuality['total_visits']
+            : $fallbackTotalVisits;
+        $screenCount = (int) ($rawQuality['screen_count'] ?? 0);
+        $doctorCount = (int) ($rawQuality['doctor_count'] ?? 0);
+        $exitCount = (int) ($rawQuality['exit_count'] ?? 0);
+        $fullCount = (int) ($rawQuality['full_count'] ?? 0);
+
+        $pctScreen = isset($rawQuality['pct_screen'])
+            ? round((float) $rawQuality['pct_screen'], 2)
+            : ($totalVisits > 0 ? round(($screenCount * 100.0) / $totalVisits, 2) : 0.0);
+        $pctDoctor = isset($rawQuality['pct_doctor'])
+            ? round((float) $rawQuality['pct_doctor'], 2)
+            : ($totalVisits > 0 ? round(($doctorCount * 100.0) / $totalVisits, 2) : 0.0);
+        $pctExit = isset($rawQuality['pct_exit'])
+            ? round((float) $rawQuality['pct_exit'], 2)
+            : ($totalVisits > 0 ? round(($exitCount * 100.0) / $totalVisits, 2) : 0.0);
+        $fullPct = isset($rawQuality['full_completeness_pct'])
+            ? round((float) $rawQuality['full_completeness_pct'], 2)
+            : ($totalVisits > 0 ? round(($fullCount * 100.0) / $totalVisits, 2) : 0.0);
+
+        $passes80 = $totalVisits > 0 && $fullPct >= 80.0;
+        if ($totalVisits <= 0) {
+            $statusLabel = 'ไม่มีข้อมูล';
+        } elseif ($passes80) {
+            $statusLabel = 'ผ่านเกณฑ์ สธ. (≥ 80%)';
+        } else {
+            $statusLabel = 'ต่ำกว่าเกณฑ์ สธ. (< 80%)';
+        }
+
+        return [
+            'total_visits' => $totalVisits,
+            'pct_screen' => $pctScreen,
+            'pct_doctor' => $pctDoctor,
+            'pct_exit' => $pctExit,
+            'full_completeness_pct' => $fullPct,
+            'passes_80_pct' => $passes80,
+            'status_label' => $statusLabel,
+        ];
+    }
+
+    public function buildTimePeriods(array $rawPeriods): array
+    {
+        $defs = [
+            ['order' => 1, 'key' => 'early_morning', 'label' => 'เช้ามืด (< 08:00 น.)'],
+            ['order' => 2, 'key' => 'morning_peak', 'label' => 'เช้าหลัก (08:00–10:59 น.)'],
+            ['order' => 3, 'key' => 'late_morning', 'label' => 'ใกล้เที่ยง (11:00–12:59 น.)'],
+            ['order' => 4, 'key' => 'afternoon', 'label' => 'บ่าย (13:00–15:59 น.)'],
+            ['order' => 5, 'key' => 'after_hours', 'label' => 'นอกเวลา (≥ 16:00 น.)'],
+        ];
+
+        $byKey = [];
+        foreach ($rawPeriods as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $k = (string) ($row['key'] ?? '');
+            if ($k !== '') {
+                $byKey[$k] = $row;
+            }
+        }
+
+        $out = [];
+        foreach ($defs as $def) {
+            $r = $byKey[$def['key']] ?? [];
+            $visitCount = (int) ($r['visit_count'] ?? 0);
+            $validVisits = (int) ($r['valid_visits'] ?? 0);
+            $within120 = (int) ($r['within_120_count'] ?? 0);
+            $pass120Pct = isset($r['pass_120_pct'])
+                ? round((float) $r['pass_120_pct'], 2)
+                : ($validVisits > 0 ? round(($within120 * 100.0) / $validVisits, 2) : 0.0);
+
+            $out[] = [
+                'order' => $def['order'],
+                'key' => $def['key'],
+                'label' => $def['label'],
+                'visit_count' => $visitCount,
+                'valid_visits' => $validVisits,
+                'pass_120_pct' => $pass120Pct,
+                'avg_total_min' => round((float) ($r['avg_total_min'] ?? 0), 2),
+                'median_total_min' => round((float) ($r['median_total_min'] ?? 0), 2),
+            ];
+        }
+
+        return $out;
+    }
+
+    public function buildTrends(array $rawDaily, array $rawWeekly): array
+    {
+        $daily = [];
+        foreach ($rawDaily as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $date = (string) ($row['date'] ?? '');
+            if ($date === '') {
+                continue;
+            }
+            $validVisits = (int) ($row['valid_visits'] ?? 0);
+            $within120 = (int) ($row['within_120_count'] ?? 0);
+            $pass120Pct = isset($row['pass_120_pct'])
+                ? round((float) $row['pass_120_pct'], 2)
+                : ($validVisits > 0 ? round(($within120 * 100.0) / $validVisits, 2) : 0.0);
+
+            $daily[] = [
+                'date' => $date,
+                'date_th' => $this->formatThaiDate($date),
+                'visit_count' => (int) ($row['visit_count'] ?? 0),
+                'valid_visits' => $validVisits,
+                'pass_120_pct' => $pass120Pct,
+                'avg_total_min' => round((float) ($row['avg_total_min'] ?? 0), 2),
+            ];
+        }
+        usort($daily, static fn (array $a, array $b): int => strcmp($a['date'], $b['date']));
+
+        $weekly = [];
+        foreach ($rawWeekly as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $yw = (string) ($row['year_week'] ?? '');
+            if ($yw === '') {
+                continue;
+            }
+            $validVisits = (int) ($row['valid_visits'] ?? 0);
+            $within120 = (int) ($row['within_120_count'] ?? 0);
+            $pass120Pct = isset($row['pass_120_pct'])
+                ? round((float) $row['pass_120_pct'], 2)
+                : ($validVisits > 0 ? round(($within120 * 100.0) / $validVisits, 2) : 0.0);
+
+            $weekLabel = trim((string) ($row['week_label'] ?? ''));
+            if ($weekLabel === '') {
+                $wStart = (string) ($row['week_start'] ?? '');
+                $wEnd = (string) ($row['week_end'] ?? '');
+                if ($wStart !== '' && $wEnd !== '') {
+                    $sShort = substr($this->formatThaiDate($wStart), 0, 5);
+                    $eShort = substr($this->formatThaiDate($wEnd), 0, 5);
+                    $weekLabel = "{$yw} ({$sShort}–{$eShort})";
+                } else {
+                    $weekLabel = $yw;
+                }
+            }
+
+            $weekly[] = [
+                'year_week' => $yw,
+                'week_label' => $weekLabel,
+                'visit_count' => (int) ($row['visit_count'] ?? 0),
+                'valid_visits' => $validVisits,
+                'pass_120_pct' => $pass120Pct,
+                'avg_total_min' => round((float) ($row['avg_total_min'] ?? 0), 2),
+            ];
+        }
+        usort($weekly, static fn (array $a, array $b): int => strcmp($a['year_week'], $b['year_week']));
+
+        return [
+            'daily' => $daily,
+            'weekly' => $weekly,
+        ];
+    }
+
     /**
      * Pure PHP mirror of the PostgreSQL analytics pipeline for standalone unit tests
      * and offline verification against realistic HOSxP XE v4 mock fixtures.
@@ -1647,7 +2049,13 @@ SQL
         ?string $updatedAt = null
     ): array {
         $filters = $this->normalizeFilters($rawFilters);
+        $excludeOneStop = (bool) $filters['exclude_one_stop'];
+        $excludeAnnualBlood = (bool) $filters['exclude_annual_blood'];
+        $excludeAbnormal = (bool) $filters['exclude_abnormal'];
+        $excludeLunchBreak = (bool) $filters['exclude_lunch_break'];
+        $excludeRetroactive = (bool) $filters['exclude_retroactive'];
         $includeOutliers = (bool) $filters['include_outliers'];
+        $minValidTotalMin = (float) $filters['min_valid_total_minutes'];
         $maxMin = (float) $filters['max_segment_minutes'];
         $bucketMinutes = (int) $filters['bucket_minutes'];
 
@@ -1686,13 +2094,19 @@ SQL
             $eventsByVn[$vn][] = $se;
         }
 
-        // Filter visits (OPD-only, excluding One-Stop Service points).
+        // Filter visits with exact sequential reconciliation matching SQL context_visits -> filtered_visits.
         $filteredVisits = [];
-        $excludedAnnualBloodVisits = 0;
+        $rawTotalVisits = 0;
         $excludedOneStopVisits = 0;
+        $excludedAnnualBloodVisits = 0;
+        $excludedAdmitVisits = 0;
+        $excludedErVisits = 0;
+        $excludedCancelledVisits = 0;
+        $excludedLeftWithoutSeenVisits = 0;
         $excludedAbnormalVisits = 0;
         $excludedBatchBillingEvents = 0;
         $excludedAuditEvents = 0;
+        $excludedRetroactiveEvents = 0;
         $excludedLunchBreakVisits = 0;
         $annualBloodCodes = array_map(
             static fn ($c): string => trim((string) $c),
@@ -1711,6 +2125,10 @@ SQL
             $vstDate = (string) ($v['vstdate'] ?? '');
             $vstTime = $this->extractTimeString((string) ($v['vsttime'] ?? ''));
             if ($vn === '' || $vstDate === '' || $vstTime === null) {
+                continue;
+            }
+            $openTs = $this->parseTimestamp("{$vstDate} {$vstTime}");
+            if ($openTs === null) {
                 continue;
             }
             if ($vstDate < $filters['start_date'] || $vstDate > $filters['end_date']) {
@@ -1737,55 +2155,15 @@ SQL
                 continue;
             }
             $hasLab = isset($labByVn[$vn]) && count($labByVn[$vn]) > 0;
+            $hasXray = (bool) ($v['has_xray'] ?? false);
+            $hasLabOrXray = $hasLab || $hasXray;
             if ($filters['lab_filter'] === 'with_lab' && !$hasLab) {
                 continue;
             }
             if ($filters['lab_filter'] === 'without_lab' && $hasLab) {
                 continue;
             }
-            $spcltyCode = trim((string) ($v['spclty'] ?? ''));
-            $isAnnualBloodSpclty = $spcltyCode !== '' && in_array($spcltyCode, $annualBloodCodes, true);
-            if ($filters['exclude_annual_blood'] && $isAnnualBloodSpclty) {
-                $excludedAnnualBloodVisits++;
-                continue;
-            }
             $mainDep = $this->padDepcode((string) ($v['main_dep'] ?? ''));
-
-            // Exclude One-Stop Service visits (non-OPD main_dep or any One-Stop event/type_code).
-            $isOneStopVisit = ($mainDep !== '' && !in_array($mainDep, $opdAllowedDepcodes, true));
-            $hasOpdEvent = false;
-            foreach ($eventsByVn[$vn] ?? [] as $se) {
-                $evDep = $this->padDepcode((string) ($se['depcode'] ?? ''));
-                $evType = strtoupper(trim((string) ($se['ovst_service_time_type_code'] ?? $se['type_code'] ?? '')));
-                if (in_array($evType, $excludedOneStopTypeCodes, true)) {
-                    $isOneStopVisit = true;
-                }
-                if ($evDep !== '' && !in_array($evDep, $opdAllowedDepcodes, true)) {
-                    $isOneStopVisit = true;
-                }
-                if ($evDep !== '' && in_array($evDep, $opdAllowedDepcodes, true)) {
-                    $hasOpdEvent = true;
-                }
-            }
-            if ($isOneStopVisit) {
-                $excludedOneStopVisits++;
-                continue;
-            }
-            $isAbnormalVisit = (
-                trim((string) ($v['an'] ?? '')) !== ''
-                || (bool) ($v['is_admit'] ?? false)
-                || (bool) ($v['is_er'] ?? false)
-                || (bool) ($v['is_cancelled'] ?? false)
-                || (bool) ($v['is_left_without_seen'] ?? false)
-            );
-            if ($isAbnormalVisit) {
-                $excludedAbnormalVisits++;
-                continue;
-            }
-            if (!in_array($mainDep, $opdAllowedDepcodes, true) && !$hasOpdEvent) {
-                continue;
-            }
-
             if ($filters['depcode'] !== 'all') {
                 $matchedDep = ($mainDep === $filters['depcode']);
                 if (!$matchedDep) {
@@ -1801,19 +2179,81 @@ SQL
                 }
             }
 
-            $openTs = $this->parseTimestamp("{$vstDate} {$vstTime}");
-            if ($openTs === null) {
+            // Passed context filters -> counted in raw_total_visits!
+            $rawTotalVisits++;
+
+            // Step 1: exclude_one_stop
+            $isOneStopVisit = ($mainDep !== '' && !in_array($mainDep, $opdAllowedDepcodes, true));
+            $hasOpdEvent = false;
+            foreach ($eventsByVn[$vn] ?? [] as $se) {
+                $evDep = $this->padDepcode((string) ($se['depcode'] ?? ''));
+                $evType = strtoupper(trim((string) ($se['ovst_service_time_type_code'] ?? $se['type_code'] ?? '')));
+                if (in_array($evType, $excludedOneStopTypeCodes, true)) {
+                    $isOneStopVisit = true;
+                }
+                if ($evDep !== '' && !in_array($evDep, $opdAllowedDepcodes, true)) {
+                    $isOneStopVisit = true;
+                }
+                if ($evDep !== '' && in_array($evDep, $opdAllowedDepcodes, true)) {
+                    $hasOpdEvent = true;
+                }
+            }
+            if (!in_array($mainDep, $opdAllowedDepcodes, true) && !$hasOpdEvent) {
+                $isOneStopVisit = true;
+            }
+            if ($excludeOneStop && $isOneStopVisit) {
+                $excludedOneStopVisits++;
                 continue;
+            }
+
+            // Step 2: exclude_annual_blood
+            $spcltyCode = trim((string) ($v['spclty'] ?? ''));
+            $isAnnualBloodSpclty = $spcltyCode !== '' && in_array($spcltyCode, $annualBloodCodes, true);
+            if ($excludeAnnualBlood && $isAnnualBloodSpclty) {
+                $excludedAnnualBloodVisits++;
+                continue;
+            }
+
+            // Step 3: exclude_abnormal (sequential non-overlapping: admit -> er -> cancelled -> left_without_seen)
+            if ($excludeAbnormal) {
+                $isAdmit = trim((string) ($v['an'] ?? '')) !== '' || (bool) ($v['is_admit'] ?? false);
+                $isEr = (bool) ($v['is_er'] ?? false);
+                $isCancelled = (bool) ($v['is_cancelled'] ?? false);
+                $isLeftWithoutSeen = (bool) ($v['is_left_without_seen'] ?? false);
+                if ($isAdmit) {
+                    $excludedAdmitVisits++;
+                    $excludedAbnormalVisits++;
+                    continue;
+                }
+                if ($isEr) {
+                    $excludedErVisits++;
+                    $excludedAbnormalVisits++;
+                    continue;
+                }
+                if ($isCancelled) {
+                    $excludedCancelledVisits++;
+                    $excludedAbnormalVisits++;
+                    continue;
+                }
+                if ($isLeftWithoutSeen) {
+                    $excludedLeftWithoutSeenVisits++;
+                    $excludedAbnormalVisits++;
+                    continue;
+                }
             }
 
             $filteredVisits[$vn] = [
                 'vn' => $vn,
                 'patient_key' => (string) ($v['hn'] ?? $vn),
                 'vstdate' => $vstDate,
+                'open_time' => $vstTime,
                 'open_ts' => $openTs,
                 'open_slot' => $this->formatSlotFromTs($openTs, $bucketMinutes),
                 'main_dep' => $mainDep,
+                'is_appointed' => $isAppointed,
                 'has_lab' => $hasLab,
+                'has_xray' => $hasXray,
+                'has_lab_or_xray' => $hasLabOrXray,
             ];
         }
 
@@ -1830,13 +2270,25 @@ SQL
         $within90 = 0;
         $over90 = 0;
         $within120 = 0;
+        $band121To150 = 0;
+        $over150 = 0;
         $over120 = 0;
 
         $labVisitCount = 0;
+        $xrayVisitCount = 0;
         $labOrderCount = 0;
         $labWaitReceiveSamples = [];
         $labProcessReportSamples = [];
         $labTotalSamples = [];
+
+        $cohortStats = [];
+        $dqScreenCount = 0;
+        $dqDoctorCount = 0;
+        $dqExitCount = 0;
+        $dqFullCount = 0;
+        $periodStats = [];
+        $dailyStats = [];
+        $weeklyStats = [];
 
         $deptStats = [];
         $nodeStats = [];
@@ -1846,8 +2298,8 @@ SQL
         $waveEvents = [];
         $densityCells = [];
 
-        // Pre-filter visits overlapping the 12:00-13:00 lunch break (after ignoring retroactive billing/rx/audit logs).
-        if ($filters['exclude_lunch_break']) {
+        // Pre-filter visits overlapping the 12:00-13:00 lunch break (after ignoring retroactive billing/rx/audit logs when enabled).
+        if ($excludeLunchBreak) {
             $nonLunchVisits = [];
             foreach ($filteredVisits as $vn => $v) {
                 $lunchStartTs = $this->parseTimestamp("{$v['vstdate']} 12:00:00");
@@ -1890,7 +2342,7 @@ SQL
                 foreach ($evList as $ec) {
                     $dc = $this->padDepcode((string) ($ec['depcode'] ?? ''));
                     $tc = strtoupper(trim((string) ($ec['ovst_service_time_type_code'] ?? $ec['type_code'] ?? '')));
-                    if ($dc === '' || !in_array($dc, $opdAllowedDepcodes, true) || in_array($tc, $excludedOneStopTypeCodes, true)) {
+                    if ($excludeOneStop && ($dc === '' || !in_array($dc, $opdAllowedDepcodes, true) || in_array($tc, $excludedOneStopTypeCodes, true))) {
                         continue;
                     }
                     $t = $this->computeEventTiming((string) $ec['service_begin_datetime'], $ec['service_end_datetime'] ?? null, isset($ec['service_time_second']) ? (int) $ec['service_time_second'] : null);
@@ -1901,12 +2353,14 @@ SQL
                     if ($t['effective_end_ts'] !== null) {
                         $rPrev = $t['effective_end_ts'];
                     }
-                    $isBatch = ($tc === 'OPD-FINANCE' || in_array($dc, ['007', '039'], true)) && $rxDisp !== null && ($t['begin_ts'] - $rxDisp) > 1800;
-                    $isRetro = in_array($tc, ['OPD-RX-DISPENSE', 'OPD-RX-CHECK'], true) && (($firstFin !== null && ($t['begin_ts'] - $firstFin) > 3600) || ($firstRxE !== null && ($t['begin_ts'] - $firstRxE) > 9000));
-                    $isLate = $thisPrev !== null && ($t['begin_ts'] - $thisPrev) > 7200 && (($firstDoc !== null && $t['begin_ts'] > $firstDoc) || ($firstFin !== null && $t['begin_ts'] > $firstFin) || ($rxDisp !== null && $t['begin_ts'] > $rxDisp));
-                    $isPreCross = $t['begin_ts'] < ($v['open_ts'] - 300) || (date('Y-m-d', $t['begin_ts']) > date('Y-m-d', $v['open_ts']) && ($t['begin_ts'] - $v['open_ts']) > 14400);
-                    if ($isBatch || $isRetro || $isLate || $isPreCross) {
-                        continue;
+                    if ($excludeRetroactive) {
+                        $isBatch = ($tc === 'OPD-FINANCE' || in_array($dc, ['007', '039'], true)) && $rxDisp !== null && ($t['begin_ts'] - $rxDisp) > 1800;
+                        $isRetro = in_array($tc, ['OPD-RX-DISPENSE', 'OPD-RX-CHECK'], true) && (($firstFin !== null && ($t['begin_ts'] - $firstFin) > 3600) || ($firstRxE !== null && ($t['begin_ts'] - $firstRxE) > 9000));
+                        $isLate = $thisPrev !== null && ($t['begin_ts'] - $thisPrev) > 7200 && (($firstDoc !== null && $t['begin_ts'] > $firstDoc) || ($firstFin !== null && $t['begin_ts'] > $firstFin) || ($rxDisp !== null && $t['begin_ts'] > $rxDisp));
+                        $isPreCross = $t['begin_ts'] < ($v['open_ts'] - 300) || (date('Y-m-d', $t['begin_ts']) > date('Y-m-d', $v['open_ts']) && ($t['begin_ts'] - $v['open_ts']) > 14400);
+                        if ($isBatch || $isRetro || $isLate || $isPreCross) {
+                            continue;
+                        }
                     }
                     if ($t['effective_end_ts'] !== null && $t['effective_end_ts'] > $realEndTs) {
                         $realEndTs = $t['effective_end_ts'];
@@ -1925,6 +2379,9 @@ SQL
         foreach ($filteredVisits as $vn => $v) {
             $patientKeys[$v['patient_key']] = true;
             $waveVisits[$v['open_slot']] = ($waveVisits[$v['open_slot']] ?? 0) + 1;
+            if ($v['has_xray']) {
+                $xrayVisitCount++;
+            }
 
             // Process lab orders for this vn.
             $firstOrderTs = null;
@@ -2048,9 +2505,11 @@ SQL
                 $depcode = $this->padDepcode((string) ($se['depcode'] ?? ''));
                 $typeCode = strtoupper(trim((string) ($se['ovst_service_time_type_code'] ?? $se['type_code'] ?? '')));
                 if (
-                    $depcode === ''
-                    || !in_array($depcode, $opdAllowedDepcodes, true)
-                    || in_array($typeCode, $excludedOneStopTypeCodes, true)
+                    $excludeOneStop && (
+                        $depcode === ''
+                        || !in_array($depcode, $opdAllowedDepcodes, true)
+                        || in_array($typeCode, $excludedOneStopTypeCodes, true)
+                    )
                 ) {
                     continue;
                 }
@@ -2066,37 +2525,40 @@ SQL
                 if ($timing['effective_end_ts'] !== null) {
                     $rawPrevEndTs = $timing['effective_end_ts'];
                 }
-                if (
-                    ($typeCode === 'OPD-FINANCE' || in_array($depcode, ['007', '039'], true))
-                    && $rxDispenseEndTs !== null
-                    && ($timing['begin_ts'] - $rxDispenseEndTs) > 1800
-                ) {
-                    $excludedBatchBillingEvents++;
-                    continue;
-                }
-                $isRetroRx = in_array($typeCode, ['OPD-RX-DISPENSE', 'OPD-RX-CHECK'], true)
-                    && (
-                        ($firstFinanceEndTs !== null && ($timing['begin_ts'] - $firstFinanceEndTs) > 3600)
-                        || ($firstRxEntryEndTs !== null && ($timing['begin_ts'] - $firstRxEntryEndTs) > 9000)
-                    );
-                $isPostDocLate = $thisRawPrev !== null
-                    && ($timing['begin_ts'] - $thisRawPrev) > 7200
-                    && (
-                        ($firstDoctorEndTs !== null && $timing['begin_ts'] > $firstDoctorEndTs)
-                        || ($firstFinanceEndTs !== null && $timing['begin_ts'] > $firstFinanceEndTs)
-                        || ($rxDispenseEndTs !== null && $timing['begin_ts'] > $rxDispenseEndTs)
-                    );
-                if (
-                    $timing['begin_ts'] < ($v['open_ts'] - 300)
-                    || (
-                        date('Y-m-d', $timing['begin_ts']) > date('Y-m-d', $v['open_ts'])
-                        && ($timing['begin_ts'] - $v['open_ts']) > 14400
-                    )
-                    || $isRetroRx
-                    || $isPostDocLate
-                ) {
-                    $excludedAuditEvents++;
-                    continue;
+                if ($excludeRetroactive) {
+                    $isBatch = ($typeCode === 'OPD-FINANCE' || in_array($depcode, ['007', '039'], true))
+                        && $rxDispenseEndTs !== null
+                        && ($timing['begin_ts'] - $rxDispenseEndTs) > 1800;
+                    $isRetroRx = in_array($typeCode, ['OPD-RX-DISPENSE', 'OPD-RX-CHECK'], true)
+                        && (
+                            ($firstFinanceEndTs !== null && ($timing['begin_ts'] - $firstFinanceEndTs) > 3600)
+                            || ($firstRxEntryEndTs !== null && ($timing['begin_ts'] - $firstRxEntryEndTs) > 9000)
+                        );
+                    $isPostDocLate = $thisRawPrev !== null
+                        && ($timing['begin_ts'] - $thisRawPrev) > 7200
+                        && (
+                            ($firstDoctorEndTs !== null && $timing['begin_ts'] > $firstDoctorEndTs)
+                            || ($firstFinanceEndTs !== null && $timing['begin_ts'] > $firstFinanceEndTs)
+                            || ($rxDispenseEndTs !== null && $timing['begin_ts'] > $rxDispenseEndTs)
+                        );
+                    $isAudit = $timing['begin_ts'] < ($v['open_ts'] - 300)
+                        || (
+                            date('Y-m-d', $timing['begin_ts']) > date('Y-m-d', $v['open_ts'])
+                            && ($timing['begin_ts'] - $v['open_ts']) > 14400
+                        )
+                        || $isRetroRx
+                        || $isPostDocLate;
+
+                    if ($isBatch || $isAudit) {
+                        if ($isBatch) {
+                            $excludedBatchBillingEvents++;
+                        }
+                        if ($isAudit) {
+                            $excludedAuditEvents++;
+                        }
+                        $excludedRetroactiveEvents++;
+                        continue;
+                    }
                 }
 
                 $rawWait = ($timing['begin_ts'] - $prevEndTs) / 60.0;
@@ -2176,7 +2638,7 @@ SQL
             $isTotalOutlier = false;
             if ($endCandidate !== null) {
                 $rawTotal = ($endCandidate - $v['open_ts']) / 60.0;
-                if ($includeOutliers || ($rawTotal >= 0 && $rawTotal <= $maxMin)) {
+                if ($includeOutliers || ($rawTotal >= $minValidTotalMin && $rawTotal <= $maxMin)) {
                     $totalVisitMin = $rawTotal;
                 } else {
                     $isTotalOutlier = true;
@@ -2194,6 +2656,10 @@ SQL
                     $band61To90++;
                 } elseif ($totalVisitMin <= 120.0) {
                     $band91To120++;
+                } elseif ($totalVisitMin <= 150.0) {
+                    $band121To150++;
+                } else {
+                    $over150++;
                 }
                 if ($totalVisitMin <= 90.0) {
                     $within90++;
@@ -2461,6 +2927,135 @@ SQL
                 }
             }
 
+            // Data Quality completeness flags
+            $hasScreenFlag = $firstScreenBegin !== null;
+            $hasDoctorFlag = $firstDoctorBegin !== null;
+            $hasExitFlag = false;
+            foreach ($cleanedEvents as $ce) {
+                $dc = $ce['depcode'];
+                $tc = $ce['type_code'];
+                if (
+                    in_array($tc, ['OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE'], true)
+                    || in_array($dc, ['010', '034', '007', '039', '008', '046'], true)
+                    || $tc === 'OPD-FINANCE'
+                ) {
+                    $hasExitFlag = true;
+                    break;
+                }
+            }
+            if ($hasScreenFlag) {
+                $dqScreenCount++;
+            }
+            if ($hasDoctorFlag) {
+                $dqDoctorCount++;
+            }
+            if ($hasExitFlag) {
+                $dqExitCount++;
+            }
+            if ($hasScreenFlag && $hasDoctorFlag && $hasExitFlag) {
+                $dqFullCount++;
+            }
+
+            // Cohort 4-group accumulation
+            if (!$v['is_appointed'] && !$v['has_lab_or_xray']) {
+                $cohortKey = 'walk_in_no_ancillary';
+            } elseif (!$v['is_appointed'] && $v['has_lab_or_xray']) {
+                $cohortKey = 'walk_in_with_ancillary';
+            } elseif ($v['is_appointed'] && !$v['has_lab_or_xray']) {
+                $cohortKey = 'appointed_no_ancillary';
+            } else {
+                $cohortKey = 'appointed_with_ancillary';
+            }
+            if (!isset($cohortStats[$cohortKey])) {
+                $cohortStats[$cohortKey] = [
+                    'visit_count' => 0,
+                    'totals' => [],
+                    'within_120' => 0,
+                    'wait_screen' => [],
+                    'wait_doctor' => [],
+                    'lab' => [],
+                    'pharmacy' => [],
+                ];
+            }
+            $cohortStats[$cohortKey]['visit_count']++;
+            if ($totalVisitMin !== null) {
+                $cohortStats[$cohortKey]['totals'][] = $totalVisitMin;
+                if ($totalVisitMin <= 120.0) {
+                    $cohortStats[$cohortKey]['within_120']++;
+                }
+            }
+            if ($openToScreen !== null) {
+                $cohortStats[$cohortKey]['wait_screen'][] = $openToScreen;
+            }
+            $wtDocCohort = $waitToDoctor ?? $waitToDoctorAfterLab;
+            if ($wtDocCohort !== null) {
+                $cohortStats[$cohortKey]['wait_doctor'][] = $wtDocCohort;
+            }
+            if ($vnLabTotalVal !== null) {
+                $cohortStats[$cohortKey]['lab'][] = $vnLabTotalVal;
+            }
+            if ($waitRxSum !== null || $serviceRxSum !== null) {
+                $cohortStats[$cohortKey]['pharmacy'][] = ($waitRxSum ?? 0.0) + ($serviceRxSum ?? 0.0);
+            }
+
+            // Time-Period 5-bucket accumulation
+            $oTime = $v['open_time'];
+            if ($oTime < '08:00:00') {
+                $pKey = 'early_morning';
+            } elseif ($oTime < '11:00:00') {
+                $pKey = 'morning_peak';
+            } elseif ($oTime < '13:00:00') {
+                $pKey = 'late_morning';
+            } elseif ($oTime < '16:00:00') {
+                $pKey = 'afternoon';
+            } else {
+                $pKey = 'after_hours';
+            }
+            if (!isset($periodStats[$pKey])) {
+                $periodStats[$pKey] = ['visit_count' => 0, 'totals' => [], 'within_120' => 0];
+            }
+            $periodStats[$pKey]['visit_count']++;
+            if ($totalVisitMin !== null) {
+                $periodStats[$pKey]['totals'][] = $totalVisitMin;
+                if ($totalVisitMin <= 120.0) {
+                    $periodStats[$pKey]['within_120']++;
+                }
+            }
+
+            // Daily & Weekly trends accumulation
+            $dKey = $v['vstdate'];
+            if (!isset($dailyStats[$dKey])) {
+                $dailyStats[$dKey] = ['visit_count' => 0, 'totals' => [], 'within_120' => 0];
+            }
+            $dailyStats[$dKey]['visit_count']++;
+            if ($totalVisitMin !== null) {
+                $dailyStats[$dKey]['totals'][] = $totalVisitMin;
+                if ($totalVisitMin <= 120.0) {
+                    $dailyStats[$dKey]['within_120']++;
+                }
+            }
+
+            $dtObj = new DateTimeImmutable($dKey, new DateTimeZone($this->timezone));
+            $ywKey = $dtObj->format('o-\WW');
+            $monDate = $dtObj->modify('monday this week')->format('Y-m-d');
+            $sunDate = $dtObj->modify('sunday this week')->format('Y-m-d');
+            if (!isset($weeklyStats[$ywKey])) {
+                $weeklyStats[$ywKey] = [
+                    'week_start' => $monDate,
+                    'week_end' => $sunDate,
+                    'visit_count' => 0,
+                    'totals' => [],
+                    'within_120' => 0,
+                ];
+            }
+            $weeklyStats[$ywKey]['visit_count']++;
+            if ($totalVisitMin !== null) {
+                $weeklyStats[$ywKey]['totals'][] = $totalVisitMin;
+                if ($totalVisitMin <= 120.0) {
+                    $weeklyStats[$ywKey]['within_120']++;
+                }
+            }
+
             // Build Mind-Map transitions (with lab insert & consecutive same-node collapse).
             $journey = [];
             foreach ($cleanedEvents as $idx => $ce) {
@@ -2535,23 +3130,29 @@ SQL
 
         // Convert accumulated stats into sections for buildReportFromQueryResults.
         $totalSummaryStats = $this->summarizeNumbers($totalVisitVals);
+        $analyzedVisitsCount = count($totalVisitVals);
+        $excludedShortOrOutlierVisits = count($filteredVisits) - $analyzedVisitsCount;
         $summarySection = [
             'visit_count' => count($filteredVisits),
             'patient_count' => count($patientKeys),
             'department_count' => count($activeDepcodes),
             'lab_visit_count' => $labVisitCount,
+            'xray_visit_count' => $xrayVisitCount,
             'avg_total_min' => $totalSummaryStats['avg'],
             'median_total_min' => $totalSummaryStats['median'],
             'p90_total_min' => $totalSummaryStats['p90'],
             'min_total_min' => $totalSummaryStats['min'],
             'max_total_min' => $totalSummaryStats['max'],
-            'total_samples' => count($totalVisitVals),
+            'total_samples' => $analyzedVisitsCount,
+            'valid_timed_visits' => $analyzedVisitsCount,
             'within_60_count' => $within60,
             'band_61_90_count' => $band61To90,
             'band_91_120_count' => $band91To120,
             'within_90_count' => $within90,
             'over_90_count' => $over90,
             'within_120_count' => $within120,
+            'band_121_150_count' => $band121To150,
+            'over_150_count' => $over150,
             'over_120_count' => $over120,
             'excluded_outlier_segments' => $excludedOutlierSegments,
             'excluded_outlier_visits' => $excludedOutlierVisits,
@@ -2561,7 +3162,83 @@ SQL
             'excluded_batch_billing_events' => $excludedBatchBillingEvents,
             'excluded_audit_events' => $excludedAuditEvents,
             'excluded_lunch_break_visits' => $excludedLunchBreakVisits,
+            'reconciliation' => [
+                'raw_total_visits' => $rawTotalVisits,
+                'excluded_one_stop' => $excludedOneStopVisits,
+                'excluded_annual_blood' => $excludedAnnualBloodVisits,
+                'excluded_admit' => $excludedAdmitVisits,
+                'excluded_er' => $excludedErVisits,
+                'excluded_cancelled' => $excludedCancelledVisits,
+                'excluded_left_without_seen' => $excludedLeftWithoutSeenVisits,
+                'excluded_abnormal_total' => $excludedAbnormalVisits,
+                'excluded_lunch_break' => $excludedLunchBreakVisits,
+                'excluded_short_or_outlier_visits' => $excludedShortOrOutlierVisits,
+                'analyzed_visits' => $analyzedVisitsCount,
+                'excluded_retroactive_events' => $excludedRetroactiveEvents,
+            ],
         ];
+
+        $cohortSection = [];
+        foreach ($cohortStats as $gk => $cs) {
+            $tStats = $this->summarizeNumbers($cs['totals']);
+            $cohortSection[] = [
+                'group_key' => $gk,
+                'visit_count' => $cs['visit_count'],
+                'valid_visits' => count($cs['totals']),
+                'within_120_count' => $cs['within_120'],
+                'avg_total_min' => $tStats['avg'],
+                'median_total_min' => $tStats['median'],
+                'avg_wait_screen_min' => $this->summarizeNumbers($cs['wait_screen'])['avg'],
+                'avg_wait_doctor_min' => $this->summarizeNumbers($cs['wait_doctor'])['avg'],
+                'avg_lab_min' => $this->summarizeNumbers($cs['lab'])['avg'],
+                'avg_pharmacy_min' => $this->summarizeNumbers($cs['pharmacy'])['avg'],
+            ];
+        }
+
+        $dataQualitySection = [
+            'total_visits' => count($filteredVisits),
+            'screen_count' => $dqScreenCount,
+            'doctor_count' => $dqDoctorCount,
+            'exit_count' => $dqExitCount,
+            'full_count' => $dqFullCount,
+        ];
+
+        $timePeriodsSection = [];
+        foreach ($periodStats as $pk => $ps) {
+            $tStats = $this->summarizeNumbers($ps['totals']);
+            $timePeriodsSection[] = [
+                'key' => $pk,
+                'visit_count' => $ps['visit_count'],
+                'valid_visits' => count($ps['totals']),
+                'within_120_count' => $ps['within_120'],
+                'avg_total_min' => $tStats['avg'],
+                'median_total_min' => $tStats['median'],
+            ];
+        }
+
+        $trendDailySection = [];
+        foreach ($dailyStats as $dk => $ds) {
+            $trendDailySection[] = [
+                'date' => $dk,
+                'visit_count' => $ds['visit_count'],
+                'valid_visits' => count($ds['totals']),
+                'within_120_count' => $ds['within_120'],
+                'avg_total_min' => $this->summarizeNumbers($ds['totals'])['avg'],
+            ];
+        }
+
+        $trendWeeklySection = [];
+        foreach ($weeklyStats as $yw => $ws) {
+            $trendWeeklySection[] = [
+                'year_week' => $yw,
+                'week_start' => $ws['week_start'],
+                'week_end' => $ws['week_end'],
+                'visit_count' => $ws['visit_count'],
+                'valid_visits' => count($ws['totals']),
+                'within_120_count' => $ws['within_120'],
+                'avg_total_min' => $this->summarizeNumbers($ws['totals'])['avg'],
+            ];
+        }
 
         $stageSection = [];
         foreach ($stageSamples as $k => $vals) {
@@ -2750,13 +3427,18 @@ SQL
 
         $filterDeptsSection = [];
         foreach ($deptNames as $dc => $name) {
-            if (in_array($dc, $opdAllowedDepcodes, true)) {
+            if (!$excludeOneStop || in_array($dc, $opdAllowedDepcodes, true)) {
                 $filterDeptsSection[] = ['depcode' => $dc, 'department' => $name];
             }
         }
 
         return $this->buildReportFromQueryResults([
             'summary' => $summarySection,
+            'cohort_groups' => $cohortSection,
+            'data_quality' => $dataQualitySection,
+            'time_periods' => $timePeriodsSection,
+            'trend_daily' => $trendDailySection,
+            'trend_weekly' => $trendWeeklySection,
             'stages' => $stageSection,
             'lab_detail' => $labSection,
             'departments' => $departmentsSection,
@@ -2787,6 +3469,11 @@ SQL
 
         $sections = [
             'summary' => [],
+            'cohort_groups' => [],
+            'data_quality' => [],
+            'time_periods' => [],
+            'trend_daily' => [],
+            'trend_weekly' => [],
             'stages' => [],
             'lab_detail' => [],
             'departments' => [],
@@ -2815,6 +3502,21 @@ SQL
             switch ($section) {
                 case 'summary':
                     $sections['summary'] = $payload;
+                    break;
+                case 'cohort_group':
+                    $sections['cohort_groups'][] = $payload;
+                    break;
+                case 'data_quality':
+                    $sections['data_quality'] = $payload;
+                    break;
+                case 'time_period':
+                    $sections['time_periods'][] = $payload;
+                    break;
+                case 'trend_daily':
+                    $sections['trend_daily'][] = $payload;
+                    break;
+                case 'trend_weekly':
+                    $sections['trend_weekly'][] = $payload;
                     break;
                 case 'stage':
                     $sections['stages'][] = $payload;

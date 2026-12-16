@@ -4,11 +4,16 @@ return [
     'connection' => function_exists('env') ? env('QUEUE_FLOW_DB_CONNECTION', 'pgsql') : 'pgsql',
     'timezone' => 'Asia/Bangkok',
     'default_range_days' => 7,
-    'max_segment_minutes' => 720,
+    'min_valid_total_minutes' => 1,
+    'max_segment_minutes' => 480,
     'cache_ttl_today' => 60,
     'cache_ttl_past' => 300,
+    'exclude_one_stop_default' => true,
     'exclude_annual_blood_default' => true,
+    'exclude_abnormal_default' => true,
     'exclude_lunch_break_default' => true,
+    'exclude_retroactive_default' => true,
+    'include_outliers_default' => false,
     // HOSxP XE v4: spclty = '31' is "30 เจาะเลือด" (เจาะเลือดประจำปี รพ.สต.), NOT depcode '030' (ER) and NOT spclty '30' (คลินิกตับอักเสบ)
     'annual_blood_spclty_codes' => ['31', '031'],
     'opd_only' => true,
@@ -40,8 +45,8 @@ return [
         ],
         'total_visit' => [
             'ok' => 90,
-            'warn' => 120,
             'target' => 120,
+            'warn' => 150,
         ],
     ],
 

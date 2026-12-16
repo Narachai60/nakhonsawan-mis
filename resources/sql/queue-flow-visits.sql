@@ -7,10 +7,14 @@ WITH params AS (
         CAST(:visit_group AS text) AS visit_group,
         CAST(:lab_filter AS text) AS lab_filter,
         CAST(:depcode AS text) AS depcode,
+        CAST(:exclude_one_stop AS integer) AS exclude_one_stop,
         CAST(:exclude_annual_blood AS integer) AS exclude_annual_blood,
+        CAST(:exclude_abnormal AS integer) AS exclude_abnormal,
         CAST(:exclude_lunch_break AS integer) AS exclude_lunch_break,
+        CAST(:exclude_retroactive AS integer) AS exclude_retroactive,
         CAST(:node_id AS text) AS node_id,
         CAST(:include_outliers AS integer) AS include_outliers,
+        CAST(:min_valid_total_minutes AS numeric) AS min_valid_total_minutes,
         CAST(:max_segment_minutes AS numeric) AS max_segment_minutes,
         CAST(:search AS text) AS search_term,
         CAST(:min_wait AS numeric) AS min_wait,
@@ -53,6 +57,11 @@ base_visits AS MATERIALIZED (
             FROM lab_head lh
             WHERE lh.vn = o.vn
         ) AS has_lab,
+        EXISTS (
+            SELECT 1
+            FROM xray_head xh
+            WHERE xh.vn = o.vn
+        ) AS has_xray,
         (btrim(COALESCE(o.spclty::text, '')) IN ('31', '031')) AS is_annual_blood_spclty,
         (
             NULLIF(btrim(COALESCE(o.an::text, '')), '') IS NOT NULL
@@ -82,6 +91,18 @@ base_visits AS MATERIALIZED (
                           AND lpad(btrim(ost_os.depcode::text), 3, '0') NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
                       )
                   )
+            )
+            OR NOT (
+                (
+                    NULLIF(btrim(COALESCE(o.main_dep::text, '')), '') IS NOT NULL
+                    AND lpad(btrim(o.main_dep::text), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM ovst_service_time ost_opd
+                    WHERE ost_opd.vn = o.vn
+                      AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                )
             )
         ) AS is_one_stop_visit
     FROM ovst o
@@ -120,21 +141,20 @@ filtered_visits AS MATERIALIZED (
           OR (p.lab_filter = 'without_lab' AND NOT v.has_lab)
       )
       AND (
+          p.exclude_one_stop = 0
+          OR NOT v.is_one_stop_visit
+      )
+      AND (
           p.exclude_annual_blood = 0
           OR NOT v.is_annual_blood_spclty
       )
-      AND NOT v.is_one_stop_visit
-      AND NOT v.is_admit_visit
-      AND NOT v.is_er_visit
-      AND NOT v.is_cancelled_visit
-      AND NOT v.is_left_without_seen
       AND (
-          v.main_dep IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
-          OR EXISTS (
-              SELECT 1
-              FROM ovst_service_time ost_opd
-              WHERE ost_opd.vn = v.vn
-                AND lpad(btrim(COALESCE(ost_opd.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+          p.exclude_abnormal = 0
+          OR (
+              NOT v.is_admit_visit
+              AND NOT v.is_er_visit
+              AND NOT v.is_cancelled_visit
+              AND NOT v.is_left_without_seen
           )
       )
       AND (
@@ -185,9 +205,15 @@ raw_ost AS MATERIALIZED (
         END AS raw_service_min
     FROM ovst_service_time ost
     JOIN filtered_visits v ON v.vn = ost.vn
+    CROSS JOIN params p
     WHERE ost.service_begin_datetime IS NOT NULL
-      AND lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
-      AND UPPER(btrim(COALESCE(ost.ovst_service_time_type_code::text, ''))) NOT IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+      AND (
+          p.exclude_one_stop = 0
+          OR (
+              lpad(btrim(COALESCE(ost.depcode::text, '')), 3, '0') IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+              AND UPPER(btrim(COALESCE(ost.ovst_service_time_type_code::text, ''))) NOT IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+          )
+      )
 ),
 rcpt_fallback AS (
     SELECT DISTINCT ON (v.vn)
@@ -292,10 +318,14 @@ visit_lunch_check AS MATERIALIZED (
         ) AS is_lunch_overlap
     FROM filtered_visits v
     LEFT JOIN (
-        SELECT vn, max(effective_end_ts) AS real_end_ts
-        FROM tagged_events
-        WHERE NOT is_batch_billing AND NOT is_audit_anomaly
-        GROUP BY vn
+        SELECT te.vn, max(te.effective_end_ts) AS real_end_ts
+        FROM tagged_events te
+        CROSS JOIN params p
+        WHERE (
+            p.exclude_retroactive = 0
+            OR (NOT te.is_batch_billing AND NOT te.is_audit_anomaly)
+        )
+        GROUP BY te.vn
     ) te_end ON te_end.vn = v.vn
 ),
 effective_visits AS MATERIALIZED (
@@ -318,6 +348,12 @@ sequenced_events AS MATERIALIZED (
         e.raw_service_min,
         COALESCE(NULLIF(btrim(k.department::text), ''), 'แผนก ' || NULLIF(e.depcode, ''), 'ไม่ระบุแผนก') AS department,
         CASE
+            WHEN e.type_code IN ('OPD-ER', 'OPD-DENTAL', 'OPD-PCU')
+                 OR (
+                     e.depcode <> ''
+                     AND e.depcode NOT IN ('006','031','040','043','001','017','009','008','007','039','010','034','046')
+                 )
+                THEN 'one_stop_' || COALESCE(NULLIF(e.depcode, ''), 'other')
             WHEN e.type_code = 'OPD-NEW-VISIT' THEN 'new_visit'
             WHEN e.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR e.depcode IN ('010', '034') THEN 'pharmacy'
             WHEN e.type_code = 'OPD-FINANCE' OR e.depcode IN ('007', '039') THEN 'finance'
@@ -333,10 +369,13 @@ sequenced_events AS MATERIALIZED (
         LAG(e.effective_end_ts) OVER (PARTITION BY e.vn ORDER BY e.begin_ts, e.event_id) AS prev_end_ts
     FROM tagged_events e
     JOIN effective_visits ev ON ev.vn = e.vn
+    CROSS JOIN params p
     LEFT JOIN kskdepartment k
         ON lpad(btrim(COALESCE(k.depcode::text, '')), 3, '0') = e.depcode
-    WHERE NOT e.is_batch_billing
-      AND NOT e.is_audit_anomaly
+    WHERE (
+        p.exclude_retroactive = 0
+        OR (NOT e.is_batch_billing AND NOT e.is_audit_anomaly)
+    )
 ),
 cleaned_events AS MATERIALIZED (
     SELECT
@@ -480,6 +519,7 @@ assembled AS (
         COALESCE(NULLIF(btrim(km.department::text), ''), 'แผนก ' || NULLIF(v.main_dep, ''), 'ไม่ระบุแผนก') AS main_department,
         CASE WHEN v.is_appointed THEN 'appointed' ELSE 'walk_in' END AS visit_type,
         v.has_lab,
+        v.has_xray,
         COALESCE(vea.step_count, 0) AS step_count,
         CASE
             WHEN vea.first_screen_begin_ts IS NOT NULL THEN
@@ -520,7 +560,7 @@ assembled AS (
                 CASE
                     WHEN p.include_outliers = 1
                         THEN round((extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0), 2)
-                    WHEN (extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0) BETWEEN 0 AND p.max_segment_minutes
+                    WHEN (extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0) BETWEEN p.min_valid_total_minutes AND p.max_segment_minutes
                         THEN round((extract(epoch FROM (GREATEST(vea.last_event_end_ts, COALESCE(lpv.last_report_ts, vea.last_event_end_ts)) - v.open_ts))::numeric / 60.0), 2)
                 END
         END AS total_min,
@@ -566,6 +606,7 @@ SELECT
     r.main_department,
     r.visit_type,
     r.has_lab,
+    r.has_xray,
     r.step_count,
     r.wait_open_to_screen_min,
     r.service_screen_min,
