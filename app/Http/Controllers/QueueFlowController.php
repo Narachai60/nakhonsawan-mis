@@ -147,6 +147,10 @@ class QueueFlowController extends Controller
 
     public function aiAnalyze(Request $request)
     {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(120);
+        }
+
         try {
             $question = trim((string) $request->input('question', ''));
             if (mb_strlen($question) > 500) {
@@ -178,9 +182,11 @@ class QueueFlowController extends Controller
                 'line' => $e->getLine(),
             ]);
 
+            $safeDetail = preg_replace('/key=[^&\s]+/i', 'key=***', $e->getMessage());
+
             return response()->json([
                 'ok' => false,
-                'message' => 'ไม่สามารถเชื่อมต่อ Google Gemini AI ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
+                'message' => 'ไม่สามารถเชื่อมต่อ Google Gemini AI ได้: ' . mb_substr((string) $safeDetail, 0, 180),
             ], 500);
         }
     }

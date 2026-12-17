@@ -248,10 +248,10 @@ PROMPT;
         $primary = $this->getConfiguredModel();
         $candidates = array_values(array_unique(array_merge(
             [$primary],
-            (array) ($this->config['fallback_models'] ?? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'])
+            (array) ($this->config['fallback_models'] ?? ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'])
         )));
 
-        $timeout = max(10, (int) ($this->config['timeout_seconds'] ?? 45));
+        $timeout = max(20, (int) ($this->config['timeout_seconds'] ?? 90));
         $lastError = 'ไม่สามารถเชื่อมต่อ Google Gemini API ได้';
         $rateLimitedModels = [];
         $tried = [];
@@ -275,7 +275,7 @@ PROMPT;
                     ],
                     'generationConfig' => [
                         'temperature' => 0.35,
-                        'maxOutputTokens' => 8192,
+                        'maxOutputTokens' => 4096,
                     ],
                 ]);
 
