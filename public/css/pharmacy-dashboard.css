@@ -524,6 +524,67 @@
     line-height: 1.5;
 }
 
+/* Hover Tooltip (?) */
+.ph-tip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #64748b;
+    font-size: 12px;
+    margin-left: 3px;
+    cursor: help;
+    vertical-align: middle;
+}
+
+.ph-tip:hover,
+.ph-tip:focus {
+    color: #1d4ed8;
+    outline: none;
+}
+
+.ph-tip::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 8px);
+    right: -6px;
+    width: 240px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: #0f172a;
+    color: #f8fafc;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.45;
+    text-align: left;
+    white-space: normal;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.28);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(4px);
+    transition: opacity 0.15s, transform 0.15s, visibility 0.15s;
+    z-index: 50;
+}
+
+.ph-tip:hover::after,
+.ph-tip:focus::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+.ph-card,
+.ph-table-wrap {
+    overflow: visible;
+}
+
+@media (max-width: 960px) {
+    .ph-table-wrap {
+        overflow-x: auto;
+    }
+}
+
 @media (max-width: 1280px) {
     .ph-kpi-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));

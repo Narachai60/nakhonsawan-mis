@@ -66,9 +66,9 @@ class PharmacyDashboardController extends Controller
 
             // Section 1: OPD Yearly
             fputcsv($out, ['1. ผู้ป่วยนอก (OPD) — ใบสั่งยาและขนานยา']);
-            fputcsv($out, ['ปี พ.ศ.', 'ใบสั่งยา (VN ที่มียา)', 'ผู้ป่วย (HN)', 'รายการยา (บรรทัด)', 'ขนานยาแบบซ้ำ (ต่อใบสั่งยา)', 'ขนานยาไม่ซ้ำ (ชนิดยา)', 'เฉลี่ยรายการ/ใบสั่งยา']);
+            fputcsv($out, ['ปี พ.ศ.', 'ใบสั่งยา (Visit ที่มียา)', 'ผู้ป่วย (คนไม่ซ้ำ)', 'จำนวนบรรทัดสั่งยา', 'จำนวนขนานยา (รวมทุกใบสั่ง)', 'เฉลี่ยรายการ/ใบสั่งยา']);
             foreach ($payload['opd_yearly'] as $r) {
-                fputcsv($out, [$r['byear'], $r['rx_sheets'], $r['patients'], $r['drug_lines'], $r['drug_items_dup'], $r['drug_items'], $r['avg_lines_per_rx']]);
+                fputcsv($out, [$r['byear'], $r['rx_sheets'], $r['patients'], $r['drug_lines'], $r['drug_items_dup'], $r['avg_lines_per_rx']]);
             }
             fputcsv($out, []);
 
@@ -82,9 +82,9 @@ class PharmacyDashboardController extends Controller
 
             // Section 3: IPD Rx
             fputcsv($out, ['3. ผู้ป่วยใน (IPD) — ใบสั่งยาและขนานยา']);
-            fputcsv($out, ['ปี พ.ศ.', 'AN ที่มียา', 'ใบสั่งยา (AN + วันสั่งยา)', 'รายการยา (บรรทัด)', 'ขนานยาแบบซ้ำ (ต่อใบสั่งยา)', 'ขนานยาไม่ซ้ำ (ชนิดยา)', 'เฉลี่ยรายการ/ใบสั่งยา', 'ใบสั่งยา/AN']);
+            fputcsv($out, ['ปี พ.ศ.', 'AN ที่มียา', 'ใบสั่งยา (AN + วันสั่งยา)', 'จำนวนบรรทัดสั่งยา', 'จำนวนขนานยา (รวมทุกใบสั่ง)', 'เฉลี่ยรายการ/ใบสั่งยา', 'ใบสั่งยา/AN']);
             foreach ($payload['ipd_rx_yearly'] as $r) {
-                fputcsv($out, [$r['byear'], $r['an_with_drugs'], $r['rx_sheets'], $r['drug_lines'], $r['drug_items_dup'], $r['drug_items'], $r['avg_lines_per_rx'], $r['avg_rx_per_an']]);
+                fputcsv($out, [$r['byear'], $r['an_with_drugs'], $r['rx_sheets'], $r['drug_lines'], $r['drug_items_dup'], $r['avg_lines_per_rx'], $r['avg_rx_per_an']]);
             }
 
             fclose($out);

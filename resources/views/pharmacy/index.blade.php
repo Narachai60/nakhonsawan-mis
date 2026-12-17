@@ -84,7 +84,7 @@
     <section class="ph-kpi-grid" aria-label="ตัวชี้วัดผลงานเภสัชกรรมหลัก">
         <article class="ph-kpi-card" style="--ph-accent:#2563eb;">
             <div class="ph-kpi-head">
-                <span class="ph-kpi-label">ใบสั่งยารวมทั้งหมด (OPD + IPD)</span>
+                <span class="ph-kpi-label">ใบสั่งยารวมทั้งหมด (OPD + IPD) <span class="ph-tip" tabindex="0" data-tip="ผลรวมจำนวนใบสั่งยาผู้ป่วยนอก (VN ที่มียา) และใบสั่งยาผู้ป่วยใน (AN + วันที่สั่งยา)"><i class="fas fa-question-circle"></i></span></span>
                 <span class="ph-kpi-icon"><i class="fas fa-file-prescription"></i></span>
             </div>
             <div class="ph-kpi-val ph-num" id="phKpiTotalRx">—</div>
@@ -93,7 +93,7 @@
 
         <article class="ph-kpi-card" style="--ph-accent:#0ea5e9;">
             <div class="ph-kpi-head">
-                <span class="ph-kpi-label">ใบสั่งยาผู้ป่วยนอก (OPD)</span>
+                <span class="ph-kpi-label">ใบสั่งยาผู้ป่วยนอก (OPD) <span class="ph-tip" tabindex="0" data-tip="นับจำนวน Visit ผู้ป่วยนอกที่มีการสั่งจ่ายยาอย่างน้อย 1 รายการ (ไม่รวมผู้ป่วยใน)"><i class="fas fa-question-circle"></i></span></span>
                 <span class="ph-kpi-icon" style="background:#e0f2fe;color:#0284c7;"><i class="fas fa-walking"></i></span>
             </div>
             <div class="ph-kpi-val ph-num" id="phKpiOpdRx">—</div>
@@ -102,7 +102,7 @@
 
         <article class="ph-kpi-card" style="--ph-accent:#8b5cf6;">
             <div class="ph-kpi-head">
-                <span class="ph-kpi-label">ใบสั่งยาผู้ป่วยใน (IPD)</span>
+                <span class="ph-kpi-label">ใบสั่งยาผู้ป่วยใน (IPD) <span class="ph-tip" tabindex="0" data-tip="นับตามจำนวนครั้งการสั่งยาแยกตาม AN และวันที่สั่งยา (1 AN สั่งยา 3 วัน = 3 ใบสั่งยา)"><i class="fas fa-question-circle"></i></span></span>
                 <span class="ph-kpi-icon" style="background:#f3e8ff;color:#7c3aed;"><i class="fas fa-bed"></i></span>
             </div>
             <div class="ph-kpi-val ph-num" id="phKpiIpdRx">—</div>
@@ -111,7 +111,7 @@
 
         <article class="ph-kpi-card" style="--ph-accent:#10b981;">
             <div class="ph-kpi-head">
-                <span class="ph-kpi-label">รายการยารวม (บรรทัด)</span>
+                <span class="ph-kpi-label">จำนวนบรรทัดสั่งยารวม <span class="ph-tip" tabindex="0" data-tip="นับทุกบรรทัดยาที่คีย์ในระบบ รวมกรณีคีย์ยาตัวเดียวกันซ้ำหลายบรรทัดในใบสั่งยาเดียวกัน"><i class="fas fa-question-circle"></i></span></span>
                 <span class="ph-kpi-icon" style="background:#dcfce7;color:#059669;"><i class="fas fa-list-ol"></i></span>
             </div>
             <div class="ph-kpi-val ph-num" id="phKpiTotalLines">—</div>
@@ -120,16 +120,16 @@
 
         <article class="ph-kpi-card" style="--ph-accent:#f59e0b;">
             <div class="ph-kpi-head">
-                <span class="ph-kpi-label">ขนานยาแบบซ้ำ (ต่อใบสั่งยา)</span>
+                <span class="ph-kpi-label">จำนวนขนานยารวม <span class="ph-tip" tabindex="0" data-tip="นับจำนวนขนานยาจริงต่อใบสั่งยาแล้วรวมทุกใบสั่งยา (ยาตัวเดิมในใบสั่งเดียวกันนับ 1 ขนาน แต่ถ้าจ่ายให้คนอื่นหรือวันอื่นจะนับเพิ่ม)"><i class="fas fa-question-circle"></i></span></span>
                 <span class="ph-kpi-icon" style="background:#fef3c7;color:#d97706;"><i class="fas fa-capsules"></i></span>
             </div>
             <div class="ph-kpi-val ph-num" id="phKpiDrugItems">—</div>
-            <div class="ph-kpi-sub" id="phKpiDrugItemsSub">OPD — • IPD — (ไม่ซ้ำ: OPD — / IPD — ขนาน)</div>
+            <div class="ph-kpi-sub" id="phKpiDrugItemsSub">OPD — ขนาน • IPD — ขนาน</div>
         </article>
 
         <article class="ph-kpi-card" style="--ph-accent:#ef4444;">
             <div class="ph-kpi-head">
-                <span class="ph-kpi-label">ภาระงานผู้ป่วยใน (Admit / วันนอน)</span>
+                <span class="ph-kpi-label">ภาระงานผู้ป่วยใน (Admit / วันนอน) <span class="ph-tip" tabindex="0" data-tip="จำนวนครั้ง Admit ทั้งหมด วันนอนรวม วันนอนเฉลี่ยต่อครั้ง (ALOS) และผู้ป่วยที่ยังนอนรักษาอยู่"><i class="fas fa-question-circle"></i></span></span>
                 <span class="ph-kpi-icon" style="background:#fee2e2;color:#dc2626;"><i class="fas fa-hospital-user"></i></span>
             </div>
             <div class="ph-kpi-val ph-num" id="phKpiIpdAdmits">—</div>
@@ -187,16 +187,15 @@
                     <thead>
                         <tr>
                             <th>ปี พ.ศ.</th>
-                            <th class="is-right">ใบสั่งยา (VN ที่มียา)</th>
-                            <th class="is-right">ผู้ป่วย (HN ไม่ซ้ำ)</th>
-                            <th class="is-right">รายการยา (บรรทัด)</th>
-                            <th class="is-right">ขนานยาแบบซ้ำ</th>
-                            <th class="is-right">ขนานยาไม่ซ้ำ</th>
-                            <th class="is-right">เฉลี่ยรายการ / ใบสั่งยา</th>
+                            <th class="is-right">ใบสั่งยา (Visit ที่มียา) <span class="ph-tip" tabindex="0" data-tip="จำนวน Visit ผู้ป่วยนอกที่มีการสั่งยา (COUNT DISTINCT vn)"><i class="fas fa-question-circle"></i></span></th>
+                            <th class="is-right">ผู้ป่วย (คนไม่ซ้ำ) <span class="ph-tip" tabindex="0" data-tip="จำนวนผู้ป่วยไม่ซ้ำราย (COUNT DISTINCT hn) ในปีนั้น"><i class="fas fa-question-circle"></i></span></th>
+                            <th class="is-right">จำนวนบรรทัดสั่งยา <span class="ph-tip" tabindex="0" data-tip="นับทุกบรรทัดที่คีย์สั่งยาในระบบ รวมกรณีคีย์ยาตัวเดียวกันซ้ำหลายบรรทัดในใบสั่งยาเดียว"><i class="fas fa-question-circle"></i></span></th>
+                            <th class="is-right">จำนวนขนานยา (รวมทุกใบสั่ง) <span class="ph-tip" tabindex="0" data-tip="นับขนานยาจริงต่อใบสั่งยา (ยาตัวเดิมในใบสั่งเดียวกันนับ 1 ขนาน แต่ถ้าคนอื่นหรือวันอื่นได้ยาเดิมจะนับเพิ่ม)"><i class="fas fa-question-circle"></i></span></th>
+                            <th class="is-right">เฉลี่ยรายการ / ใบสั่งยา <span class="ph-tip" tabindex="0" data-tip="จำนวนบรรทัดสั่งยา ÷ จำนวนใบสั่งยา"><i class="fas fa-question-circle"></i></span></th>
                         </tr>
                     </thead>
                     <tbody id="phOpdTableBody">
-                        <tr><td colspan="7" class="ph-empty">กำลังโหลดข้อมูล OPD...</td></tr>
+                        <tr><td colspan="6" class="ph-empty">กำลังโหลดข้อมูล OPD...</td></tr>
                     </tbody>
                     <tfoot id="phOpdTableFoot"></tfoot>
                 </table>
@@ -254,17 +253,16 @@
                         <thead>
                             <tr>
                                 <th>ปี พ.ศ.</th>
-                                <th class="is-right">AN ที่มียา</th>
-                                <th class="is-right">ใบสั่งยา (AN+วัน)</th>
-                                <th class="is-right">รายการยา (บรรทัด)</th>
-                                <th class="is-right">ขนานยาแบบซ้ำ</th>
-                                <th class="is-right">ขนานยาไม่ซ้ำ</th>
+                                <th class="is-right">AN ที่มียา <span class="ph-tip" tabindex="0" data-tip="จำนวนครั้ง Admit (AN) ที่มีการสั่งจ่ายยา"><i class="fas fa-question-circle"></i></span></th>
+                                <th class="is-right">ใบสั่งยา (AN+วัน) <span class="ph-tip" tabindex="0" data-tip="นับตาม AN และวันที่สั่งยา (1 AN สั่งยา 3 วัน = 3 ใบสั่งยา)"><i class="fas fa-question-circle"></i></span></th>
+                                <th class="is-right">จำนวนบรรทัดสั่งยา <span class="ph-tip" tabindex="0" data-tip="นับทุกบรรทัดที่คีย์สั่งยาในระบบ รวมกรณีคีย์ยาตัวเดียวกันซ้ำหลายบรรทัดในวันเดียวกัน"><i class="fas fa-question-circle"></i></span></th>
+                                <th class="is-right">จำนวนขนานยา (รวมทุกใบสั่ง) <span class="ph-tip" tabindex="0" data-tip="นับขนานยาจริงต่อใบสั่งยา IPD (ยาตัวเดิมใน AN+วันเดียวกันนับ 1 ขนาน)"><i class="fas fa-question-circle"></i></span></th>
                                 <th class="is-right">รายการ/ใบ</th>
                                 <th class="is-right">ใบสั่งยา/AN</th>
                             </tr>
                         </thead>
                         <tbody id="phIpdRxTableBody">
-                            <tr><td colspan="8" class="ph-empty">กำลังโหลดข้อมูล IPD Rx...</td></tr>
+                            <tr><td colspan="7" class="ph-empty">กำลังโหลดข้อมูล IPD Rx...</td></tr>
                         </tbody>
                         <tfoot id="phIpdRxTableFoot"></tfoot>
                     </table>
@@ -323,8 +321,7 @@
                 <li><strong>ใบสั่งยา OPD (`rx_sheets`):</strong> นับจำนวน Visit ที่มีการสั่งจ่ายยา (<code>COUNT(DISTINCT o.vn)</code> จาก <code>opitemrece</code> เชื่อม <code>drugitems</code> โดยตัดรายการผู้ป่วยใน <code>o.an IS NULL OR o.an = ''</code>)</li>
                 <li><strong>ใบสั่งยา IPD (`rx_sheets`):</strong> นับจากคู่ <code>(an, rxdate)</code> ที่ไม่ซ้ำกัน (<code>COUNT(DISTINCT (o.an, o.rxdate))</code>) โดยอ้างอิงปีจากวันที่รับไว้ในโรงพยาบาล (<code>ipt.regdate</code>)</li>
                 <li><strong>วันนอนผู้ป่วยใน (`bed_days`):</strong> คำนวณจาก <code>GREATEST(COALESCE(NULLIF(dchdate, '1899-12-30'), CURRENT_DATE) - regdate, 0)</code> และแยกนับจำนวนผู้ป่วยที่ยังไม่จำหน่าย (<code>still_admit</code>)</li>
-                <li><strong>ขนานยาแบบซ้ำ (`drug_items_dup`):</strong> นับจำนวนขนานยาต่อใบสั่งยาแล้วรวมทุกใบสั่งยา — OPD ใช้ <code>COUNT(DISTINCT (o.vn, o.icode))</code> และ IPD ใช้ <code>COUNT(DISTINCT (o.an, o.rxdate, o.icode))</code></li>
-                <li><strong>ขนานยาไม่ซ้ำ (`drug_items`):</strong> นับชนิดรหัสยา <code>COUNT(DISTINCT o.icode)</code> ที่ไม่ซ้ำกันในงวดนั้น ๆ (ค่าในแถวรวมคือจำนวนไม่ซ้ำทั้งช่วงวันที่ จึงอาจน้อยกว่าผลบวกของแต่ละปีรวมกัน)</li>
+                <li><strong>จำนวนบรรทัดสั่งยา vs จำนวนขนานยา (รวมทุกใบสั่ง):</strong> สมมติใน 1 ใบสั่งยา แพทย์คีย์ยาพาราเซตามอล 2 บรรทัด (วิธีใช้ต่างกัน) + อะม็อกซีซิลลิน 1 บรรทัด → <strong>จำนวนบรรทัดสั่งยา = 3</strong> แต่ <strong>จำนวนขนานยา = 2</strong> (นับยาตัวเดียวกันในใบสั่งยาเดียวกันเป็น 1 ขนาน และนับเพิ่มเมื่อจ่ายให้คนไข้คนอื่นหรือวันอื่น)</li>
             </ul>
         </div>
     </section>
