@@ -27,9 +27,9 @@ class QueueFlowGeminiService
 
     public function getConfiguredModel(): string
     {
-        $model = trim((string) ($this->config['model'] ?? 'gemini-2.5-flash'));
+        $model = trim((string) ($this->config['model'] ?? 'gemini-3.8-flash'));
 
-        return $model !== '' ? $model : 'gemini-2.5-flash';
+        return $model !== '' ? $model : 'gemini-3.8-flash';
     }
 
     /**
@@ -248,13 +248,14 @@ PROMPT;
         $primary = $this->getConfiguredModel();
         $candidates = array_values(array_unique(array_merge(
             [$primary],
-            (array) ($this->config['fallback_models'] ?? ['gemini-2.5-flash', 'gemini-2.0-flash'])
+            (array) ($this->config['fallback_models'] ?? ['gemini-3.8-flash', 'gemini-2.5-flash'])
         )));
 
         $timeout = max(10, (int) ($this->config['timeout_seconds'] ?? 45));
         $lastError = 'ไม่สามารถเชื่อมต่อ Google Gemini API ได้';
+        $tried = [];
 
-        foreach ($candidates as $model) {
+        $callModel = function (string $model) use ($apiKey, $prompt, $timeout, &$lastError): ?array {
             $url = 'https://generativelanguage.googleapis.com/v1beta/models/'
                 . rawurlencode($model)
                 . ':generateContent?key=' . rawurlencode($apiKey);
@@ -303,7 +304,8 @@ PROMPT;
 
             if ($status === 404) {
                 $lastError = "ไม่พบโมเดล {$model} ({$errMsg})";
-                continue;
+
+                return null;
             }
             if ($status === 429) {
                 throw new RuntimeException('โควตาฟรีของ Google Gemini เต็มชั่วคราว (429 Rate Limit) กรุณารอสักครู่แล้วกดวิเคราะห์ใหม่อีกครั้ง');
@@ -313,8 +315,82 @@ PROMPT;
             }
 
             $lastError = "Google Gemini API ตอบกลับรหัส {$status}: {$errMsg}";
+
+            return null;
+        };
+
+        foreach ($candidates as $model) {
+            $tried[$model] = true;
+            $result = $callModel($model);
+            if ($result !== null) {
+                return $result;
+            }
+        }
+
+        // Auto-discover latest available Gemini Flash model from Google API if configured models returned 404
+        $discovered = $this->discoverFlashModels($apiKey, min($timeout, 15));
+        foreach ($discovered as $model) {
+            if (isset($tried[$model])) {
+                continue;
+            }
+            $tried[$model] = true;
+            $result = $callModel($model);
+            if ($result !== null) {
+                return $result;
+            }
         }
 
         throw new RuntimeException($lastError);
+    }
+
+    /**
+     * Query Google's /v1beta/models endpoint to auto-discover available Gemini Flash models.
+     *
+     * @return array<int, string>
+     */
+    private function discoverFlashModels(string $apiKey, int $timeout): array
+    {
+        try {
+            $res = Http::timeout($timeout)
+                ->acceptJson()
+                ->get('https://generativelanguage.googleapis.com/v1beta/models?key=' . rawurlencode($apiKey));
+
+            if (!$res->successful()) {
+                return [];
+            }
+
+            $models = (array) ($res->json('models') ?? []);
+            $flash = [];
+            $otherGemini = [];
+            foreach ($models as $m) {
+                if (!is_array($m)) {
+                    continue;
+                }
+                $methods = (array) ($m['supportedGenerationMethods'] ?? []);
+                if (!in_array('generateContent', $methods, true)) {
+                    continue;
+                }
+                $rawName = (string) ($m['name'] ?? '');
+                $shortName = preg_replace('#^models/#', '', $rawName);
+                if (!is_string($shortName) || stripos($shortName, 'gemini') === false) {
+                    continue;
+                }
+                if (stripos($shortName, 'embedding') !== false || stripos($shortName, 'tts') !== false || stripos($shortName, 'image') !== false) {
+                    continue;
+                }
+                if (stripos($shortName, 'flash') !== false) {
+                    $flash[] = $shortName;
+                } else {
+                    $otherGemini[] = $shortName;
+                }
+            }
+
+            rsort($flash, SORT_NATURAL);
+            rsort($otherGemini, SORT_NATURAL);
+
+            return array_slice(array_merge($flash, $otherGemini), 0, 5);
+        } catch (\Throwable $e) {
+            return [];
+        }
     }
 }

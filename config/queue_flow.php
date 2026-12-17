@@ -96,8 +96,8 @@ return [
 
     'gemini' => [
         'api_key' => function_exists('env') ? env('GEMINI_API_KEY', '') : '',
-        'model' => function_exists('env') ? env('GEMINI_MODEL', 'gemini-2.5-flash') : 'gemini-2.5-flash',
-        'fallback_models' => ['gemini-2.5-flash', 'gemini-2.0-flash'],
+        'model' => function_exists('env') ? env('GEMINI_MODEL', 'gemini-3.8-flash') : 'gemini-3.8-flash',
+        'fallback_models' => ['gemini-3.8-flash', 'gemini-2.5-flash'],
         'timeout_seconds' => function_exists('env') ? (int) env('GEMINI_TIMEOUT', 45) : 45,
     ],
 ];
