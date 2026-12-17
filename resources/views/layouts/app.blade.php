@@ -875,6 +875,14 @@
                     <i class="fas fa-external-link-alt"></i>
                     รายงานยอดการสั่ง Lab นอก
                 </a>
+
+                <div class="nav-group-label">เภสัชกรรม (PHARMACY)</div>
+                <a
+                    href="{{ route('pharmacy.index') }}"
+                    class="nav-item {{ request()->routeIs('pharmacy.*') ? 'active' : '' }}">
+                    <i class="fas fa-pills"></i>
+                    สรุปผลงานเภสัชกรรม
+                </a>
                 <div class="nav-group-label">สุขภาพประชากร</div>
                 <a href="{{ route('le.dashboard') }}" class="nav-item {{ request()->routeIs('le.dashboard') ? 'active' : '' }}">
                     <i class="fas fa-heart-pulse" aria-hidden="true"></i> อายุคาดเฉลี่ย (LE)
