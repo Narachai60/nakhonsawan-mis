@@ -248,14 +248,15 @@ PROMPT;
         $primary = $this->getConfiguredModel();
         $candidates = array_values(array_unique(array_merge(
             [$primary],
-            (array) ($this->config['fallback_models'] ?? ['gemini-3.8-flash', 'gemini-2.5-flash'])
+            (array) ($this->config['fallback_models'] ?? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'])
         )));
 
         $timeout = max(10, (int) ($this->config['timeout_seconds'] ?? 45));
         $lastError = 'ไม่สามารถเชื่อมต่อ Google Gemini API ได้';
+        $rateLimitedModels = [];
         $tried = [];
 
-        $callModel = function (string $model) use ($apiKey, $prompt, $timeout, &$lastError): ?array {
+        $callModel = function (string $model) use ($apiKey, $prompt, $timeout, &$lastError, &$rateLimitedModels): ?array {
             $url = 'https://generativelanguage.googleapis.com/v1beta/models/'
                 . rawurlencode($model)
                 . ':generateContent?key=' . rawurlencode($apiKey);
@@ -308,7 +309,10 @@ PROMPT;
                 return null;
             }
             if ($status === 429) {
-                throw new RuntimeException('โควตาฟรีของ Google Gemini เต็มชั่วคราว (429 Rate Limit) กรุณารอสักครู่แล้วกดวิเคราะห์ใหม่อีกครั้ง');
+                $rateLimitedModels[] = $model;
+                $lastError = "โมเดล {$model} ติดข้อจำกัดโควตา (429): " . mb_substr($errMsg, 0, 220);
+
+                return null;
             }
             if ($status === 400 || $status === 401 || $status === 403) {
                 throw new RuntimeException('GEMINI_API_KEY ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน กรุณาตรวจสอบคีย์ในไฟล์ .env (' . $status . ')');
@@ -327,7 +331,7 @@ PROMPT;
             }
         }
 
-        // Auto-discover latest available Gemini Flash model from Google API if configured models returned 404
+        // Auto-discover latest available Gemini Flash / Flash-Lite models from Google API if candidates returned 404 or 429
         $discovered = $this->discoverFlashModels($apiKey, min($timeout, 15));
         foreach ($discovered as $model) {
             if (isset($tried[$model])) {
@@ -338,6 +342,13 @@ PROMPT;
             if ($result !== null) {
                 return $result;
             }
+        }
+
+        if (!empty($rateLimitedModels)) {
+            $triedList = implode(', ', array_unique($rateLimitedModels));
+            throw new RuntimeException(
+                "โควตาฟรีของ Google Gemini เต็มทุกโมเดลที่ลอง ({$triedList}) — กรุณารอ 1 นาทีแล้วลองใหม่ หรือตรวจสอบ Quota ใน Google AI Studio ({$lastError})"
+            );
         }
 
         throw new RuntimeException($lastError);
