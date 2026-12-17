@@ -422,9 +422,7 @@
         renderDeptJourneyChart(data.departments || []);
         renderCohortMatrix(data.cohort_matrix || []);
         renderDataQuality(data.data_quality || {});
-        var activeFilters = collectMainFilters();
-        renderReliabilitySummary(data, activeFilters);
-        renderRuleBasedDiagnosis(data, activeFilters);
+        renderRuleBasedDiagnosis(data, collectMainFilters());
         renderTimePeriods(data.time_periods || []);
         renderTrendChart(data.trends || {});
         renderHeatmap(data.density || {});
@@ -2853,25 +2851,6 @@
                 var lbl = this.querySelector('span');
                 if (icon) icon.className = collapsed ? 'fas fa-chevron-down' : 'fas fa-chevron-up';
                 if (lbl) lbl.textContent = collapsed ? 'แสดง' : 'ซ่อน';
-            });
-        }
-
-        // Reliability Summary collapse/expand toggle
-        var toggleRelBtn = document.getElementById('qfToggleRelBodyBtn');
-        if (toggleRelBtn) {
-            toggleRelBtn.addEventListener('click', function () {
-                var body = document.getElementById('qfReliabilityBody');
-                if (!body) return;
-                var collapsed = body.classList.toggle('is-collapsed');
-                this.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-                var icon = this.querySelector('i');
-                var lbl = this.querySelector('span');
-                if (icon) {
-                    icon.className = collapsed ? 'fas fa-chevron-down' : 'fas fa-chevron-up';
-                }
-                if (lbl) {
-                    lbl.textContent = collapsed ? 'แสดงรายละเอียด' : 'ซ่อนรายละเอียด';
-                }
             });
         }
 

@@ -325,41 +325,6 @@
         </article>
     </section>
 
-    {{-- ===== Section B2: Executive Summary & Data Reliability Notes ===== --}}
-    <section class="qf-card qf-reliability-card" id="qfReliabilityCard" aria-label="สรุปผลและหมายเหตุความน่าเชื่อถือของข้อมูล">
-        <div class="qf-card-header qf-rel-header">
-            <div class="qf-card-title-wrap">
-                <div class="qf-card-icon" style="background:#eff6ff;color:#1d4ed8;"><i class="fas fa-shield-alt"></i></div>
-                <div>
-                    <h2 class="qf-card-title">สรุปผลอัตโนมัติ &amp; หมายเหตุความน่าเชื่อถือของข้อมูล</h2>
-                    <p class="qf-card-desc">ประเมินความน่าเชื่อถือตามตัวกรองที่เลือก พร้อมคำอธิบายเหตุผลของตัวเลขแต่ละจุด (เปิด/ปิดตัวกรองได้อิสระด้านบนโดยไม่ตัดข้อมูลทิ้งถาวร)</p>
-                </div>
-            </div>
-            <div class="qf-rel-header-actions">
-                <span class="qf-rel-mode-badge" id="qfRelModeBadge">กำลังประเมิน...</span>
-                <button type="button" class="qf-btn qf-btn-ghost qf-btn-sm" id="qfToggleRelBodyBtn" aria-expanded="true">
-                    <i class="fas fa-chevron-up"></i> <span>ซ่อนรายละเอียด</span>
-                </button>
-            </div>
-        </div>
-        <div class="qf-card-body qf-rel-body" id="qfReliabilityBody">
-            <div class="qf-rel-grid">
-                <div class="qf-rel-col">
-                    <h3 class="qf-rel-col-title"><i class="fas fa-lightbulb"></i> สรุปข้อค้นพบสำคัญ (Executive Summary)</h3>
-                    <ul class="qf-rel-list" id="qfRelSummaryList">
-                        <li>กำลังวิเคราะห์ข้อมูล...</li>
-                    </ul>
-                </div>
-                <div class="qf-rel-col">
-                    <h3 class="qf-rel-col-title"><i class="fas fa-info-circle"></i> หมายเหตุและข้อจำกัดข้อมูล HOSxP (ทำไมตัวเลขจึงเป็นแบบนี้)</h3>
-                    <ul class="qf-rel-notes" id="qfRelNotesList">
-                        <li>กำลังตรวจสอบโครงสร้างข้อมูลต้นทาง...</li>
-                    </ul>
-                </div>
-            </div>
-        </div>
-    </section>
-
     {{-- ===== Section B3: Rule-Based Root-Cause Diagnostic Engine (6-Checkpoint Advisor) ===== --}}
     <section class="qf-card qf-diag-card" id="qfDiagnosisCard" aria-label="ตัวช่วยวิเคราะห์สาเหตุความล่าช้าแบบ Rule-Based">
         <div class="qf-card-header qf-diag-header">
