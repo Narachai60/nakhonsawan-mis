@@ -144,10 +144,10 @@
             el.textContent = 'OPD ' + fmtInt(opd.drug_lines) + ' • IPD ' + fmtInt(ir.drug_lines);
         }
 
-        var maxItems = Math.max(Number(opd.drug_items) || 0, Number(ir.drug_items) || 0);
-        if ((el = document.getElementById('phKpiDrugItems'))) el.textContent = fmtInt(maxItems) + ' ขนาน';
+        if ((el = document.getElementById('phKpiDrugItems'))) el.textContent = fmtInt(s.total_drug_items_dup);
         if ((el = document.getElementById('phKpiDrugItemsSub'))) {
-            el.textContent = 'OPD ' + fmtInt(opd.drug_items) + ' ขนาน • IPD ' + fmtInt(ir.drug_items) + ' ขนาน';
+            el.textContent = 'OPD ' + fmtInt(opd.drug_items_dup) + ' • IPD ' + fmtInt(ir.drug_items_dup) +
+                ' (ไม่ซ้ำ: ' + fmtInt(opd.drug_items) + ' / ' + fmtInt(ir.drug_items) + ' ขนาน)';
         }
 
         if ((el = document.getElementById('phKpiIpdAdmits'))) el.textContent = fmtInt(ia.admits) + ' ครั้ง';
@@ -276,7 +276,7 @@
         if (!tbody) return;
 
         if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="ph-empty">ไม่พบข้อมูลผู้ป่วยนอกในช่วงวันที่ที่เลือก</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="ph-empty">ไม่พบข้อมูลผู้ป่วยนอกในช่วงวันที่ที่เลือก</td></tr>';
             if (tfoot) tfoot.innerHTML = '';
             return;
         }
@@ -287,6 +287,7 @@
                 '<td class="is-right ph-num"><strong>' + fmtInt(r.rx_sheets) + '</strong></td>' +
                 '<td class="is-right ph-num">' + fmtInt(r.patients) + '</td>' +
                 '<td class="is-right ph-num">' + fmtInt(r.drug_lines) + '</td>' +
+                '<td class="is-right ph-num"><strong>' + fmtInt(r.drug_items_dup) + '</strong></td>' +
                 '<td class="is-right ph-num">' + fmtInt(r.drug_items) + '</td>' +
                 '<td class="is-right ph-num">' + fmtDec(r.avg_lines_per_rx, 2) + '</td>' +
             '</tr>';
@@ -298,6 +299,7 @@
                 '<td class="is-right ph-num">' + fmtInt(tot.rx_sheets) + '</td>' +
                 '<td class="is-right ph-num">' + fmtInt(tot.patients) + '</td>' +
                 '<td class="is-right ph-num">' + fmtInt(tot.drug_lines) + '</td>' +
+                '<td class="is-right ph-num">' + fmtInt(tot.drug_items_dup) + '</td>' +
                 '<td class="is-right ph-num">' + fmtInt(tot.drug_items) + '</td>' +
                 '<td class="is-right ph-num">' + fmtDec(tot.avg_lines_per_rx, 2) + '</td>' +
             '</tr>';
@@ -347,7 +349,7 @@
         if (!tbody) return;
 
         if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="7" class="ph-empty">ไม่พบข้อมูลใบสั่งยาผู้ป่วยในในช่วงวันที่ที่เลือก</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="ph-empty">ไม่พบข้อมูลใบสั่งยาผู้ป่วยในในช่วงวันที่ที่เลือก</td></tr>';
             if (tfoot) tfoot.innerHTML = '';
             return;
         }
@@ -358,6 +360,7 @@
                 '<td class="is-right ph-num">' + fmtInt(r.an_with_drugs) + '</td>' +
                 '<td class="is-right ph-num"><strong>' + fmtInt(r.rx_sheets) + '</strong></td>' +
                 '<td class="is-right ph-num">' + fmtInt(r.drug_lines) + '</td>' +
+                '<td class="is-right ph-num"><strong>' + fmtInt(r.drug_items_dup) + '</strong></td>' +
                 '<td class="is-right ph-num">' + fmtInt(r.drug_items) + '</td>' +
                 '<td class="is-right ph-num">' + fmtDec(r.avg_lines_per_rx, 2) + '</td>' +
                 '<td class="is-right ph-num">' + fmtDec(r.avg_rx_per_an, 2) + '</td>' +
@@ -370,6 +373,7 @@
                 '<td class="is-right ph-num">' + fmtInt(tot.an_with_drugs) + '</td>' +
                 '<td class="is-right ph-num">' + fmtInt(tot.rx_sheets) + '</td>' +
                 '<td class="is-right ph-num">' + fmtInt(tot.drug_lines) + '</td>' +
+                '<td class="is-right ph-num">' + fmtInt(tot.drug_items_dup) + '</td>' +
                 '<td class="is-right ph-num">' + fmtInt(tot.drug_items) + '</td>' +
                 '<td class="is-right ph-num">' + fmtDec(tot.avg_lines_per_rx, 2) + '</td>' +
                 '<td class="is-right ph-num">' + fmtDec(tot.avg_rx_per_an, 2) + '</td>' +

@@ -59,7 +59,7 @@ class PharmacyDashboardService
     public function getDashboardData(array $input): array
     {
         $filters = $this->normalizeFilters($input);
-        $cacheKey = 'pharmacy_dashboard:v1:' . md5(json_encode([
+        $cacheKey = 'pharmacy_dashboard:v2:' . md5(json_encode([
             $filters['start_date'],
             $filters['end_date'],
             $filters['year_mode'],
@@ -94,13 +94,14 @@ class PharmacyDashboardService
 
         $db = DB::connection($this->connection);
 
-        // 1. OPD yearly summary (exact match to user SQL)
+        // 1. OPD yearly summary (exact match to user SQL + repeated drug items per Rx)
         $opdYearlyRows = $db->select("
             SELECT {$opdYearExpr} AS byear,
-                   COUNT(DISTINCT o.vn)    AS rx_sheets,
-                   COUNT(DISTINCT o.hn)    AS patients,
-                   COUNT(*)                AS drug_lines,
-                   COUNT(DISTINCT o.icode) AS drug_items
+                   COUNT(DISTINCT o.vn)              AS rx_sheets,
+                   COUNT(DISTINCT o.hn)              AS patients,
+                   COUNT(*)                          AS drug_lines,
+                   COUNT(DISTINCT (o.vn, o.icode))   AS drug_items_dup,
+                   COUNT(DISTINCT o.icode)           AS drug_items
             FROM opitemrece o
             JOIN drugitems d ON d.icode = o.icode
             WHERE o.vstdate >= CAST(:start_date AS date)
@@ -112,10 +113,11 @@ class PharmacyDashboardService
 
         // 1b. OPD overall distinct totals across full date range (for accurate KPI cards)
         $opdTotalRow = $db->selectOne("
-            SELECT COUNT(DISTINCT o.vn)    AS rx_sheets,
-                   COUNT(DISTINCT o.hn)    AS patients,
-                   COUNT(*)                AS drug_lines,
-                   COUNT(DISTINCT o.icode) AS drug_items
+            SELECT COUNT(DISTINCT o.vn)              AS rx_sheets,
+                   COUNT(DISTINCT o.hn)              AS patients,
+                   COUNT(*)                          AS drug_lines,
+                   COUNT(DISTINCT (o.vn, o.icode))   AS drug_items_dup,
+                   COUNT(DISTINCT o.icode)           AS drug_items
             FROM opitemrece o
             JOIN drugitems d ON d.icode = o.icode
             WHERE o.vstdate >= CAST(:start_date AS date)
@@ -147,13 +149,14 @@ class PharmacyDashboardService
               AND i.regdate < CAST(:end_exclusive AS date)
         ", $bindings);
 
-        // 3. IPD Rx & Drug Items yearly summary (exact match to user SQL)
+        // 3. IPD Rx & Drug Items yearly summary (exact match to user SQL + repeated drug items per Rx)
         $ipdRxRows = $db->select("
             SELECT {$ipdYearExpr} AS byear,
-                   COUNT(DISTINCT o.an)             AS an_with_drugs,
-                   COUNT(DISTINCT (o.an, o.rxdate)) AS rx_sheets,
-                   COUNT(*)                         AS drug_lines,
-                   COUNT(DISTINCT o.icode)          AS drug_items
+                   COUNT(DISTINCT o.an)                      AS an_with_drugs,
+                   COUNT(DISTINCT (o.an, o.rxdate))          AS rx_sheets,
+                   COUNT(*)                                  AS drug_lines,
+                   COUNT(DISTINCT (o.an, o.rxdate, o.icode)) AS drug_items_dup,
+                   COUNT(DISTINCT o.icode)                   AS drug_items
             FROM opitemrece o
             JOIN drugitems d ON d.icode = o.icode
             JOIN ipt i ON i.an = o.an
@@ -165,10 +168,11 @@ class PharmacyDashboardService
         ", $bindings);
 
         $ipdRxTotalRow = $db->selectOne("
-            SELECT COUNT(DISTINCT o.an)             AS an_with_drugs,
-                   COUNT(DISTINCT (o.an, o.rxdate)) AS rx_sheets,
-                   COUNT(*)                         AS drug_lines,
-                   COUNT(DISTINCT o.icode)          AS drug_items
+            SELECT COUNT(DISTINCT o.an)                      AS an_with_drugs,
+                   COUNT(DISTINCT (o.an, o.rxdate))          AS rx_sheets,
+                   COUNT(*)                                  AS drug_lines,
+                   COUNT(DISTINCT (o.an, o.rxdate, o.icode)) AS drug_items_dup,
+                   COUNT(DISTINCT o.icode)                   AS drug_items
             FROM opitemrece o
             JOIN drugitems d ON d.icode = o.icode
             JOIN ipt i ON i.an = o.an
@@ -281,11 +285,13 @@ class PharmacyDashboardService
         foreach ($opdYearlyRows as $r) {
             $rx = (int) ($r->rx_sheets ?? 0);
             $lines = (int) ($r->drug_lines ?? 0);
+            $itemsDup = (int) ($r->drug_items_dup ?? $lines);
             $opdYearly[] = [
                 'byear' => (int) ($r->byear ?? 0),
                 'rx_sheets' => $rx,
                 'patients' => (int) ($r->patients ?? 0),
                 'drug_lines' => $lines,
+                'drug_items_dup' => $itemsDup,
                 'drug_items' => (int) ($r->drug_items ?? 0),
                 'avg_lines_per_rx' => $rx > 0 ? round($lines / $rx, 2) : 0.0,
             ];
@@ -315,12 +321,14 @@ class PharmacyDashboardService
             $anDrugs = (int) ($r->an_with_drugs ?? 0);
             $rx = (int) ($r->rx_sheets ?? 0);
             $lines = (int) ($r->drug_lines ?? 0);
+            $itemsDup = (int) ($r->drug_items_dup ?? $lines);
             $admits = (int) ($ipdAdmitByYear[$yr]['admits'] ?? 0);
             $ipdRxYearly[] = [
                 'byear' => $yr,
                 'an_with_drugs' => $anDrugs,
                 'rx_sheets' => $rx,
                 'drug_lines' => $lines,
+                'drug_items_dup' => $itemsDup,
                 'drug_items' => (int) ($r->drug_items ?? 0),
                 'avg_lines_per_rx' => $rx > 0 ? round($lines / $rx, 2) : 0.0,
                 'avg_rx_per_an' => $anDrugs > 0 ? round($rx / $anDrugs, 2) : 0.0,
@@ -425,6 +433,7 @@ class PharmacyDashboardService
         $opdRx = (int) ($opdTotalRow->rx_sheets ?? array_sum(array_column($opdYearly, 'rx_sheets')));
         $opdPatients = (int) ($opdTotalRow->patients ?? array_sum(array_column($opdYearly, 'patients')));
         $opdLines = (int) ($opdTotalRow->drug_lines ?? array_sum(array_column($opdYearly, 'drug_lines')));
+        $opdItemsDup = (int) ($opdTotalRow->drug_items_dup ?? array_sum(array_column($opdYearly, 'drug_items_dup')));
         $opdItems = (int) ($opdTotalRow->drug_items ?? (empty($opdYearly) ? 0 : max(array_column($opdYearly, 'drug_items'))));
 
         $ipdPatients = (int) ($ipdAdmitTotalRow->patients ?? array_sum(array_column($ipdAdmitYearly, 'patients')));
@@ -435,10 +444,12 @@ class PharmacyDashboardService
         $ipdAnWithDrugs = (int) ($ipdRxTotalRow->an_with_drugs ?? array_sum(array_column($ipdRxYearly, 'an_with_drugs')));
         $ipdRx = (int) ($ipdRxTotalRow->rx_sheets ?? array_sum(array_column($ipdRxYearly, 'rx_sheets')));
         $ipdLines = (int) ($ipdRxTotalRow->drug_lines ?? array_sum(array_column($ipdRxYearly, 'drug_lines')));
+        $ipdItemsDup = (int) ($ipdRxTotalRow->drug_items_dup ?? array_sum(array_column($ipdRxYearly, 'drug_items_dup')));
         $ipdItems = (int) ($ipdRxTotalRow->drug_items ?? (empty($ipdRxYearly) ? 0 : max(array_column($ipdRxYearly, 'drug_items'))));
 
         $totalRx = $opdRx + $ipdRx;
         $totalLines = $opdLines + $ipdLines;
+        $totalItemsDup = $opdItemsDup + $ipdItemsDup;
 
         return [
             'filters' => [
@@ -449,12 +460,14 @@ class PharmacyDashboardService
             'summary' => [
                 'total_rx_sheets' => $totalRx,
                 'total_drug_lines' => $totalLines,
+                'total_drug_items_dup' => $totalItemsDup,
                 'opd_rx_share_pct' => $totalRx > 0 ? round(($opdRx * 100.0) / $totalRx, 1) : 0.0,
                 'ipd_rx_share_pct' => $totalRx > 0 ? round(($ipdRx * 100.0) / $totalRx, 1) : 0.0,
                 'opd' => [
                     'rx_sheets' => $opdRx,
                     'patients' => $opdPatients,
                     'drug_lines' => $opdLines,
+                    'drug_items_dup' => $opdItemsDup,
                     'drug_items' => $opdItems,
                     'avg_lines_per_rx' => $opdRx > 0 ? round($opdLines / $opdRx, 2) : 0.0,
                 ],
@@ -469,6 +482,7 @@ class PharmacyDashboardService
                     'an_with_drugs' => $ipdAnWithDrugs,
                     'rx_sheets' => $ipdRx,
                     'drug_lines' => $ipdLines,
+                    'drug_items_dup' => $ipdItemsDup,
                     'drug_items' => $ipdItems,
                     'avg_lines_per_rx' => $ipdRx > 0 ? round($ipdLines / $ipdRx, 2) : 0.0,
                     'avg_rx_per_an' => $ipdAnWithDrugs > 0 ? round($ipdRx / $ipdAnWithDrugs, 2) : 0.0,

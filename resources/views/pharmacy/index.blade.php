@@ -120,11 +120,11 @@
 
         <article class="ph-kpi-card" style="--ph-accent:#f59e0b;">
             <div class="ph-kpi-head">
-                <span class="ph-kpi-label">จำนวนขนานยาที่ใช้ (ไม่ซ้ำ)</span>
+                <span class="ph-kpi-label">ขนานยาแบบซ้ำ (ต่อใบสั่งยา)</span>
                 <span class="ph-kpi-icon" style="background:#fef3c7;color:#d97706;"><i class="fas fa-capsules"></i></span>
             </div>
             <div class="ph-kpi-val ph-num" id="phKpiDrugItems">—</div>
-            <div class="ph-kpi-sub" id="phKpiDrugItemsSub">OPD — ขนาน • IPD — ขนาน</div>
+            <div class="ph-kpi-sub" id="phKpiDrugItemsSub">OPD — • IPD — (ไม่ซ้ำ: OPD — / IPD — ขนาน)</div>
         </article>
 
         <article class="ph-kpi-card" style="--ph-accent:#ef4444;">
@@ -190,12 +190,13 @@
                             <th class="is-right">ใบสั่งยา (VN ที่มียา)</th>
                             <th class="is-right">ผู้ป่วย (HN ไม่ซ้ำ)</th>
                             <th class="is-right">รายการยา (บรรทัด)</th>
-                            <th class="is-right">จำนวนขนานยา (ไม่ซ้ำ)</th>
+                            <th class="is-right">ขนานยาแบบซ้ำ</th>
+                            <th class="is-right">ขนานยาไม่ซ้ำ</th>
                             <th class="is-right">เฉลี่ยรายการ / ใบสั่งยา</th>
                         </tr>
                     </thead>
                     <tbody id="phOpdTableBody">
-                        <tr><td colspan="6" class="ph-empty">กำลังโหลดข้อมูล OPD...</td></tr>
+                        <tr><td colspan="7" class="ph-empty">กำลังโหลดข้อมูล OPD...</td></tr>
                     </tbody>
                     <tfoot id="phOpdTableFoot"></tfoot>
                 </table>
@@ -256,13 +257,14 @@
                                 <th class="is-right">AN ที่มียา</th>
                                 <th class="is-right">ใบสั่งยา (AN+วัน)</th>
                                 <th class="is-right">รายการยา (บรรทัด)</th>
+                                <th class="is-right">ขนานยาแบบซ้ำ</th>
                                 <th class="is-right">ขนานยาไม่ซ้ำ</th>
                                 <th class="is-right">รายการ/ใบ</th>
                                 <th class="is-right">ใบสั่งยา/AN</th>
                             </tr>
                         </thead>
                         <tbody id="phIpdRxTableBody">
-                            <tr><td colspan="7" class="ph-empty">กำลังโหลดข้อมูล IPD Rx...</td></tr>
+                            <tr><td colspan="8" class="ph-empty">กำลังโหลดข้อมูล IPD Rx...</td></tr>
                         </tbody>
                         <tfoot id="phIpdRxTableFoot"></tfoot>
                     </table>
@@ -321,7 +323,8 @@
                 <li><strong>ใบสั่งยา OPD (`rx_sheets`):</strong> นับจำนวน Visit ที่มีการสั่งจ่ายยา (<code>COUNT(DISTINCT o.vn)</code> จาก <code>opitemrece</code> เชื่อม <code>drugitems</code> โดยตัดรายการผู้ป่วยใน <code>o.an IS NULL OR o.an = ''</code>)</li>
                 <li><strong>ใบสั่งยา IPD (`rx_sheets`):</strong> นับจากคู่ <code>(an, rxdate)</code> ที่ไม่ซ้ำกัน (<code>COUNT(DISTINCT (o.an, o.rxdate))</code>) โดยอ้างอิงปีจากวันที่รับไว้ในโรงพยาบาล (<code>ipt.regdate</code>)</li>
                 <li><strong>วันนอนผู้ป่วยใน (`bed_days`):</strong> คำนวณจาก <code>GREATEST(COALESCE(NULLIF(dchdate, '1899-12-30'), CURRENT_DATE) - regdate, 0)</code> และแยกนับจำนวนผู้ป่วยที่ยังไม่จำหน่าย (<code>still_admit</code>)</li>
-                <li><strong>จำนวนขนานยา (`drug_items`):</strong> นับรหัสยา <code>icode</code> ที่ไม่ซ้ำกัน (ค่าในแถวรวม/การ์ด KPI คือจำนวนไม่ซ้ำทั้งช่วงวันที่ จึงอาจน้อยกว่าผลบวกของแต่ละปีรวมกัน)</li>
+                <li><strong>ขนานยาแบบซ้ำ (`drug_items_dup`):</strong> นับจำนวนขนานยาต่อใบสั่งยาแล้วรวมทุกใบสั่งยา — OPD ใช้ <code>COUNT(DISTINCT (o.vn, o.icode))</code> และ IPD ใช้ <code>COUNT(DISTINCT (o.an, o.rxdate, o.icode))</code></li>
+                <li><strong>ขนานยาไม่ซ้ำ (`drug_items`):</strong> นับชนิดรหัสยา <code>COUNT(DISTINCT o.icode)</code> ที่ไม่ซ้ำกันในงวดนั้น ๆ (ค่าในแถวรวมคือจำนวนไม่ซ้ำทั้งช่วงวันที่ จึงอาจน้อยกว่าผลบวกของแต่ละปีรวมกัน)</li>
             </ul>
         </div>
     </section>
