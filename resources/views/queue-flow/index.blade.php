@@ -360,64 +360,40 @@
         </div>
     </section>
 
-    {{-- ===== Section B3: Google Gemini AI Whole-Page Analyzer ===== --}}
-    <section class="qf-card qf-ai-card" id="qfGeminiCard" aria-label="วิเคราะห์ข้อมูลทั้งหน้าด้วย Google Gemini AI">
-        <div class="qf-card-header qf-ai-header">
+    {{-- ===== Section B3: Rule-Based Root-Cause Diagnostic Engine (6-Checkpoint Advisor) ===== --}}
+    <section class="qf-card qf-diag-card" id="qfDiagnosisCard" aria-label="ตัวช่วยวิเคราะห์สาเหตุความล่าช้าแบบ Rule-Based">
+        <div class="qf-card-header qf-diag-header">
             <div class="qf-card-title-wrap">
-                <div class="qf-card-icon qf-ai-icon"><i class="fas fa-sparkles"></i><i class="fas fa-robot"></i></div>
+                <div class="qf-card-icon qf-diag-icon"><i class="fas fa-stethoscope"></i></div>
                 <div>
-                    <h2 class="qf-card-title">ผู้ช่วยวิเคราะห์ข้อมูลทั้งหน้าด้วย Google Gemini AI</h2>
-                    <p class="qf-card-desc">วิเคราะห์สาเหตุคอขวด ภาพรวม 120 นาที และเคสติดพักเที่ยงจากตัวเลขสรุปหน้านี้ (PDPA-Safe: ส่งเฉพาะตัวเลขสรุป ไม่ส่ง HN/ชื่อผู้ป่วย)</p>
+                    <h2 class="qf-card-title">ตัวช่วยวิเคราะห์สาเหตุความล่าช้าแบบ Rule-Based (เช็กทีละด่านอัตโนมัติ)</h2>
+                    <p class="qf-card-desc">ประมวลผลจากตัวเลขจริงบนหน้านี้ทันที 100% ในระบบโรงพยาบาล (ฟรี ไม่พึ่ง AI ภายนอก ไม่ติดโควตา ปลอดภัยตาม PDPA)</p>
                 </div>
             </div>
-            <div class="qf-ai-header-badges">
-                @if (!empty($geminiConfigured))
-                    <span class="qf-ai-status-pill is-ready"><i class="fas fa-check-circle"></i> พร้อมใช้งาน ({{ $geminiModel ?? 'gemini-2.5-flash' }})</span>
-                @else
-                    <span class="qf-ai-status-pill is-unconfigured"><i class="fas fa-key"></i> ยังไม่ได้ใส่ GEMINI_API_KEY ใน .env</span>
-                @endif
+            <div class="qf-diag-header-actions">
+                <button type="button" class="qf-btn qf-btn-primary qf-btn-sm" id="qfDiagCopyBtn" title="คัดลอกบทสรุปและแนวทางแก้ไขเพื่อส่งรายงาน/LINE">
+                    <i class="fas fa-copy"></i> คัดลอกบทสรุปส่งรายงาน
+                </button>
+                <button type="button" class="qf-btn qf-btn-ghost qf-btn-sm" id="qfDiagToggleBtn" aria-expanded="true">
+                    <i class="fas fa-chevron-up"></i> <span>ซ่อน</span>
+                </button>
             </div>
         </div>
-        <div class="qf-card-body">
-            <div class="qf-ai-prompts" role="group" aria-label="คำถามวิเคราะห์ด่วน">
-                <button type="button" class="qf-ai-chip" data-ai-prompt="">
-                    <i class="fas fa-magic"></i> วิเคราะห์ภาพรวมทั้งหน้า (แนะนำ)
-                </button>
-                <button type="button" class="qf-ai-chip" data-ai-prompt="ช่วยวิเคราะห์เจาะลึกว่าทำไมคนไข้ถึงติดพักเที่ยง (12:00-13:00) เยอะ เป็นเพราะคนไข้เยอะเกินไป รอแลป รอหมอ หรือมาสาย พร้อมเสนอวิธีแก้ไข">
-                    <i class="fas fa-utensils"></i> ทำไมคนไข้ติดเที่ยงเยอะ?
-                </button>
-                <button type="button" class="qf-ai-chip" data-ai-prompt="จุดคอขวดหลักที่ทำให้ผู้ป่วยรอนานเกิน 120 นาทีอยู่ที่จุดไหนบ้าง และควรเรียงลำดับการแก้ปัญหาจุดไหนก่อน">
-                    <i class="fas fa-fire"></i> คอขวดหลัก &amp; วิธีแก้
-                </button>
-                <button type="button" class="qf-ai-chip" data-ai-prompt="วิเคราะห์ผลกระทบของการตรวจแลป (Lab/X-Ray) ต่อเวลารอคอยรวม เปรียบเทียบกลุ่มมีแลปและไม่มีแลป พร้อมแนวทางลดเวลารอผลแลป">
-                    <i class="fas fa-vial"></i> ผลกระทบจากแลป
-                </button>
-                <button type="button" class="qf-ai-chip" data-ai-prompt="สรุปผลสั้นกระชับไม่เกิน 8 บรรทัด สำหรับส่งรายงานผู้บริหารทาง LINE กลุ่ม พร้อมตัวเลขสำคัญและจุดที่ต้องเร่งแก้ไข">
-                    <i class="fas fa-comment-dots"></i> สรุปสั้นส่ง LINE ผู้บริหาร
-                </button>
+        <div class="qf-card-body qf-diag-body" id="qfDiagnosisBody">
+            {{-- Top Verdict Banner --}}
+            <div class="qf-diag-verdict" id="qfDiagVerdict">
+                กำลังตรวจสอบข้อมูลทีละจุดบริการเพื่อหาสาเหตุหลักของความล่าช้า...
             </div>
 
-            <div class="qf-ai-input-row">
-                <input type="text" id="qfAiQuestion" class="qf-input qf-ai-input" maxlength="500"
-                       placeholder="พิมพ์คำถามที่ต้องการให้ Gemini วิเคราะห์เพิ่มเติม หรือเว้นว่างเพื่อวิเคราะห์ภาพรวมทั้งหน้า...">
-                <button type="button" class="qf-btn qf-btn-ai" id="qfAiRunBtn">
-                    <i class="fas fa-wand-magic-sparkles"></i> <span>วิเคราะห์ด้วย Gemini AI</span>
-                </button>
-                <button type="button" class="qf-btn qf-btn-ghost" id="qfAiCopyBtn" style="display:none;" title="คัดลอกบทวิเคราะห์">
-                    <i class="fas fa-copy"></i> คัดลอก
-                </button>
-            </div>
+            {{-- 6 Step-by-Step Checkpoint Cards --}}
+            <div class="qf-diag-grid" id="qfDiagCheckpoints"></div>
 
-            <div class="qf-ai-error" id="qfAiError" role="alert"></div>
-
-            <div class="qf-ai-loading" id="qfAiLoading">
-                <span class="qf-ai-spinner"></span>
-                <span>Google Gemini กำลังอ่านข้อมูลสรุปทั้งหน้าและวิเคราะห์สาเหตุ กรุณารอสักครู่ (ประมาณ 3–8 วินาที)...</span>
-            </div>
-
-            <div class="qf-ai-output" id="qfAiOutput">
-                <div class="qf-ai-output-meta" id="qfAiOutputMeta"></div>
-                <div class="qf-ai-markdown" id="qfAiMarkdown"></div>
+            {{-- Auto-Synthesized Action Plan --}}
+            <div class="qf-diag-action-box" id="qfDiagActionBox">
+                <h3 class="qf-diag-action-title"><i class="fas fa-tasks"></i> ข้อสรุปและแนวทางแก้ไขเร่งด่วนตามข้อมูลจริง (Action Plan)</h3>
+                <ol class="qf-diag-action-list" id="qfDiagActionList">
+                    <li>กำลังจัดลำดับข้อเสนอแนะ...</li>
+                </ol>
             </div>
         </div>
     </section>
@@ -861,9 +837,6 @@
         'visitsUrl' => route('queue-flow.visits'),
         'visitDetailBaseUrl' => url('/queue-flow/visits'),
         'exportUrl' => route('queue-flow.export'),
-        'aiAnalyzeUrl' => route('queue-flow.ai-analyze'),
-        'csrfToken' => csrf_token(),
-        'geminiConfigured' => !empty($geminiConfigured),
         'startDate' => $qfDefaultStart,
         'endDate' => $qfDefaultEnd,
         'sla' => $qfSla,

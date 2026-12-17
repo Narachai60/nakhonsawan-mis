@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\QueueFlowGeminiService;
 use App\Services\QueueFlowService;
 use App\Services\QueueFlowWorkbook;
 use Illuminate\Http\Request;
@@ -11,12 +10,10 @@ use Illuminate\Support\Facades\Log;
 class QueueFlowController extends Controller
 {
     private QueueFlowService $service;
-    private QueueFlowGeminiService $gemini;
 
-    public function __construct(QueueFlowService $service, QueueFlowGeminiService $gemini)
+    public function __construct(QueueFlowService $service)
     {
         $this->service = $service;
-        $this->gemini = $gemini;
     }
 
     public function index(Request $request)
@@ -28,8 +25,6 @@ class QueueFlowController extends Controller
             'endDate' => $filters['end_date'],
             'filters' => $filters,
             'sla' => $this->service->getSlaConfig(),
-            'geminiConfigured' => $this->gemini->isConfigured(),
-            'geminiModel' => $this->gemini->getConfiguredModel(),
         ]);
     }
 
@@ -141,52 +136,6 @@ class QueueFlowController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'ดาวน์โหลด Excel ไม่สำเร็จ กรุณาลองใหม่',
-            ], 500);
-        }
-    }
-
-    public function aiAnalyze(Request $request)
-    {
-        if (function_exists('set_time_limit')) {
-            @set_time_limit(120);
-        }
-
-        try {
-            $question = trim((string) $request->input('question', ''));
-            if (mb_strlen($question) > 500) {
-                $question = mb_substr($question, 0, 500);
-            }
-
-            $filterInput = is_array($request->input('filters'))
-                ? $request->input('filters')
-                : $request->except(['_token', 'question']);
-
-            $report = $this->service->getAnalyticsReport($filterInput);
-            $result = $this->gemini->analyze($report, $question);
-
-            return response()->json([
-                'ok' => true,
-                'analysis' => $result['analysis'],
-                'model' => $result['model'],
-                'generated_at' => $result['generated_at'],
-            ]);
-        } catch (\RuntimeException $e) {
-            return response()->json([
-                'ok' => false,
-                'message' => $e->getMessage(),
-            ], 422);
-        } catch (\Throwable $e) {
-            Log::error('Queue flow Gemini AI analysis failed', [
-                'message' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-            ]);
-
-            $safeDetail = preg_replace('/key=[^&\s]+/i', 'key=***', $e->getMessage());
-
-            return response()->json([
-                'ok' => false,
-                'message' => 'ไม่สามารถเชื่อมต่อ Google Gemini AI ได้: ' . mb_substr((string) $safeDetail, 0, 180),
             ], 500);
         }
     }

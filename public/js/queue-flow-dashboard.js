@@ -422,7 +422,9 @@
         renderDeptJourneyChart(data.departments || []);
         renderCohortMatrix(data.cohort_matrix || []);
         renderDataQuality(data.data_quality || {});
-        renderReliabilitySummary(data, collectMainFilters());
+        var activeFilters = collectMainFilters();
+        renderReliabilitySummary(data, activeFilters);
+        renderRuleBasedDiagnosis(data, activeFilters);
         renderTimePeriods(data.time_periods || []);
         renderTrendChart(data.trends || {});
         renderHeatmap(data.density || {});
@@ -2227,116 +2229,380 @@
         }
     }
 
-    /* ================= Google Gemini AI Whole-Page Analyzer ================= */
+    /* ================= Rule-Based Root-Cause Diagnostic Engine ================= */
 
-    var lastAiRawText = '';
-    var aiBusy = false;
+    var lastDiagnosisCopyText = '';
 
-    function renderSimpleMarkdown(md) {
-        var lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
-        var html = '';
-        var inList = false;
+    function renderRuleBasedDiagnosis(data, filters) {
+        var verdictEl = document.getElementById('qfDiagVerdict');
+        var gridEl = document.getElementById('qfDiagCheckpoints');
+        var actionListEl = document.getElementById('qfDiagActionList');
+        if (!verdictEl || !gridEl || !actionListEl) return;
 
-        function fmtInline(str) {
-            return escapeHtml(str)
-                .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-                .replace(/`([^`]+)`/g, '<code>$1</code>');
+        var s = (data && data.summary) || {};
+        var f = filters || {};
+        var recon = s.reconciliation || {};
+        var lab = (data && data.lab_detail) || {};
+        var stages = Array.isArray(data && data.stages) ? data.stages : [];
+        var cohorts = Array.isArray(data && data.cohort_matrix) ? data.cohort_matrix : [];
+        var periods = Array.isArray(data && data.time_periods) ? data.time_periods : [];
+        var mmNodes = (data && data.mindmap && Array.isArray(data.mindmap.nodes)) ? data.mindmap.nodes : [];
+        var density = (data && data.density) || {};
+
+        var visits = toNum(s.visit_count) || 0;
+        var validVisits = toNum(s.valid_timed_visits) || visits;
+        var targetMin = toNum(s.target_total_min) || 120;
+        var avgTot = toNum(s.avg_total_min) || 0;
+        var medTot = toNum(s.median_total_min) || 0;
+        var passPct = toNum(s.within_120_pct) || 0;
+        var isOnlyLunch = f.only_lunch_break === '1';
+
+        if (visits === 0) {
+            verdictEl.className = 'qf-diag-verdict is-neutral';
+            verdictEl.innerHTML = '<strong>ไม่พบข้อมูลผู้ป่วยตามตัวกรองที่เลือก</strong> — ลองขยายช่วงวันที่หรือปรับตัวกรองด้านบนเพื่อเริ่มการวิเคราะห์';
+            gridEl.innerHTML = '';
+            actionListEl.innerHTML = '<li>ยังไม่มีข้อมูลสำหรับการประเมินข้อเสนอแนะ</li>';
+            lastDiagnosisCopyText = '';
+            return;
         }
 
-        for (var i = 0; i < lines.length; i++) {
-            var line = lines[i].trim();
-            if (line === '') {
-                if (inList) { html += '</ul>'; inList = false; }
-                continue;
+        // Index helpers
+        var nodeById = {};
+        for (var ni = 0; ni < mmNodes.length; ni++) {
+            nodeById[mmNodes[ni].id] = mmNodes[ni];
+        }
+        var stageByKey = {};
+        for (var si = 0; si < stages.length; si++) {
+            stageByKey[stages[si].key] = stages[si];
+        }
+        var periodByKey = {};
+        for (var pi = 0; pi < periods.length; pi++) {
+            periodByKey[periods[pi].key] = periods[pi];
+        }
+
+        // Compute morning wave concentration
+        var waveArr = Array.isArray(density.hospital_wave) ? density.hospital_wave : [];
+        var slotArr = Array.isArray(density.slots) ? density.slots : [];
+        var waveTotal = 0;
+        var topSlots = [];
+        for (var wi = 0; wi < waveArr.length; wi++) {
+            var wc = toNum(waveArr[wi]) || 0;
+            waveTotal += wc;
+            if (wc > 0) topSlots.push({ slot: slotArr[wi] || '', count: wc });
+        }
+        topSlots.sort(function (a, b) { return b.count - a.count; });
+        var top2Wave = (topSlots[0] ? topSlots[0].count : 0) + (topSlots[1] ? topSlots[1].count : 0);
+        var top2Pct = waveTotal > 0 ? Math.round((top2Wave * 1000) / waveTotal) / 10 : 0;
+        var earlyCnt = toNum(periodByKey.early_morning && periodByKey.early_morning.visit_count) || 0;
+        var morningCnt = toNum(periodByKey.morning_peak && periodByKey.morning_peak.visit_count) || 0;
+        var lateMorningCnt = toNum(periodByKey.late_morning && periodByKey.late_morning.visit_count) || 0;
+        var earlyPct = visits > 0 ? Math.round((earlyCnt * 1000) / visits) / 10 : 0;
+        var before11Pct = visits > 0 ? Math.round(((earlyCnt + morningCnt) * 1000) / visits) / 10 : 0;
+        var lateMorningPct = visits > 0 ? Math.round((lateMorningCnt * 1000) / visits) / 10 : 0;
+
+        // Compare With-Lab vs No-Lab from cohorts
+        var noLabSum = 0, noLabCnt = 0, noLabPassSum = 0;
+        var labSum = 0, labCnt = 0, labPassSum = 0;
+        for (var ci = 0; ci < cohorts.length; ci++) {
+            var co = cohorts[ci] || {};
+            var cv = toNum(co.valid_visits) || 0;
+            var ca = toNum(co.avg_total_min);
+            var cp = toNum(co.pass_120_pct);
+            if (cv > 0 && ca !== null) {
+                if (String(co.key || '').indexOf('no_lab') !== -1) {
+                    noLabSum += ca * cv; noLabCnt += cv;
+                    if (cp !== null) noLabPassSum += cp * cv;
+                } else if (String(co.key || '').indexOf('with_lab') !== -1) {
+                    labSum += ca * cv; labCnt += cv;
+                    if (cp !== null) labPassSum += cp * cv;
+                }
             }
-            if (/^#{1,4}\s+/.test(line)) {
-                if (inList) { html += '</ul>'; inList = false; }
-                var title = line.replace(/^#{1,4}\s+/, '');
-                html += '<h4>' + fmtInline(title) + '</h4>';
-            } else if (/^[-*•]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
-                if (!inList) { html += '<ul>'; inList = true; }
-                var item = line.replace(/^([-*•]|\d+\.)\s+/, '');
-                html += '<li>' + fmtInline(item) + '</li>';
+        }
+        var avgNoLab = noLabCnt > 0 ? (noLabSum / noLabCnt) : null;
+        var avgWithLab = labCnt > 0 ? (labSum / labCnt) : null;
+        var passNoLab = noLabCnt > 0 ? (noLabPassSum / noLabCnt) : null;
+        var passWithLab = labCnt > 0 ? (labPassSum / labCnt) : null;
+        var labExtraMin = (avgWithLab !== null && avgNoLab !== null) ? Math.max(0, avgWithLab - avgNoLab) : null;
+
+        // Collect 6 checkpoints + ranked causes
+        var checkpoints = [];
+        var rankedCauses = [];
+        var actions = [];
+
+        function pushCause(score, title, shortReason, actionText) {
+            rankedCauses.push({ score: score, title: title, reason: shortReason, action: actionText });
+        }
+
+        // ---- Checkpoint 1: การมาถึง & เปิดคิว (เปิด Visit / 006) ----
+        var openToScreen = toNum(stageByKey.open_to_screen && stageByKey.open_to_screen.avg_min);
+        var openToScreenP90 = toNum(stageByKey.open_to_screen && stageByKey.open_to_screen.p90_min);
+        var cp1Level = 'ok';
+        var cp1Reason = '';
+        if ((openToScreen !== null && openToScreen >= 30) || top2Pct >= 48 || earlyPct >= 30) {
+            cp1Level = (openToScreen !== null && openToScreen >= 45) ? 'crit' : 'warn';
+            cp1Reason = 'ผู้ป่วยมากระจุกตัวหนาแน่นช่วง ' +
+                (topSlots[0] ? topSlots[0].slot : 'ช่วงเช้า') +
+                (topSlots[1] ? ('–' + topSlots[1].slot) : '') +
+                ' (' + fmtNum(top2Pct, 1) + '% ของทั้งวัน' +
+                (earlyPct >= 15 ? (', เปิด Visit ก่อน 08:00 น. ' + fmtNum(earlyPct, 1) + '%') : '') +
+                ') ทำให้รอตั้งแต่เปิด Visit ถึงซักประวัติเฉลี่ย ' + fmtNum(openToScreen, 1) + ' น.';
+            pushCause(
+                (openToScreen || 0) * 1.15 + (top2Pct >= 50 ? 15 : 0),
+                'คิวกระจุกตัวช่วงเช้า / รอหลังเปิด Visit นาน',
+                'รอเปิด Visit→ซักประวัติเฉลี่ย ' + fmtNum(openToScreen, 1) + ' น. และคนไข้กระจุกตัว ' + fmtNum(top2Pct, 1) + '% ใน 2 ช่วงเวลาพีค',
+                'เหลื่อมเวลานัดคลินิกเรื้อรัง (เช่น แบ่งรอบ 08:00 / 09:30 / 10:30) และแยกช่องเปิดคิวผู้ป่วยนัด/เจาะเลือดล่วงหน้าไม่ให้ปนกับ Walk-in'
+            );
+        } else {
+            cp1Reason = 'การกระจายตัวผู้ป่วยและการส่งต่อจากเปิด Visit สู่จุดซักประวัติอยู่ในเกณฑ์ดี (รอเฉลี่ย ' + fmtNum(openToScreen, 1) + ' น.)';
+        }
+        checkpoints.push({
+            step: 'ด่าน 1',
+            title: 'การมาถึง & เปิด Visit (006)',
+            level: cp1Level,
+            metrics: 'รอซักประวัติ ' + fmtNum(openToScreen, 1) + ' น. • P90 ' + fmtNum(openToScreenP90, 1) + ' น. • พีค ' + (topSlots[0] ? topSlots[0].slot : '—'),
+            reason: cp1Reason
+        });
+
+        // ---- Checkpoint 2: ซักประวัติ / คัดกรอง ----
+        var scrNode = nodeById.screen || {};
+        var scrWait = toNum(scrNode.avg_wait_in_min);
+        var scrSvc = toNum(scrNode.avg_service_min);
+        var scrSubs = Array.isArray(scrNode.sub_items) ? scrNode.sub_items.slice() : [];
+        scrSubs.sort(function (a, b) { return (toNum(b.avg_wait_in_min) || 0) - (toNum(a.avg_wait_in_min) || 0); });
+        var worstScrSub = scrSubs.length > 0 ? scrSubs[0] : null;
+        var cp2Level = (scrWait !== null && scrWait > 30) ? 'crit' : ((scrWait !== null && scrWait > 15) ? 'warn' : 'ok');
+        var cp2Reason = '';
+        if (cp2Level !== 'ok') {
+            cp2Reason = 'เวลารอเข้าซักประวัติสูง (' + fmtNum(scrWait, 1) + ' น.) แม้พยาบาลซักประวัติจริงเพียง ' + fmtNum(scrSvc, 1) + ' น./ราย' +
+                (worstScrSub ? (' — จุดที่รอนานสุดคือ ' + worstScrSub.name + ' (รอ ' + fmtNum(worstScrSub.avg_wait_in_min, 1) + ' น., ' + fmtInt(worstScrSub.visit_count) + ' ราย)') : '');
+            var scrShare = visits > 0 ? Math.min(1, (toNum(scrNode.visit_count) || 0) / visits) : 1;
+            pushCause(
+                (scrWait || 0) * (0.8 + scrShare * 0.5),
+                'คอขวดจุดซักประวัติ / คัดกรอง',
+                'รอเข้าซักประวัติเฉลี่ย ' + fmtNum(scrWait, 1) + ' น.' + (worstScrSub ? (' โดยเฉพาะ ' + worstScrSub.name + ' รอ ' + fmtNum(worstScrSub.avg_wait_in_min, 1) + ' น.') : ''),
+                'เสริมโต๊ะซักประวัติ/จุดวัดสัญญาณชีพช่วงพีค (' + (scrNode.peak_slot || '08:00–10:00') + ') หรือใช้จุด Fast-Track ซักประวัติสำหรับผู้ป่วยนัดเดิม'
+            );
+        } else {
+            cp2Reason = 'จุดซักประวัติระบายคิวได้เร็ว รอเข้าจุดเฉลี่ย ' + fmtNum(scrWait, 1) + ' น. (บริการ ' + fmtNum(scrSvc, 1) + ' น./ราย)';
+        }
+        checkpoints.push({
+            step: 'ด่าน 2',
+            title: 'ซักประวัติ / คัดกรอง',
+            level: cp2Level,
+            metrics: 'รอเข้า ' + fmtNum(scrWait, 1) + ' น. • บริการ ' + fmtNum(scrSvc, 1) + ' น. • ' + fmtInt(scrNode.visit_count) + ' ราย',
+            reason: cp2Reason
+        });
+
+        // ---- Checkpoint 3: ห้องปฏิบัติการ (Lab / X-Ray) ----
+        var labVisits = toNum(lab.visit_count) || toNum(s.lab_visit_count) || 0;
+        var labSharePct = visits > 0 ? Math.round((labVisits * 1000) / visits) / 10 : 0;
+        var labWaitRec = toNum(lab.wait_receive && lab.wait_receive.avg_min);
+        var labProcRep = toNum(lab.process_report && lab.process_report.avg_min);
+        var labTotal = toNum(lab.total_turnaround && lab.total_turnaround.avg_min);
+        var cp3Level = 'ok';
+        var cp3Reason = '';
+        if (labVisits === 0) {
+            cp3Level = 'neutral';
+            cp3Reason = 'ไม่มีผู้ป่วยตรวจแลปในกลุ่มข้อมูลที่เลือก';
+        } else if ((labTotal !== null && labTotal > 60) || (labExtraMin !== null && labExtraMin >= 35)) {
+            cp3Level = (labTotal !== null && labTotal > 75) || (labExtraMin !== null && labExtraMin >= 50) ? 'crit' : 'warn';
+            var labPhaseCulprit = (labWaitRec !== null && labWaitRec >= 20 && (labProcRep === null || labWaitRec >= labProcRep * 0.4))
+                ? ('ช้าตั้งแต่ขั้นตอนรอเจาะ/รับสิ่งส่งตรวจ (' + fmtNum(labWaitRec, 1) + ' น.)')
+                : ('ช้าที่ขั้นตอนวิเคราะห์และออกผลแลป (' + fmtNum(labProcRep, 1) + ' น.)');
+            cp3Reason = 'ผู้ป่วยมีแลป ' + fmtNum(labSharePct, 1) + '% (' + fmtInt(labVisits) + ' ราย) รวมเวลาแลปเฉลี่ย ' + fmtNum(labTotal, 1) + ' น. — ' + labPhaseCulprit +
+                (labExtraMin !== null ? (' ทำให้กลุ่มมี Lab/X-Ray ใช้เวลารวมนานกว่ากลุ่มไม่มีแลปถึง +' + fmtNum(labExtraMin, 1) + ' น. (ผ่าน ≤' + targetMin + ' น. เหลือ ' + fmtNum(passWithLab, 1) + '% เทียบกับ ' + fmtNum(passNoLab, 1) + '%)') : '');
+            pushCause(
+                ((labTotal || 0) * 0.7 + (labExtraMin || 0) * 0.6) * Math.max(0.35, labSharePct / 100),
+                'รอผลห้องปฏิบัติการ (Lab Turnaround นาน)',
+                'คนไข้มีแลป ' + fmtNum(labSharePct, 1) + '% เวลาแลปเฉลี่ย ' + fmtNum(labTotal, 1) + ' น.' + (labExtraMin !== null ? (' (+' + fmtNum(labExtraMin, 1) + ' น. เมื่อเทียบกับไม่มีแลป)') : ''),
+                'จัดระบบเจาะเลือดล่วงหน้า (Pre-Lab 1–3 วันก่อนนัด หรือเจาะเลือด รพ.สต.) สำหรับคลินิกเบาหวาน/ความดัน/ไต และตั้งระบบแจ้งเตือนผลแลปด่วนเข้าหน้าจอห้องตรวจ'
+            );
+        } else {
+            cp3Reason = 'ระยะเวลาห้องปฏิบัติการอยู่ในเกณฑ์มาตรฐาน รวมเฉลี่ย ' + fmtNum(labTotal, 1) + ' น. (สัดส่วนมีแลป ' + fmtNum(labSharePct, 1) + '%)';
+        }
+        checkpoints.push({
+            step: 'ด่าน 3',
+            title: 'ห้องปฏิบัติการ (Lab)',
+            level: cp3Level,
+            metrics: 'รวมแลป ' + fmtNum(labTotal, 1) + ' น. (รับ ' + fmtNum(labWaitRec, 1) + ' / ผล ' + fmtNum(labProcRep, 1) + ') • ' + fmtNum(labSharePct, 1) + '%',
+            reason: cp3Reason
+        });
+
+        // ---- Checkpoint 4: ห้องตรวจแพทย์ (009) ----
+        var docNode = nodeById.doctor || {};
+        var docWait = toNum(docNode.avg_wait_in_min);
+        var docP90 = toNum(docNode.p90_wait_in_min);
+        var docSvc = toNum(docNode.avg_service_min);
+        var cp4Level = (docWait !== null && docWait > 30) ? 'crit' : ((docWait !== null && docWait > 15) ? 'warn' : 'ok');
+        var cp4Reason = '';
+        if (cp4Level !== 'ok') {
+            var docDiagnosis = (docSvc !== null && docSvc <= 7)
+                ? ('แพทย์ใช้เวลาตรวจจริงเร็วปกติ (' + fmtNum(docSvc, 1) + ' น./ราย) แต่ปริมาณคิวสะสมต่อห้องตรวจเกินกำลังรับไหวในช่วง ' + (docNode.peak_slot || '09:00–11:00'))
+                : ('ใช้เวลาตรวจต่อรายค่อนข้างนาน (' + fmtNum(docSvc, 1) + ' น./ราย) และมีคิวรอสะสมสูงช่วง ' + (docNode.peak_slot || '09:00–11:00'));
+            cp4Reason = 'รอเข้าห้องตรวจแพทย์เฉลี่ย ' + fmtNum(docWait, 1) + ' น. (P90: ' + fmtNum(docP90, 1) + ' น.) — ' + docDiagnosis;
+            var docShare = visits > 0 ? Math.min(1, (toNum(docNode.visit_count) || 0) / visits) : 1;
+            pushCause(
+                (docWait || 0) * (0.9 + docShare * 0.5),
+                'คอขวดหน้าห้องตรวจแพทย์ (009)',
+                'รอเข้าห้องตรวจเฉลี่ย ' + fmtNum(docWait, 1) + ' น. (P90 ' + fmtNum(docP90, 1) + ' น.) ทั้งที่ตรวจจริง ' + fmtNum(docSvc, 1) + ' น./ราย พีคช่วง ' + (docNode.peak_slot || '—'),
+                'เปิดห้องตรวจเสริมช่วงพีค (' + (docNode.peak_slot || '09:00–11:00') + ') หรือกระจายเคสรับยาเดิม/ผลแลปปกติไปช่อง Refill / Telemed เพื่อลดคิวหน้าห้องตรวจหลัก'
+            );
+        } else {
+            cp4Reason = 'ห้องตรวจแพทย์ไหลลื่นดี รอเข้าห้องตรวจเฉลี่ย ' + fmtNum(docWait, 1) + ' น. (ตรวจจริง ' + fmtNum(docSvc, 1) + ' น./ราย)';
+        }
+        checkpoints.push({
+            step: 'ด่าน 4',
+            title: 'ห้องตรวจแพทย์ (009)',
+            level: cp4Level,
+            metrics: 'รอเข้า ' + fmtNum(docWait, 1) + ' น. • ตรวจจริง ' + fmtNum(docSvc, 1) + ' น. • พีค ' + (docNode.peak_slot || '—'),
+            reason: cp4Reason
+        });
+
+        // ---- Checkpoint 5: ห้องยา (010) & การเงิน (007) ----
+        var rxNode = nodeById.pharmacy || {};
+        var finNode = nodeById.finance || {};
+        var postDocNode = nodeById.post_doctor || {};
+        var rxWait = toNum(rxNode.avg_wait_in_min);
+        var finWait = toNum(finNode.avg_wait_in_min);
+        var maxCloseWait = Math.max(rxWait || 0, finWait || 0);
+        var cp5Level = maxCloseWait > 30 ? 'crit' : (maxCloseWait > 15 ? 'warn' : 'ok');
+        var postDocMissing = (toNum(postDocNode.visit_count) || 0) === 0;
+        var cp5Reason = '';
+        if (cp5Level !== 'ok') {
+            cp5Reason = 'รอห้องยาเฉลี่ย ' + fmtNum(rxWait, 1) + ' น. / ห้องการเงิน ' + fmtNum(finWait, 1) + ' น. (พีค ' + (rxNode.peak_slot || finNode.peak_slot || '11:00') + ')' +
+                (postDocMissing ? ' — หมายเหตุ: ไม่มีการลงเวลาจุดหลังพบแพทย์ (008) เวลารอหลังพบแพทย์จึงรวมอยู่ในช่วงนี้ด้วย' : '');
+            pushCause(
+                maxCloseWait * 0.9,
+                'คอขวดปลายน้ำ (ห้องยา / การเงิน)',
+                'รอห้องยา ' + fmtNum(rxWait, 1) + ' น. • การเงิน ' + fmtNum(finWait, 1) + ' น. พีคช่วง ' + (rxNode.peak_slot || '11:00'),
+                'แยกช่องจ่ายยา Fast-Track (≤ 3 รายการ) กับยาเรื้อรังหลายขนาน และตรวจวินัยการกดยืนยันจ่ายยา (OPD-RX-DISPENSE) ทันทีตอนยื่นยาจริง'
+            );
+        } else {
+            cp5Reason = 'ปลายน้ำทำงานได้รวดเร็ว รอห้องยาเฉลี่ย ' + fmtNum(rxWait, 1) + ' น. และห้องการเงิน ' + fmtNum(finWait, 1) + ' น.' +
+                (postDocMissing ? ' (จุด 008 หลังพบแพทย์ไม่มีการลงเวลาในระบบ)' : '');
+        }
+        checkpoints.push({
+            step: 'ด่าน 5',
+            title: 'ห้องยา (010) & การเงิน (007)',
+            level: cp5Level,
+            metrics: 'รอห้องยา ' + fmtNum(rxWait, 1) + ' น. • รอการเงิน ' + fmtNum(finWait, 1) + ' น. • พีค ' + (rxNode.peak_slot || '—'),
+            reason: cp5Reason
+        });
+
+        // ---- Checkpoint 6: ผลกระทบช่วงพักเที่ยง (12:00–13:00) ----
+        var exclLunchCnt = toNum(recon.excluded_lunch_break) || 0;
+        var rawTotal = toNum(recon.raw_total_visits) || visits;
+        var cp6Level = 'ok';
+        var cp6Metrics = '';
+        var cp6Reason = '';
+        if (isOnlyLunch) {
+            cp6Level = 'crit';
+            cp6Metrics = 'ติดเที่ยง ' + fmtInt(visits) + ' ราย • มาเช้า (<11:00) ' + fmtNum(before11Pct, 1) + '% • ใกล้เที่ยง ' + fmtNum(lateMorningPct, 1) + '%';
+            if (before11Pct >= 55) {
+                cp6Reason = 'คนไข้ติดเที่ยงส่วนใหญ่ (' + fmtNum(before11Pct, 1) + '%) เปิด Visit ตั้งแต่ก่อน 11:00 น. แปลว่า "ไม่ได้ติดเพราะมาสาย" แต่เกิดจากคิวช่วงเช้าสะสม/รอแลป (' + fmtNum(labSharePct, 1) + '% มีแลป) ลากยาวข้ามเที่ยง!';
+                pushCause(
+                    95,
+                    'คนไข้ช่วงเช้าล้นข้ามเที่ยง (Morning Ripple Effect)',
+                    fmtNum(before11Pct, 1) + '% ของคนติดเที่ยงมาตั้งแต่ก่อน 11:00 น. (มีแลป ' + fmtNum(labSharePct, 1) + '%) แสดงว่าคิวเช้าล้นจนตรวจไม่ทันก่อน 12:00 น.',
+                    'เร่งเคลียร์คิวก่อน 11:30 น. โดยจัดระบบเหลื่อมเวลาพักเที่ยงห้องตรวจ/ห้องยา 1 ช่อง และส่งผลแลปกลุ่มนัดให้เสร็จก่อน 09:30 น.'
+                );
+            } else if (lateMorningPct >= 45) {
+                cp6Reason = 'คนไข้ติดเที่ยงจำนวนมาก (' + fmtNum(lateMorningPct, 1) + '%) มาเปิด Visit ช่วง 11:00–12:59 น. ทำให้เหลือเวลาก่อนพักเที่ยงไม่พอ จึงข้ามไปตรวจ/รับยาช่วงบ่าย';
+                pushCause(
+                    85,
+                    'ผู้ป่วยมาเปิด Visit ใกล้เที่ยง (11:00–12:59 น.)',
+                    fmtNum(lateMorningPct, 1) + '% ของคนติดเที่ยงมาเปิดคิวหลัง 11:00 น. เหลือเวลาก่อนพักเที่ยงไม่เพียงพอ',
+                    'ประชาสัมพันธ์เวลาปิดรับคิวรอบเช้า / จัดห้องตรวจเวรเหลื่อมพักเที่ยง 12:00–13:00 สำหรับเคสไม่ซับซ้อน'
+                );
             } else {
-                if (inList) { html += '</ul>'; inList = false; }
-                html += '<p>' + fmtInline(line) + '</p>';
+                cp6Reason = 'คนติดเที่ยงกระจายทั้งกลุ่มมาเช้า (' + fmtNum(before11Pct, 1) + '%) และใกล้เที่ยง (' + fmtNum(lateMorningPct, 1) + '%) โดยมีสัดส่วนตรวจแลป ' + fmtNum(labSharePct, 1) + '%';
+            }
+        } else {
+            var lunchPctOfOpd = (visits + exclLunchCnt) > 0 ? Math.round((exclLunchCnt * 1000) / (visits + exclLunchCnt)) / 10 : 0;
+            cp6Level = exclLunchCnt >= 30 || lunchPctOfOpd >= 20 ? 'warn' : 'ok';
+            cp6Metrics = exclLunchCnt > 0
+                ? ('ติดพักเที่ยง ' + fmtInt(exclLunchCnt) + ' ราย (' + fmtNum(lunchPctOfOpd, 1) + '% ของกลุ่ม OPD)')
+                : 'ไม่มีเคสถูกตัดพักเที่ยง (หรือปิดสวิตช์ตัดพักเที่ยงอยู่)';
+            cp6Reason = exclLunchCnt > 0
+                ? ('มีผู้ป่วย OPD ทับซ้อนช่วง 12:00–13:00 จำนวน ' + fmtInt(exclLunchCnt) + ' ราย — กดปุ่ม "เฉพาะคนติดเที่ยง (12:00–13:00)" ด้านบนเพื่อเจาะดูทันทีว่ากลุ่มนี้มาสายหรือคิวเช้าล้น')
+                : 'หากต้องการวิเคราะห์กลุ่มติดเที่ยงโดยเฉพาะ สามารถกดปุ่มด่วน "เฉพาะคนติดเที่ยง (12:00–13:00)" ด้านบนได้ทันที';
+        }
+        checkpoints.push({
+            step: 'ด่าน 6',
+            title: 'ผลกระทบช่วงพักเที่ยง (12:00–13:00)',
+            level: cp6Level,
+            metrics: cp6Metrics,
+            reason: cp6Reason
+        });
+
+        // Sort root causes by impact score descending
+        rankedCauses.sort(function (a, b) { return b.score - a.score; });
+
+        // Render Verdict Banner
+        var modeLabel = isOnlyLunch ? 'กลุ่มผู้ป่วยติดพักเที่ยง (12:00–13:00)' : 'ผู้ป่วยนอก OPD ตามตัวกรองปัจจุบัน';
+        if (rankedCauses.length === 0) {
+            verdictEl.className = 'qf-diag-verdict is-ok';
+            verdictEl.innerHTML =
+                '<div class="qf-diag-verdict-title"><i class="fas fa-check-circle"></i> สรุปฟันธง (' + escapeHtml(modeLabel) + '): ไม่พบจุดคอขวดรุนแรง!</div>' +
+                '<div class="qf-diag-verdict-sub">ผ่านเกณฑ์ ≤ ' + targetMin + ' นาที สูงถึง <strong>' + fmtNum(passPct, 1) + '%</strong> (เฉลี่ย ' + fmtNum(avgTot, 1) + ' น. / มัธยฐาน ' + fmtNum(medTot, 1) + ' น.) ทุกด่านหลักไหลลื่นอยู่ในเกณฑ์มาตรฐาน</div>';
+        } else {
+            var top1 = rankedCauses[0];
+            var top2 = rankedCauses[1] || null;
+            verdictEl.className = 'qf-diag-verdict ' + (passPct < 70 || isOnlyLunch ? 'is-crit' : 'is-warn');
+            verdictEl.innerHTML =
+                '<div class="qf-diag-verdict-title"><i class="fas fa-exclamation-triangle"></i> สรุปสาเหตุหลัก (' + escapeHtml(modeLabel) + '): ' + escapeHtml(top1.title) + '</div>' +
+                '<div class="qf-diag-verdict-sub">' +
+                    '<strong>อันดับ 1:</strong> ' + escapeHtml(top1.reason) +
+                    (top2 ? ('<br><strong>อันดับ 2:</strong> ' + escapeHtml(top2.title) + ' — ' + escapeHtml(top2.reason)) : '') +
+                    '<br><span style="color:#475569;">ภาพรวมกลุ่มนี้: ' + fmtInt(visits) + ' ราย • เฉลี่ย <strong>' + fmtNum(avgTot, 1) + ' น.</strong> (มัธยฐาน ' + fmtNum(medTot, 1) + ' น.) • ผ่าน ≤' + targetMin + ' น. <strong>' + fmtNum(passPct, 1) + '%</strong></span>' +
+                '</div>';
+        }
+
+        // Render 6 Checkpoint Cards
+        var lvlLabel = { ok: 'ปกติ', warn: 'เฝ้าระวัง', crit: 'สาเหตุหลัก', neutral: 'ไม่มีข้อมูล' };
+        gridEl.innerHTML = checkpoints.map(function (cp) {
+            return '<div class="qf-diag-cp is-' + cp.level + '">' +
+                '<div class="qf-diag-cp-head">' +
+                    '<span class="qf-diag-cp-step">' + escapeHtml(cp.step) + '</span>' +
+                    '<strong class="qf-diag-cp-title">' + escapeHtml(cp.title) + '</strong>' +
+                    '<span class="qf-diag-cp-badge is-' + cp.level + '">' + escapeHtml(lvlLabel[cp.level] || '') + '</span>' +
+                '</div>' +
+                '<div class="qf-diag-cp-metrics">' + escapeHtml(cp.metrics) + '</div>' +
+                '<div class="qf-diag-cp-reason">' + escapeHtml(cp.reason) + '</div>' +
+            '</div>';
+        }).join('');
+
+        // Render Action Plan
+        if (rankedCauses.length === 0) {
+            actions.push('รักษามาตรฐานการจัดคิวปัจจุบัน และติดตามแนวโน้มรายวันในกราฟด้านล่างอย่างต่อเนื่อง');
+        } else {
+            for (var ai = 0; ai < Math.min(4, rankedCauses.length); ai++) {
+                actions.push('<strong>' + escapeHtml(rankedCauses[ai].title) + ':</strong> ' + escapeHtml(rankedCauses[ai].action));
             }
         }
-        if (inList) html += '</ul>';
-        return html;
-    }
+        actionListEl.innerHTML = actions.map(function (a) { return '<li>' + a + '</li>'; }).join('');
 
-    function runGeminiAnalysis(overrideQuestion) {
-        if (aiBusy || !CONFIG.aiAnalyzeUrl) return;
-
-        var qInput = document.getElementById('qfAiQuestion');
-        var runBtn = document.getElementById('qfAiRunBtn');
-        var copyBtn = document.getElementById('qfAiCopyBtn');
-        var errEl = document.getElementById('qfAiError');
-        var loadEl = document.getElementById('qfAiLoading');
-        var outEl = document.getElementById('qfAiOutput');
-        var metaEl = document.getElementById('qfAiOutputMeta');
-        var mdEl = document.getElementById('qfAiMarkdown');
-
-        var question = typeof overrideQuestion === 'string'
-            ? overrideQuestion
-            : (qInput ? qInput.value.trim() : '');
-        if (qInput && typeof overrideQuestion === 'string') {
-            qInput.value = overrideQuestion;
+        // Build plain-text summary for 1-click Copy (LINE / Executive Report)
+        var lines = [];
+        lines.push('สรุปวิเคราะห์ระยะเวลารอคอย OPD (' + (f.start_date || '') + ' ถึง ' + (f.end_date || '') + ')');
+        if (isOnlyLunch) lines.push('[โหมดเจาะเฉพาะผู้ป่วยติดพักเที่ยง 12:00-13:00]');
+        lines.push('- จำนวนวิเคราะห์: ' + fmtInt(visits) + ' ราย (ผ่าน <= ' + targetMin + ' น. = ' + fmtNum(passPct, 1) + '%)');
+        lines.push('- เวลารวมเฉลี่ย: ' + fmtNum(avgTot, 1) + ' น. | มัธยฐาน: ' + fmtNum(medTot, 1) + ' น. | P90: ' + fmtNum(s.p90_total_min, 1) + ' น.');
+        if (rankedCauses.length > 0) {
+            lines.push('');
+            lines.push('สาเหตุหลักของความล่าช้า:');
+            for (var ri = 0; ri < Math.min(3, rankedCauses.length); ri++) {
+                lines.push((ri + 1) + '. ' + rankedCauses[ri].title + ' — ' + rankedCauses[ri].reason);
+            }
+            lines.push('');
+            lines.push('แนวทางแก้ไขเร่งด่วน:');
+            for (var rj = 0; rj < Math.min(3, rankedCauses.length); rj++) {
+                lines.push('- ' + rankedCauses[rj].action);
+            }
+        } else {
+            lines.push('- ผลการประเมิน: ทุกด่านหลักอยู่ในเกณฑ์ปกติ ไม่พบคอขวดรุนแรง');
         }
-
-        aiBusy = true;
-        if (runBtn) runBtn.disabled = true;
-        if (errEl) { errEl.classList.remove('is-show'); errEl.textContent = ''; }
-        if (loadEl) loadEl.classList.add('is-show');
-
-        var payload = {
-            question: question,
-            filters: collectMainFilters()
-        };
-
-        fetch(CONFIG.aiAnalyzeUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'X-CSRF-TOKEN': CONFIG.csrfToken || ''
-            },
-            body: JSON.stringify(payload)
-        })
-            .then(function (res) {
-                return res.json().then(function (body) {
-                    if (!res.ok || !body || !body.ok) {
-                        throw new Error((body && body.message) || 'ไม่สามารถวิเคราะห์ด้วย Gemini AI ได้');
-                    }
-                    return body;
-                });
-            })
-            .then(function (data) {
-                lastAiRawText = String(data.analysis || '');
-                if (metaEl) {
-                    metaEl.innerHTML =
-                        '<span><i class="fas fa-robot"></i> โมเดล: <strong>' + escapeHtml(data.model || 'gemini') + '</strong></span>' +
-                        '<span><i class="fas fa-clock"></i> วิเคราะห์เมื่อ: ' + escapeHtml(data.generated_at || '') + '</span>' +
-                        '<span><i class="fas fa-shield-alt"></i> Zero-PII (ข้อมูลสรุปเท่านั้น)</span>';
-                }
-                if (mdEl) {
-                    mdEl.innerHTML = renderSimpleMarkdown(lastAiRawText);
-                }
-                if (outEl) outEl.classList.add('is-show');
-                if (copyBtn) copyBtn.style.display = 'inline-flex';
-            })
-            .catch(function (err) {
-                if (errEl) {
-                    errEl.textContent = (err && err.message) ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อ Gemini AI';
-                    errEl.classList.add('is-show');
-                }
-            })
-            .finally(function () {
-                aiBusy = false;
-                if (runBtn) runBtn.disabled = false;
-                if (loadEl) loadEl.classList.remove('is-show');
-            });
+        lastDiagnosisCopyText = lines.join('\n');
     }
 
     /* ================= Event Binding ================= */
@@ -2562,40 +2828,31 @@
             });
         }
 
-        // Google Gemini AI Analyzer buttons
-        var aiRunBtn = document.getElementById('qfAiRunBtn');
-        if (aiRunBtn) {
-            aiRunBtn.addEventListener('click', function () {
-                runGeminiAnalysis();
-            });
-        }
-        var aiQuestionInput = document.getElementById('qfAiQuestion');
-        if (aiQuestionInput) {
-            aiQuestionInput.addEventListener('keydown', function (ev) {
-                if (ev.key === 'Enter') {
-                    ev.preventDefault();
-                    runGeminiAnalysis();
-                }
-            });
-        }
-        var aiChips = document.querySelectorAll('[data-ai-prompt]');
-        for (var ac = 0; ac < aiChips.length; ac++) {
-            aiChips[ac].addEventListener('click', function () {
-                var p = this.getAttribute('data-ai-prompt') || '';
-                runGeminiAnalysis(p);
-            });
-        }
-        var aiCopyBtn = document.getElementById('qfAiCopyBtn');
-        if (aiCopyBtn) {
-            aiCopyBtn.addEventListener('click', function () {
-                if (!lastAiRawText) return;
+        // Rule-Based Diagnosis Copy & Collapse buttons
+        var diagCopyBtn = document.getElementById('qfDiagCopyBtn');
+        if (diagCopyBtn) {
+            diagCopyBtn.addEventListener('click', function () {
+                if (!lastDiagnosisCopyText) return;
                 if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(lastAiRawText).then(function () {
-                        var oldHtml = aiCopyBtn.innerHTML;
-                        aiCopyBtn.innerHTML = '<i class="fas fa-check"></i> คัดลอกแล้ว';
-                        setTimeout(function () { aiCopyBtn.innerHTML = oldHtml; }, 1600);
+                    navigator.clipboard.writeText(lastDiagnosisCopyText).then(function () {
+                        var oldHtml = diagCopyBtn.innerHTML;
+                        diagCopyBtn.innerHTML = '<i class="fas fa-check"></i> คัดลอกแล้ว';
+                        setTimeout(function () { diagCopyBtn.innerHTML = oldHtml; }, 1600);
                     });
                 }
+            });
+        }
+        var diagToggleBtn = document.getElementById('qfDiagToggleBtn');
+        if (diagToggleBtn) {
+            diagToggleBtn.addEventListener('click', function () {
+                var body = document.getElementById('qfDiagnosisBody');
+                if (!body) return;
+                var collapsed = body.classList.toggle('is-collapsed');
+                this.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+                var icon = this.querySelector('i');
+                var lbl = this.querySelector('span');
+                if (icon) icon.className = collapsed ? 'fas fa-chevron-down' : 'fas fa-chevron-up';
+                if (lbl) lbl.textContent = collapsed ? 'แสดง' : 'ซ่อน';
             });
         }
 
