@@ -122,6 +122,7 @@ filtered_visits AS MATERIALIZED (
     WHERE v.open_ts IS NOT NULL
       AND (
           p.time_window = 'all'
+          OR (p.time_window = '0700_1630' AND v.open_time BETWEEN time '07:00:00' AND time '16:30:00')
           OR (p.time_window = 'office' AND v.open_time BETWEEN time '08:30:00' AND time '16:30:00')
           OR (p.time_window = 'after_hours' AND (v.open_time < time '08:30:00' OR v.open_time > time '16:30:00'))
       )

@@ -108,6 +108,7 @@ class QueueFlowWorkbook
         };
 
         $timeWindow = match ((string) ($filters['time_window'] ?? 'all')) {
+            '0700_1630' => 'ช่วงเวลา 07:00–16:30 น.',
             'office', 'office_hours', 'in_hours' => 'ในเวลาราชการ (08:30–16:30)',
             'after_hours', 'off_hours' => 'นอกเวลาราชการ',
             default => 'ทั้งวัน',

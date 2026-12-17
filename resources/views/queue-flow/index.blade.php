@@ -89,6 +89,7 @@
                     <label for="qfTimeWindow">ช่วงเวลารับบริการ</label>
                     <select id="qfTimeWindow" class="qf-select">
                         <option value="all">ทั้งวัน (ค่าเริ่มต้น)</option>
+                        <option value="0700_1630">ช่วงเวลา 07:00–16:30 น.</option>
                         <option value="office">ในเวลาราชการ (08:30–16:30)</option>
                         <option value="after_hours">นอกเวลาราชการ</option>
                     </select>

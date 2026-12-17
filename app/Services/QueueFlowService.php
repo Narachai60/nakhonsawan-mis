@@ -262,7 +262,7 @@ class QueueFlowService
         }
 
         $timeWindow = (string) ($input['time_window'] ?? 'all');
-        if (!in_array($timeWindow, ['all', 'office', 'after_hours'], true)) {
+        if (!in_array($timeWindow, ['all', '0700_1630', 'office', 'after_hours'], true)) {
             $timeWindow = 'all';
         }
 
@@ -2124,6 +2124,9 @@ SQL
                 continue;
             }
             if ($vstDate < $filters['start_date'] || $vstDate > $filters['end_date']) {
+                continue;
+            }
+            if ($filters['time_window'] === '0700_1630' && ($vstTime < '07:00:00' || $vstTime > '16:30:00')) {
                 continue;
             }
             if ($filters['time_window'] === 'office' && ($vstTime < '08:30:00' || $vstTime > '16:30:00')) {
