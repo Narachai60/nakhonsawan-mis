@@ -360,6 +360,68 @@
         </div>
     </section>
 
+    {{-- ===== Section B3: Google Gemini AI Whole-Page Analyzer ===== --}}
+    <section class="qf-card qf-ai-card" id="qfGeminiCard" aria-label="วิเคราะห์ข้อมูลทั้งหน้าด้วย Google Gemini AI">
+        <div class="qf-card-header qf-ai-header">
+            <div class="qf-card-title-wrap">
+                <div class="qf-card-icon qf-ai-icon"><i class="fas fa-sparkles"></i><i class="fas fa-robot"></i></div>
+                <div>
+                    <h2 class="qf-card-title">ผู้ช่วยวิเคราะห์ข้อมูลทั้งหน้าด้วย Google Gemini AI</h2>
+                    <p class="qf-card-desc">วิเคราะห์สาเหตุคอขวด ภาพรวม 120 นาที และเคสติดพักเที่ยงจากตัวเลขสรุปหน้านี้ (PDPA-Safe: ส่งเฉพาะตัวเลขสรุป ไม่ส่ง HN/ชื่อผู้ป่วย)</p>
+                </div>
+            </div>
+            <div class="qf-ai-header-badges">
+                @if (!empty($geminiConfigured))
+                    <span class="qf-ai-status-pill is-ready"><i class="fas fa-check-circle"></i> พร้อมใช้งาน ({{ $geminiModel ?? 'gemini-2.5-flash' }})</span>
+                @else
+                    <span class="qf-ai-status-pill is-unconfigured"><i class="fas fa-key"></i> ยังไม่ได้ใส่ GEMINI_API_KEY ใน .env</span>
+                @endif
+            </div>
+        </div>
+        <div class="qf-card-body">
+            <div class="qf-ai-prompts" role="group" aria-label="คำถามวิเคราะห์ด่วน">
+                <button type="button" class="qf-ai-chip" data-ai-prompt="">
+                    <i class="fas fa-magic"></i> วิเคราะห์ภาพรวมทั้งหน้า (แนะนำ)
+                </button>
+                <button type="button" class="qf-ai-chip" data-ai-prompt="ช่วยวิเคราะห์เจาะลึกว่าทำไมคนไข้ถึงติดพักเที่ยง (12:00-13:00) เยอะ เป็นเพราะคนไข้เยอะเกินไป รอแลป รอหมอ หรือมาสาย พร้อมเสนอวิธีแก้ไข">
+                    <i class="fas fa-utensils"></i> ทำไมคนไข้ติดเที่ยงเยอะ?
+                </button>
+                <button type="button" class="qf-ai-chip" data-ai-prompt="จุดคอขวดหลักที่ทำให้ผู้ป่วยรอนานเกิน 120 นาทีอยู่ที่จุดไหนบ้าง และควรเรียงลำดับการแก้ปัญหาจุดไหนก่อน">
+                    <i class="fas fa-fire"></i> คอขวดหลัก &amp; วิธีแก้
+                </button>
+                <button type="button" class="qf-ai-chip" data-ai-prompt="วิเคราะห์ผลกระทบของการตรวจแลป (Lab/X-Ray) ต่อเวลารอคอยรวม เปรียบเทียบกลุ่มมีแลปและไม่มีแลป พร้อมแนวทางลดเวลารอผลแลป">
+                    <i class="fas fa-vial"></i> ผลกระทบจากแลป
+                </button>
+                <button type="button" class="qf-ai-chip" data-ai-prompt="สรุปผลสั้นกระชับไม่เกิน 8 บรรทัด สำหรับส่งรายงานผู้บริหารทาง LINE กลุ่ม พร้อมตัวเลขสำคัญและจุดที่ต้องเร่งแก้ไข">
+                    <i class="fas fa-comment-dots"></i> สรุปสั้นส่ง LINE ผู้บริหาร
+                </button>
+            </div>
+
+            <div class="qf-ai-input-row">
+                <input type="text" id="qfAiQuestion" class="qf-input qf-ai-input" maxlength="500"
+                       placeholder="พิมพ์คำถามที่ต้องการให้ Gemini วิเคราะห์เพิ่มเติม หรือเว้นว่างเพื่อวิเคราะห์ภาพรวมทั้งหน้า...">
+                <button type="button" class="qf-btn qf-btn-ai" id="qfAiRunBtn">
+                    <i class="fas fa-wand-magic-sparkles"></i> <span>วิเคราะห์ด้วย Gemini AI</span>
+                </button>
+                <button type="button" class="qf-btn qf-btn-ghost" id="qfAiCopyBtn" style="display:none;" title="คัดลอกบทวิเคราะห์">
+                    <i class="fas fa-copy"></i> คัดลอก
+                </button>
+            </div>
+
+            <div class="qf-ai-error" id="qfAiError" role="alert"></div>
+
+            <div class="qf-ai-loading" id="qfAiLoading">
+                <span class="qf-ai-spinner"></span>
+                <span>Google Gemini กำลังอ่านข้อมูลสรุปทั้งหน้าและวิเคราะห์สาเหตุ กรุณารอสักครู่ (ประมาณ 3–8 วินาที)...</span>
+            </div>
+
+            <div class="qf-ai-output" id="qfAiOutput">
+                <div class="qf-ai-output-meta" id="qfAiOutputMeta"></div>
+                <div class="qf-ai-markdown" id="qfAiMarkdown"></div>
+            </div>
+        </div>
+    </section>
+
     {{-- ===== Section C: Hero Interactive Mind-Map Canvas ===== --}}
     <section class="qf-card qf-mindmap-card" id="qfMindMapCard" aria-label="แผนผัง Mind Map เส้นทางผู้ป่วย">
         <div class="qf-card-header">
@@ -799,6 +861,9 @@
         'visitsUrl' => route('queue-flow.visits'),
         'visitDetailBaseUrl' => url('/queue-flow/visits'),
         'exportUrl' => route('queue-flow.export'),
+        'aiAnalyzeUrl' => route('queue-flow.ai-analyze'),
+        'csrfToken' => csrf_token(),
+        'geminiConfigured' => !empty($geminiConfigured),
         'startDate' => $qfDefaultStart,
         'endDate' => $qfDefaultEnd,
         'sla' => $qfSla,

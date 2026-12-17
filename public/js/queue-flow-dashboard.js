@@ -2227,6 +2227,118 @@
         }
     }
 
+    /* ================= Google Gemini AI Whole-Page Analyzer ================= */
+
+    var lastAiRawText = '';
+    var aiBusy = false;
+
+    function renderSimpleMarkdown(md) {
+        var lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
+        var html = '';
+        var inList = false;
+
+        function fmtInline(str) {
+            return escapeHtml(str)
+                .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+                .replace(/`([^`]+)`/g, '<code>$1</code>');
+        }
+
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (line === '') {
+                if (inList) { html += '</ul>'; inList = false; }
+                continue;
+            }
+            if (/^#{1,4}\s+/.test(line)) {
+                if (inList) { html += '</ul>'; inList = false; }
+                var title = line.replace(/^#{1,4}\s+/, '');
+                html += '<h4>' + fmtInline(title) + '</h4>';
+            } else if (/^[-*•]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
+                if (!inList) { html += '<ul>'; inList = true; }
+                var item = line.replace(/^([-*•]|\d+\.)\s+/, '');
+                html += '<li>' + fmtInline(item) + '</li>';
+            } else {
+                if (inList) { html += '</ul>'; inList = false; }
+                html += '<p>' + fmtInline(line) + '</p>';
+            }
+        }
+        if (inList) html += '</ul>';
+        return html;
+    }
+
+    function runGeminiAnalysis(overrideQuestion) {
+        if (aiBusy || !CONFIG.aiAnalyzeUrl) return;
+
+        var qInput = document.getElementById('qfAiQuestion');
+        var runBtn = document.getElementById('qfAiRunBtn');
+        var copyBtn = document.getElementById('qfAiCopyBtn');
+        var errEl = document.getElementById('qfAiError');
+        var loadEl = document.getElementById('qfAiLoading');
+        var outEl = document.getElementById('qfAiOutput');
+        var metaEl = document.getElementById('qfAiOutputMeta');
+        var mdEl = document.getElementById('qfAiMarkdown');
+
+        var question = typeof overrideQuestion === 'string'
+            ? overrideQuestion
+            : (qInput ? qInput.value.trim() : '');
+        if (qInput && typeof overrideQuestion === 'string') {
+            qInput.value = overrideQuestion;
+        }
+
+        aiBusy = true;
+        if (runBtn) runBtn.disabled = true;
+        if (errEl) { errEl.classList.remove('is-show'); errEl.textContent = ''; }
+        if (loadEl) loadEl.classList.add('is-show');
+
+        var payload = {
+            question: question,
+            filters: collectMainFilters()
+        };
+
+        fetch(CONFIG.aiAnalyzeUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': CONFIG.csrfToken || ''
+            },
+            body: JSON.stringify(payload)
+        })
+            .then(function (res) {
+                return res.json().then(function (body) {
+                    if (!res.ok || !body || !body.ok) {
+                        throw new Error((body && body.message) || 'ไม่สามารถวิเคราะห์ด้วย Gemini AI ได้');
+                    }
+                    return body;
+                });
+            })
+            .then(function (data) {
+                lastAiRawText = String(data.analysis || '');
+                if (metaEl) {
+                    metaEl.innerHTML =
+                        '<span><i class="fas fa-robot"></i> โมเดล: <strong>' + escapeHtml(data.model || 'gemini') + '</strong></span>' +
+                        '<span><i class="fas fa-clock"></i> วิเคราะห์เมื่อ: ' + escapeHtml(data.generated_at || '') + '</span>' +
+                        '<span><i class="fas fa-shield-alt"></i> Zero-PII (ข้อมูลสรุปเท่านั้น)</span>';
+                }
+                if (mdEl) {
+                    mdEl.innerHTML = renderSimpleMarkdown(lastAiRawText);
+                }
+                if (outEl) outEl.classList.add('is-show');
+                if (copyBtn) copyBtn.style.display = 'inline-flex';
+            })
+            .catch(function (err) {
+                if (errEl) {
+                    errEl.textContent = (err && err.message) ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อ Gemini AI';
+                    errEl.classList.add('is-show');
+                }
+            })
+            .finally(function () {
+                aiBusy = false;
+                if (runBtn) runBtn.disabled = false;
+                if (loadEl) loadEl.classList.remove('is-show');
+            });
+    }
+
     /* ================= Event Binding ================= */
 
     function bindEvents() {
@@ -2447,6 +2559,43 @@
                     resBtns[k].classList.toggle('is-active', resBtns[k] === this);
                 }
                 loadAllData(false);
+            });
+        }
+
+        // Google Gemini AI Analyzer buttons
+        var aiRunBtn = document.getElementById('qfAiRunBtn');
+        if (aiRunBtn) {
+            aiRunBtn.addEventListener('click', function () {
+                runGeminiAnalysis();
+            });
+        }
+        var aiQuestionInput = document.getElementById('qfAiQuestion');
+        if (aiQuestionInput) {
+            aiQuestionInput.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    runGeminiAnalysis();
+                }
+            });
+        }
+        var aiChips = document.querySelectorAll('[data-ai-prompt]');
+        for (var ac = 0; ac < aiChips.length; ac++) {
+            aiChips[ac].addEventListener('click', function () {
+                var p = this.getAttribute('data-ai-prompt') || '';
+                runGeminiAnalysis(p);
+            });
+        }
+        var aiCopyBtn = document.getElementById('qfAiCopyBtn');
+        if (aiCopyBtn) {
+            aiCopyBtn.addEventListener('click', function () {
+                if (!lastAiRawText) return;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(lastAiRawText).then(function () {
+                        var oldHtml = aiCopyBtn.innerHTML;
+                        aiCopyBtn.innerHTML = '<i class="fas fa-check"></i> คัดลอกแล้ว';
+                        setTimeout(function () { aiCopyBtn.innerHTML = oldHtml; }, 1600);
+                    });
+                }
             });
         }
 

@@ -18,3 +18,6 @@ Route::get('/queue-flow/visits/{vn}', [QueueFlowController::class, 'visitTimelin
 
 Route::get('/queue-flow/export', [QueueFlowController::class, 'export'])
     ->name('queue-flow.export');
+
+Route::post('/queue-flow/ai-analyze', [QueueFlowController::class, 'aiAnalyze'])
+    ->name('queue-flow.ai-analyze');
