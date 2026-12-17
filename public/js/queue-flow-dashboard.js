@@ -201,8 +201,10 @@
         var excludeAnnualBloodEl = document.getElementById('qfExcludeAnnualBlood');
         var excludeAbnormalEl = document.getElementById('qfExcludeAbnormal');
         var excludeLunchBreakEl = document.getElementById('qfExcludeLunchBreak');
+        var onlyLunchBreakEl = document.getElementById('qfOnlyLunchBreak');
         var excludeRetroactiveEl = document.getElementById('qfExcludeRetroactive');
         var outliersEl = document.getElementById('qfIncludeOutliers');
+        var onlyLunchOn = !!(onlyLunchBreakEl && onlyLunchBreakEl.checked);
 
         return {
             start_date: startDate,
@@ -215,7 +217,8 @@
             exclude_one_stop: (!excludeOneStopEl || excludeOneStopEl.checked) ? '1' : '0',
             exclude_annual_blood: (!excludeAnnualBloodEl || excludeAnnualBloodEl.checked) ? '1' : '0',
             exclude_abnormal: (!excludeAbnormalEl || excludeAbnormalEl.checked) ? '1' : '0',
-            exclude_lunch_break: (!excludeLunchBreakEl || excludeLunchBreakEl.checked) ? '1' : '0',
+            exclude_lunch_break: onlyLunchOn ? '0' : ((!excludeLunchBreakEl || excludeLunchBreakEl.checked) ? '1' : '0'),
+            only_lunch_break: onlyLunchOn ? '1' : '0',
             exclude_retroactive: (!excludeRetroactiveEl || excludeRetroactiveEl.checked) ? '1' : '0',
             include_outliers: outliersEl && outliersEl.checked ? '1' : '0',
             bucket_minutes: String(state.bucketMinutes)
@@ -228,28 +231,39 @@
             f.exclude_annual_blood === '1' &&
             f.exclude_abnormal === '1' &&
             f.exclude_lunch_break === '1' &&
+            f.only_lunch_break === '0' &&
             f.exclude_retroactive === '1' &&
             f.include_outliers === '0';
+        var isOnlyLunch = f.only_lunch_break === '1' &&
+            f.exclude_one_stop === '1' &&
+            f.exclude_annual_blood === '1' &&
+            f.exclude_abnormal === '1' &&
+            f.exclude_retroactive === '1';
         var isRawAll = f.exclude_one_stop === '0' &&
             f.exclude_annual_blood === '0' &&
             f.exclude_abnormal === '0' &&
             f.exclude_lunch_break === '0' &&
+            f.only_lunch_break === '0' &&
             f.exclude_retroactive === '0' &&
             f.include_outliers === '1';
 
         var stdBtn = document.getElementById('qfPresetStandardOpd');
+        var lunchBtn = document.getElementById('qfPresetOnlyLunch');
         var rawBtn = document.getElementById('qfPresetRawAll');
         if (stdBtn) stdBtn.classList.toggle('is-active', isStandard);
+        if (lunchBtn) lunchBtn.classList.toggle('is-active', isOnlyLunch);
         if (rawBtn) rawBtn.classList.toggle('is-active', isRawAll);
     }
 
     function applyHygienePreset(mode) {
         var isRaw = mode === 'raw_all';
+        var isOnlyLunch = mode === 'only_lunch';
         var map = {
             qfExcludeOneStop: !isRaw,
             qfExcludeAnnualBlood: !isRaw,
             qfExcludeAbnormal: !isRaw,
-            qfExcludeLunchBreak: !isRaw,
+            qfExcludeLunchBreak: !isRaw && !isOnlyLunch,
+            qfOnlyLunchBreak: isOnlyLunch,
             qfExcludeRetroactive: !isRaw,
             qfIncludeOutliers: isRaw
         };
@@ -1355,7 +1369,10 @@
         var dqPct = toNum(dq.overall_pct);
         if (badgeEl) {
             badgeEl.classList.remove('is-high', 'is-warn', 'is-raw');
-            if (isStandard) {
+            if (f.only_lunch_break === '1') {
+                badgeEl.classList.add('is-warn');
+                badgeEl.innerHTML = '<i class="fas fa-utensils"></i> โหมดเจาะดูเฉพาะคนติดพักเที่ยง (12:00–13:00) • คลิกดูไทม์ไลน์ราย Visit ด้านล่างเพื่อหาสาเหตุ';
+            } else if (isStandard) {
                 badgeEl.classList.add('is-high');
                 badgeEl.innerHTML = '<i class="fas fa-check-circle"></i> โหมดกรองมาตรฐาน OPD • น่าเชื่อถือสูง' +
                     (dqPct !== null ? (' (ความครบถ้วนเวลา ' + fmtPct(dqPct) + ')') : '');
@@ -2242,22 +2259,36 @@
             'qfExcludeAnnualBlood',
             'qfExcludeAbnormal',
             'qfExcludeLunchBreak',
+            'qfOnlyLunchBreak',
             'qfExcludeRetroactive',
             'qfIncludeOutliers'
         ].forEach(function (id) {
             var el = document.getElementById(id);
             if (!el) return;
             el.addEventListener('change', function () {
+                if (id === 'qfOnlyLunchBreak' && el.checked) {
+                    var exclLunch = document.getElementById('qfExcludeLunchBreak');
+                    if (exclLunch) exclLunch.checked = false;
+                } else if (id === 'qfExcludeLunchBreak' && el.checked) {
+                    var onlyLunch = document.getElementById('qfOnlyLunchBreak');
+                    if (onlyLunch) onlyLunch.checked = false;
+                }
                 syncHygienePresetButtons();
                 loadAllData(true);
             });
         });
 
-        // 2 quick hygiene presets ("กรองมาตรฐาน OPD" / "ดูยอดดิบทั้งหมด 100%")
+        // 3 quick hygiene presets ("กรองมาตรฐาน OPD" / "เฉพาะคนติดเที่ยง" / "ดูยอดดิบทั้งหมด 100%")
         var btnPresetStd = document.getElementById('qfPresetStandardOpd');
         if (btnPresetStd) {
             btnPresetStd.addEventListener('click', function () {
                 applyHygienePreset('standard_opd');
+            });
+        }
+        var btnPresetLunch = document.getElementById('qfPresetOnlyLunch');
+        if (btnPresetLunch) {
+            btnPresetLunch.addEventListener('click', function () {
+                applyHygienePreset('only_lunch');
             });
         }
         var btnPresetRaw = document.getElementById('qfPresetRawAll');

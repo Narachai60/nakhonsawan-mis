@@ -157,22 +157,22 @@ check(str_contains($visitsSql, 'xray_head'), 'queue-flow-visits.sql checks xray_
 $expectedAnalyticsParams = [
     'bucket_minutes', 'day_type', 'depcode', 'end_date', 'exclude_abnormal', 'exclude_annual_blood',
     'exclude_lunch_break', 'exclude_one_stop', 'exclude_retroactive', 'include_outliers', 'lab_filter',
-    'max_segment_minutes', 'min_valid_total_minutes', 'start_date', 'time_window', 'visit_group',
+    'max_segment_minutes', 'min_valid_total_minutes', 'only_lunch_break', 'start_date', 'time_window', 'visit_group',
 ];
 check(
     extractSqlNamedParams($analyticsSql) === $expectedAnalyticsParams,
-    'queue-flow-analytics.sql named parameters match QueueFlowService bindings (16 params)'
+    'queue-flow-analytics.sql named parameters match QueueFlowService bindings (17 params)'
 );
 
 $expectedVisitsParams = [
     'day_type', 'depcode', 'end_date', 'exclude_abnormal', 'exclude_annual_blood', 'exclude_lunch_break',
     'exclude_one_stop', 'exclude_retroactive', 'include_outliers', 'lab_filter', 'limit',
     'max_segment_minutes', 'min_valid_total_minutes', 'min_wait', 'node_id', 'offset',
-    'search', 'sort', 'start_date', 'time_window', 'visit_group',
+    'only_lunch_break', 'search', 'sort', 'start_date', 'time_window', 'visit_group',
 ];
 check(
     extractSqlNamedParams($visitsSql) === $expectedVisitsParams,
-    'queue-flow-visits.sql named parameters match QueueFlowService bindings (21 params)'
+    'queue-flow-visits.sql named parameters match QueueFlowService bindings (22 params)'
 );
 
 // PDPA check: zero PII columns in SQL output SELECTs or JSONB keys

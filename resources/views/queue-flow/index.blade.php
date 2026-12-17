@@ -136,6 +136,9 @@
                         <button type="button" class="qf-preset-mode-btn is-active" id="qfPresetStandardOpd" title="เปิดการคัดกรองมาตรฐานผู้ป่วยนอก OPD ทั้งหมดตามเกณฑ์ สธ.">
                             <i class="fas fa-check-double"></i> กรองมาตรฐาน OPD (แนะนำ)
                         </button>
+                        <button type="button" class="qf-preset-mode-btn" id="qfPresetOnlyLunch" title="แสดงเฉพาะผู้ป่วยนอก OPD ที่ช่วงเวลารับบริการทับซ้อนพักเที่ยง 12:00–13:00 เพื่อวิเคราะห์สาเหตุ">
+                            <i class="fas fa-utensils"></i> เฉพาะคนติดเที่ยง (12:00–13:00)
+                        </button>
                         <button type="button" class="qf-preset-mode-btn" id="qfPresetRawAll" title="ปิดการตัดออกทั้งหมดเพื่อดูยอดดิบ 100% จากตาราง ovst">
                             <i class="fas fa-database"></i> ดูยอดดิบทั้งหมด (100% ovst)
                         </button>
@@ -165,6 +168,12 @@
                         <input type="checkbox" id="qfExcludeLunchBreak" class="qf-switch-input" checked>
                         <span class="qf-switch-track"></span>
                         <span class="qf-switch-text">ตัดติดพักเที่ยง <small>(12:00–13:00)</small></span>
+                    </label>
+
+                    <label class="qf-switch-wrap qf-switch-card" for="qfOnlyLunchBreak" title="แสดงเฉพาะผู้ป่วยที่ช่วงเวลารับบริการทับซ้อนพักเที่ยง 12:00–13:00 น. เพื่อเจาะดูสาเหตุ (จะปิดสวิตช์ตัดติดพักเที่ยงให้อัตโนมัติ)">
+                        <input type="checkbox" id="qfOnlyLunchBreak" class="qf-switch-input">
+                        <span class="qf-switch-track"></span>
+                        <span class="qf-switch-text">ดูเฉพาะคนติดเที่ยง <small>(เจาะสาเหตุ 12:00–13:00)</small></span>
                     </label>
 
                     <label class="qf-switch-wrap qf-switch-card" for="qfExcludeRetroactive" title="ไม่นับเวลาที่เจ้าหน้าที่กดปิดบิลการเงินหรือยืนยันจ่ายยาย้อนหลัง/ข้ามวัน (ยังคงนับจำนวน Visit ตามปกติ)">

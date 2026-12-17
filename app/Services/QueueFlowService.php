@@ -303,9 +303,14 @@ class QueueFlowService
             ? $this->toBool($input['exclude_abnormal'])
             : $defaultExcludeAbnormal;
         $defaultExcludeLunchBreak = (bool) ($this->config['exclude_lunch_break_default'] ?? true);
-        $excludeLunchBreak = array_key_exists('exclude_lunch_break', $input)
-            ? $this->toBool($input['exclude_lunch_break'])
-            : $defaultExcludeLunchBreak;
+        $onlyLunchBreak = array_key_exists('only_lunch_break', $input)
+            ? $this->toBool($input['only_lunch_break'])
+            : false;
+        $excludeLunchBreak = $onlyLunchBreak
+            ? false
+            : (array_key_exists('exclude_lunch_break', $input)
+                ? $this->toBool($input['exclude_lunch_break'])
+                : $defaultExcludeLunchBreak);
         $defaultExcludeRetroactive = (bool) ($this->config['exclude_retroactive_default'] ?? true);
         $excludeRetroactive = array_key_exists('exclude_retroactive', $input)
             ? $this->toBool($input['exclude_retroactive'])
@@ -333,6 +338,7 @@ class QueueFlowService
             'exclude_annual_blood' => $excludeAnnualBlood,
             'exclude_abnormal' => $excludeAbnormal,
             'exclude_lunch_break' => $excludeLunchBreak,
+            'only_lunch_break' => $onlyLunchBreak,
             'exclude_retroactive' => $excludeRetroactive,
             'include_outliers' => $includeOutliers,
             'bucket_minutes' => $bucketMinutes,
@@ -367,6 +373,7 @@ class QueueFlowService
                 'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
                 'exclude_abnormal' => $filters['exclude_abnormal'] ? 1 : 0,
                 'exclude_lunch_break' => $filters['exclude_lunch_break'] ? 1 : 0,
+                'only_lunch_break' => !empty($filters['only_lunch_break']) ? 1 : 0,
                 'exclude_retroactive' => $filters['exclude_retroactive'] ? 1 : 0,
                 'include_outliers' => $filters['include_outliers'] ? 1 : 0,
                 'min_valid_total_minutes' => $filters['min_valid_total_minutes'],
@@ -430,6 +437,7 @@ class QueueFlowService
             'exclude_annual_blood' => $filters['exclude_annual_blood'] ? 1 : 0,
             'exclude_abnormal' => $filters['exclude_abnormal'] ? 1 : 0,
             'exclude_lunch_break' => $filters['exclude_lunch_break'] ? 1 : 0,
+            'only_lunch_break' => !empty($filters['only_lunch_break']) ? 1 : 0,
             'exclude_retroactive' => $filters['exclude_retroactive'] ? 1 : 0,
             'node_id' => $nodeId,
             'include_outliers' => $filters['include_outliers'] ? 1 : 0,
@@ -1211,6 +1219,7 @@ SQL
                 'exclude_annual_blood' => (bool) ($filters['exclude_annual_blood'] ?? true),
                 'exclude_abnormal' => (bool) ($filters['exclude_abnormal'] ?? true),
                 'exclude_lunch_break' => (bool) ($filters['exclude_lunch_break'] ?? true),
+                'only_lunch_break' => (bool) ($filters['only_lunch_break'] ?? false),
                 'exclude_retroactive' => (bool) ($filters['exclude_retroactive'] ?? true),
                 'include_outliers' => (bool) ($filters['include_outliers'] ?? false),
                 'bucket_minutes' => $bucketMinutes,
@@ -2044,7 +2053,8 @@ SQL
         $excludeOneStop = (bool) $filters['exclude_one_stop'];
         $excludeAnnualBlood = (bool) $filters['exclude_annual_blood'];
         $excludeAbnormal = (bool) $filters['exclude_abnormal'];
-        $excludeLunchBreak = (bool) $filters['exclude_lunch_break'];
+        $onlyLunchBreak = (bool) ($filters['only_lunch_break'] ?? false);
+        $excludeLunchBreak = $onlyLunchBreak ? false : (bool) $filters['exclude_lunch_break'];
         $excludeRetroactive = (bool) $filters['exclude_retroactive'];
         $includeOutliers = (bool) $filters['include_outliers'];
         $minValidTotalMin = (float) $filters['min_valid_total_minutes'];
@@ -2294,7 +2304,7 @@ SQL
         $densityCells = [];
 
         // Pre-filter visits overlapping the 12:00-13:00 lunch break (after ignoring retroactive billing/rx/audit logs when enabled).
-        if ($excludeLunchBreak) {
+        if ($excludeLunchBreak || $onlyLunchBreak) {
             $nonLunchVisits = [];
             foreach ($filteredVisits as $vn => $v) {
                 $lunchStartTs = $this->parseTimestamp("{$v['vstdate']} 12:00:00");
@@ -2362,6 +2372,12 @@ SQL
                     }
                 }
                 $isLunchOverlap = $v['open_ts'] < $lunchEndTs && ($v['open_ts'] >= $lunchStartTs || $realEndTs > $lunchStartTs);
+                if ($onlyLunchBreak) {
+                    if ($isLunchOverlap) {
+                        $nonLunchVisits[$vn] = $v;
+                    }
+                    continue;
+                }
                 if ($isLunchOverlap) {
                     $excludedLunchBreakVisits++;
                     continue;

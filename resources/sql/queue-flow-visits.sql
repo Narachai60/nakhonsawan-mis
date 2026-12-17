@@ -11,6 +11,7 @@ WITH params AS (
         CAST(:exclude_annual_blood AS integer) AS exclude_annual_blood,
         CAST(:exclude_abnormal AS integer) AS exclude_abnormal,
         CAST(:exclude_lunch_break AS integer) AS exclude_lunch_break,
+        CAST(:only_lunch_break AS integer) AS only_lunch_break,
         CAST(:exclude_retroactive AS integer) AS exclude_retroactive,
         CAST(:node_id AS text) AS node_id,
         CAST(:include_outliers AS integer) AS include_outliers,
@@ -334,8 +335,8 @@ effective_visits AS MATERIALIZED (
     FROM filtered_visits v
     JOIN visit_lunch_check vlc ON vlc.vn = v.vn
     CROSS JOIN params p
-    WHERE p.exclude_lunch_break = 0
-       OR NOT vlc.is_lunch_overlap
+    WHERE (p.only_lunch_break = 1 AND vlc.is_lunch_overlap)
+       OR (p.only_lunch_break = 0 AND (p.exclude_lunch_break = 0 OR NOT vlc.is_lunch_overlap))
 ),
 sequenced_events AS MATERIALIZED (
     SELECT
