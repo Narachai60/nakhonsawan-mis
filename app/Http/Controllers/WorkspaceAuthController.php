@@ -29,6 +29,10 @@ class WorkspaceAuthController extends Controller
             throw ValidationException::withMessages(['identity' => 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง']);
         }
         RateLimiter::clear($key); $request->session()->regenerate();
+        $user = Auth::guard('workspace')->user();
+        if ($user) {
+            $request->session()->put('workspace_password_hash', hash('sha256', (string) $user->getAuthPassword()));
+        }
         return redirect()->intended(route('workspace.index'));
     }
 

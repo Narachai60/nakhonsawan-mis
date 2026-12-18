@@ -3,12 +3,13 @@
 use App\Http\Controllers\LifeExpectancyController;
 use App\Http\Controllers\WorkspaceAuthController;
 use App\Http\Middleware\EnsureWorkspaceModule;
+use App\Http\Middleware\VerifyWorkspacePasswordHash;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/population/le', [LifeExpectancyController::class, 'dashboard'])->name('le.dashboard');
 Route::get('/login', [WorkspaceAuthController::class, 'show'])->name('login');
 Route::post('/login', [WorkspaceAuthController::class, 'login'])->middleware('throttle:20,1')->name('workspace.login');
-Route::middleware('auth:workspace')->prefix('workspace')->name('workspace.')->group(function () {
+Route::middleware(['auth:workspace', VerifyWorkspacePasswordHash::class])->prefix('workspace')->name('workspace.')->group(function () {
     Route::get('/', [WorkspaceAuthController::class, 'index'])->name('index');
     Route::post('/logout', [WorkspaceAuthController::class, 'logout'])->name('logout');
     Route::middleware(EnsureWorkspaceModule::class.':le')->prefix('le')->name('le.')->group(function () {
