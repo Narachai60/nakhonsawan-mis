@@ -36,7 +36,8 @@ class QueueFlowController extends Controller
                 $request->boolean('refresh')
             );
 
-            return response()->json($report);
+            return response()->json($report)
+                ->header('Cache-Control', 'private, no-store');
         } catch (\Throwable $e) {
             Log::error('Queue flow analytics error', [
                 'message' => $e->getMessage(),
@@ -56,7 +57,8 @@ class QueueFlowController extends Controller
         try {
             $payload = $this->service->getVisits($request->query());
 
-            return response()->json($payload);
+            return response()->json($payload)
+                ->header('Cache-Control', 'private, no-store');
         } catch (\Throwable $e) {
             Log::error('Queue flow visits error', [
                 'message' => $e->getMessage(),
@@ -71,18 +73,19 @@ class QueueFlowController extends Controller
         }
     }
 
-    public function visitTimeline(string $vn)
+    public function visitTimeline(string $visitToken)
     {
         try {
-            $timeline = $this->service->getVisitTimeline($vn);
+            $timeline = $this->service->getVisitTimeline($visitToken);
             if ($timeline === null) {
                 return response()->json([
                     'ok' => false,
-                    'message' => 'ไม่พบข้อมูล Visit ที่ระบุ',
-                ], 404);
+                    'message' => 'ไม่พบข้อมูล Visit หรือรหัสอ้างอิงหมดอายุ กรุณารีเฟรชตารางแล้วลองใหม่',
+                ], 404)->header('Cache-Control', 'private, no-store');
             }
 
-            return response()->json($timeline);
+            return response()->json($timeline)
+                ->header('Cache-Control', 'private, no-store');
         } catch (\Throwable $e) {
             Log::error('Queue flow visit timeline error', [
                 'message' => $e->getMessage(),

@@ -2009,10 +2009,12 @@
             var v = items[i];
             var timeSpan = (v.open_time || '—') + ' – ' + (v.last_time || '—');
             var labTag = v.has_lab ? ' <i class="fas fa-flask" title="มีแลป" style="color:#7c3aed;font-size:11px;"></i>' : '';
-            html += '<tr class="is-clickable" data-vn="' + escapeHtml(v.vn || '') + '">' +
+            var vTok = v.visit_token || '';
+            var vRef = v.visit_ref || '—';
+            html += '<tr class="is-clickable" data-visit-token="' + escapeHtml(vTok) + '">' +
                 '<td>' + escapeHtml(v.vstdate_th || v.vstdate || '—') + '</td>' +
                 '<td class="is-center"><strong>' + escapeHtml(v.oqueue !== null && v.oqueue !== undefined ? v.oqueue : '—') + '</strong></td>' +
-                '<td class="qf-num">' + escapeHtml(v.vn || '—') + labTag + '</td>' +
+                '<td class="qf-num">' + escapeHtml(vRef) + labTag + '</td>' +
                 '<td class="qf-num" style="white-space:nowrap;">' + escapeHtml(timeSpan) + '</td>' +
                 '<td><div style="font-weight:700;">' + escapeHtml(v.main_department || v.main_dep || '—') + '</div>' +
                     '<span class="qf-sub-metric">' + escapeHtml(v.visit_type || '') + '</span></td>' +
@@ -2027,7 +2029,7 @@
                 '<td class="is-right">' + escapeHtml(fmtNum(v.wait_rx_min, 1)) + '</td>' +
                 '<td class="is-right">' + severityBadgeHtml(v.severity, fmtNum(v.total_min, 1) + ' น.') + '</td>' +
                 '<td class="is-center">' +
-                    '<button type="button" class="qf-btn qf-btn-ghost qf-btn-sm qf-open-timeline-btn" data-vn="' + escapeHtml(v.vn || '') + '">' +
+                    '<button type="button" class="qf-btn qf-btn-ghost qf-btn-sm qf-open-timeline-btn" data-visit-token="' + escapeHtml(vTok) + '">' +
                         '<i class="fas fa-stream"></i> ดู Timeline' +
                     '</button>' +
                 '</td>' +
@@ -2057,15 +2059,15 @@
 
     /* ================= 8. Visit Timeline Modal ================= */
 
-    function openVisitTimelineModal(vn) {
-        if (!vn) return;
+    function openVisitTimelineModal(visitToken) {
+        if (!visitToken) return;
         var backdrop = document.getElementById('qfTimelineModal');
         var titleEl = document.getElementById('qfModalTitle');
         var subEl = document.getElementById('qfModalSub');
         var bodyEl = document.getElementById('qfModalBody');
         if (!backdrop || !bodyEl) return;
 
-        titleEl.textContent = 'ไทม์ไลน์เส้นทางรับบริการ (VN: ' + vn + ')';
+        titleEl.textContent = 'ไทม์ไลน์เส้นทางรับบริการ';
         subEl.textContent = 'กำลังโหลดรายละเอียดขั้นตอนจากระบบ...';
         bodyEl.innerHTML = '<div style="text-align:center;padding:36px;color:#64748b;"><i class="fas fa-spinner fa-spin fa-2x"></i><div style="margin-top:10px;">กำลังดึงข้อมูลไทม์ไลน์...</div></div>';
         backdrop.classList.add('is-open');
@@ -2076,7 +2078,7 @@
         state.timelineAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
 
         var base = (CONFIG.visitDetailBaseUrl || '/queue-flow/visits').replace(/\/+$/, '');
-        var url = base + '/' + encodeURIComponent(vn);
+        var url = base + '/' + encodeURIComponent(visitToken);
 
         fetch(url, {
             method: 'GET',
@@ -2107,7 +2109,7 @@
         var steps = Array.isArray(data.steps) ? data.steps : [];
         var labs = Array.isArray(data.labs) ? data.labs : [];
 
-        setElText('qfModalTitle', 'ไทม์ไลน์รับบริการ • คิว ' + (visit.oqueue !== null && visit.oqueue !== undefined ? visit.oqueue : '—') + ' (VN: ' + (visit.vn || '—') + ')');
+        setElText('qfModalTitle', 'ไทม์ไลน์รับบริการ • คิว ' + (visit.oqueue !== null && visit.oqueue !== undefined ? visit.oqueue : '—') + ' (รหัส: ' + (visit.visit_ref || '—') + ')');
         setElText('qfModalSub', (visit.vstdate_th || '') + ' • เปิด Visit ' + (visit.open_time || '—') + ' • แผนกหลัก: ' + (visit.main_department || '—'));
 
         var bodyEl = document.getElementById('qfModalBody');
@@ -2974,9 +2976,9 @@
         if (visitsTbody) {
             visitsTbody.addEventListener('click', function (ev) {
                 var btn = ev.target.closest('.qf-open-timeline-btn');
-                var row = ev.target.closest('tr[data-vn]');
-                var vn = btn ? btn.getAttribute('data-vn') : (row ? row.getAttribute('data-vn') : '');
-                if (vn) openVisitTimelineModal(vn);
+                var row = ev.target.closest('tr[data-visit-token]');
+                var tok = btn ? btn.getAttribute('data-visit-token') : (row ? row.getAttribute('data-visit-token') : '');
+                if (tok) openVisitTimelineModal(tok);
             });
         }
 

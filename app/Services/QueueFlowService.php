@@ -468,11 +468,14 @@ class QueueFlowService
             $row = (array) $record;
             $total = (int) ($row['total_rows'] ?? $total);
             $totalMin = $row['total_min'] !== null ? round((float) $row['total_min'], 2) : null;
+            $rawVn = trim((string) ($row['vn'] ?? ''));
+            $vstDateStr = (string) ($row['vstdate'] ?? '');
 
             $items[] = [
-                'vn' => (string) ($row['vn'] ?? ''),
+                'visit_token' => $rawVn !== '' ? $this->issueVisitToken($rawVn, $vstDateStr) : '',
+                'visit_ref' => $this->maskVisitRef($rawVn),
                 'oqueue' => (string) ($row['oqueue'] ?? '-'),
-                'vstdate' => (string) ($row['vstdate'] ?? ''),
+                'vstdate' => $vstDateStr,
                 'vstdate_th' => (string) ($row['vstdate_th'] ?? ''),
                 'open_time' => (string) ($row['open_time'] ?? '-'),
                 'last_time' => (string) ($row['last_time'] ?? '-'),
@@ -508,10 +511,70 @@ class QueueFlowService
         ];
     }
 
-    public function getVisitTimeline(string $vn): ?array
+    private function visitTokenSecret(): string
     {
-        $vn = trim($vn);
-        if ($vn === '' || !preg_match('/^[A-Za-z0-9_-]{1,32}$/', $vn)) {
+        $configured = function_exists('env') ? trim((string) env('QUEUE_FLOW_TOKEN_KEY', '')) : '';
+        if ($configured !== '') {
+            return $configured;
+        }
+        $appKey = function_exists('config') ? (string) config('app.key', '') : '';
+
+        return hash('sha256', 'queue_flow_visit_token_v1|' . $appKey);
+    }
+
+    public function issueVisitToken(string $vn, string $vstdate): string
+    {
+        $cleanVn = trim($vn);
+        $cleanDate = trim($vstdate);
+        $token = hash_hmac('sha256', 'qf_v1|' . $cleanDate . '|' . $cleanVn, $this->visitTokenSecret());
+        if (class_exists(Cache::class)) {
+            Cache::store('file')->put('qf_vtok:' . $token, [
+                'vn' => $cleanVn,
+                'vstdate' => $cleanDate,
+            ], 1800);
+        }
+
+        return $token;
+    }
+
+    public function resolveVisitToken(string $token): ?string
+    {
+        $clean = strtolower(trim($token));
+        if (!preg_match('/^[a-f0-9]{64}$/', $clean)) {
+            return null;
+        }
+        if (!class_exists(Cache::class)) {
+            return null;
+        }
+        $entry = Cache::store('file')->get('qf_vtok:' . $clean);
+        if (!is_array($entry) || empty($entry['vn'])) {
+            return null;
+        }
+        $expected = hash_hmac('sha256', 'qf_v1|' . ($entry['vstdate'] ?? '') . '|' . $entry['vn'], $this->visitTokenSecret());
+        if (!hash_equals($expected, $clean)) {
+            return null;
+        }
+
+        return (string) $entry['vn'];
+    }
+
+    public function maskVisitRef(string $vn): string
+    {
+        $clean = trim($vn);
+        if ($clean === '') {
+            return '—';
+        }
+        if (strlen($clean) <= 4) {
+            return '••••';
+        }
+
+        return '••••' . substr($clean, -4);
+    }
+
+    public function getVisitTimeline(string $visitToken): ?array
+    {
+        $vn = $this->resolveVisitToken($visitToken);
+        if ($vn === null || !preg_match('/^[A-Za-z0-9_-]{1,32}$/', $vn)) {
             return null;
         }
 
@@ -823,7 +886,7 @@ SQL
         return [
             'ok' => true,
             'visit' => [
-                'vn' => (string) ($visitRow['vn'] ?? ''),
+                'visit_ref' => $this->maskVisitRef((string) ($visitRow['vn'] ?? '')),
                 'oqueue' => (string) ($visitRow['oqueue'] ?? '-'),
                 'vstdate_th' => (string) ($visitRow['vstdate_th'] ?? $this->formatThaiDate($vstDate)),
                 'open_time' => $openTime !== '' ? $openTime : '-',

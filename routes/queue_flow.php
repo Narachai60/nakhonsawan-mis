@@ -14,8 +14,8 @@ Route::get('/queue-flow/visits', [QueueFlowController::class, 'visits'])
     ->middleware('throttle:mis-drilldown')
     ->name('queue-flow.visits');
 
-Route::get('/queue-flow/visits/{vn}', [QueueFlowController::class, 'visitTimeline'])
-    ->where('vn', '[A-Za-z0-9_-]{1,32}')
+Route::get('/queue-flow/visits/{visitToken}', [QueueFlowController::class, 'visitTimeline'])
+    ->where('visitToken', '[a-f0-9]{64}')
     ->middleware('throttle:mis-drilldown')
     ->name('queue-flow.visit-timeline');
 

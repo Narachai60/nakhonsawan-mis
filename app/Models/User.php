@@ -24,8 +24,6 @@ class User extends Authenticatable
         'password',
         'tel',
         'avatar',
-        'is_admin',
-        'role',
     ];
 
     /**
