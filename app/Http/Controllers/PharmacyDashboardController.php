@@ -52,7 +52,9 @@ class PharmacyDashboardController extends Controller
 
     public function export(Request $request): StreamedResponse
     {
-        $payload = $this->service->getDashboardData($request->all());
+        $input = $request->all();
+        $input['refresh'] = false;
+        $payload = $this->service->getDashboardData($input);
         $filename = 'pharmacy-summary-' . $payload['filters']['start_date'] . '-to-' . $payload['filters']['end_date'] . '.csv';
 
         return response()->streamDownload(function () use ($payload) {

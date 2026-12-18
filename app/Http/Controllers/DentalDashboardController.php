@@ -40,8 +40,12 @@ class DentalDashboardController extends Controller
             'end_time' => ['bail', 'required_with:start_time', 'nullable', 'string', 'date_format:H:i'],
         ]);
         $validator->after(function ($validator) use ($dates, $times) {
-            if (!$validator->errors()->hasAny(['start_date', 'end_date']) && $dates['start_date'] > $dates['end_date']) {
-                $validator->errors()->add('end_date', 'วันที่สิ้นสุดต้องตรงกับหรืออยู่หลังวันที่เริ่มต้น');
+            if (!$validator->errors()->hasAny(['start_date', 'end_date'])) {
+                if ($dates['start_date'] > $dates['end_date']) {
+                    $validator->errors()->add('end_date', 'วันที่สิ้นสุดต้องตรงกับหรืออยู่หลังวันที่เริ่มต้น');
+                } elseif (CarbonImmutable::parse($dates['start_date'])->diffInDays(CarbonImmutable::parse($dates['end_date'])) > 1827) {
+                    $validator->errors()->add('end_date', 'ช่วงวันที่ต้องไม่เกิน 5 ปี');
+                }
             }
             if (!$validator->errors()->hasAny(['start_time', 'end_time']) && $times['start_time'] > $times['end_time']) {
                 $validator->errors()->add('end_time', 'เวลาสิ้นสุดต้องอยู่หลังหรือเท่ากับเวลาเริ่มต้น');

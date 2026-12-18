@@ -70,7 +70,7 @@ class OpVoiceDashboardController extends Controller
 
         $forceRefresh = $request->boolean('refresh');
 
-        if ($forceRefresh) {
+        if ($forceRefresh && Cache::add($cacheKey . ':refresh_cd', 1, 15)) {
             Cache::forget($cacheKey);
         }
 
@@ -163,8 +163,19 @@ class OpVoiceDashboardController extends Controller
             );
         }
 
+        $parsedUrl = parse_url($url);
+        $scheme = strtolower((string) ($parsedUrl['scheme'] ?? ''));
+        $host = strtolower((string) ($parsedUrl['host'] ?? ''));
+        if (!in_array($scheme, ['https', 'http'], true) || $host === '') {
+            throw new \RuntimeException('รูปแบบ OP_VOICE_API_URL ไม่ถูกต้อง');
+        }
+
         /** @var Response $response */
-        $response = Http::acceptJson()
+        $response = Http::withOptions([
+                'allow_redirects' => false,
+                'verify' => true,
+            ])
+            ->acceptJson()
             ->withHeaders([
                 'X-OPVOICE-API-KEY' => $apiKey,
                 'User-Agent' => 'MISP-OP-VOICE-Dashboard/1.0',
@@ -190,6 +201,12 @@ class OpVoiceDashboardController extends Controller
             );
         }
 
+        if (strlen($response->body()) > 2 * 1024 * 1024) {
+            throw new \RuntimeException(
+                'ขนาดข้อมูลตอบกลับจาก OP VOICE API เกินขีดจำกัดที่อนุญาต (2 MB)'
+            );
+        }
+
         $payload = $response->json();
 
         if (!is_array($payload)) {
@@ -198,13 +215,9 @@ class OpVoiceDashboardController extends Controller
             );
         }
 
-        if (($payload['ok'] ?? false) !== true) {
-            throw new \RuntimeException(
-                (string) (
-                    $payload['message']
-                    ?? 'OP VOICE API รายงานข้อผิดพลาด'
-                )
-            );
+        if (($payload['ok'] ?? false) !== true || !isset($payload['data']) || !is_array($payload['data'])) {
+            $safeUpstreamMsg = preg_replace('/[\r\n\t]+/', ' ', mb_substr((string) ($payload['message'] ?? 'OP VOICE API รายงานข้อผิดพลาด'), 0, 160));
+            throw new \RuntimeException($safeUpstreamMsg);
         }
 
         return $payload;

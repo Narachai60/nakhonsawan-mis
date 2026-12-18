@@ -20,6 +20,10 @@ class ReferDiseaseRankController extends Controller
             'start_date'=>'required|date_format:Y-m-d',
             'end_date'=>'required|date_format:Y-m-d|after_or_equal:start_date',
         ]);
+        if (Carbon::parse($dates['start_date'])->diffInDays(Carbon::parse($dates['end_date'])) > 1827) {
+            return response()->json(['ok' => false, 'message' => 'ช่วงวันที่ต้องไม่เกิน 5 ปี'], 422)
+                ->header('Cache-Control', 'private, no-store');
+        }
         try {
             $config=config('refer_disease');
             $key='refer_disease_v1_'.hash('sha256',json_encode([$dates,$config]));

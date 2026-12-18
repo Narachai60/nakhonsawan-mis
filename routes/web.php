@@ -36,23 +36,29 @@ Route::get('/dashboard', [DashboardController::class, 'index'])
 Route::view('/dashboard/campus-tour', 'campus-tour.index')->name('campus-tour.index');
 Route::view('/dashboard/campus-tour/explore', 'campus-tour.viewer')->name('campus-tour.viewer');
 
-Route::get('/dashboard/flow-data', [HospitalFlowController::class, 'data'])->name('dashboard.flow-data');
+Route::get('/dashboard/flow-data', [HospitalFlowController::class, 'data'])
+    ->middleware('throttle:mis-json')
+    ->name('dashboard.flow-data');
 
 Route::get(
     '/dashboard/current-departments',
     [DashboardController::class, 'currentDepartments']
-)->name('dashboard.current-departments');
+)->middleware('throttle:mis-json')->name('dashboard.current-departments');
 
 // Internal queue display: pseudonymous Visit keys; selected screening details contain no name/HN.
 Route::get('/dashboard/visit-map', [DashboardVisitController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('dashboard.visit-map');
 Route::get('/dashboard/visit-map/{visitId}', [DashboardVisitController::class, 'details'])
-    ->where('visitId', '[a-f0-9]{64}')->name('dashboard.visit-details');
+    ->where('visitId', '[a-f0-9]{64}')
+    ->middleware('throttle:mis-drilldown')
+    ->name('dashboard.visit-details');
 
 Route::get('/health-map', [HealthMapController::class, 'index'])
     ->name('health-map.index');
 
 Route::get('/health-map/data', [HealthMapController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('health-map.data');
 
 /*
@@ -65,21 +71,26 @@ Route::get('/opd', [OpdController::class, 'index'])
     ->name('opd.index');
 
 Route::get('/opd/data', [OpdController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('opd.data');
 
 Route::get('/opd/report', [OpdReportController::class, 'index'])->name('opd.report');
-Route::get('/opd/report/data', [OpdReportController::class, 'data'])->name('opd.report.data');
+Route::get('/opd/report/data', [OpdReportController::class, 'data'])
+    ->middleware('throttle:mis-json')
+    ->name('opd.report.data');
 
 Route::get('/telemedicine', [TelemedicineController::class, 'index'])
     ->name('telemedicine.index');
 
 Route::get('/telemedicine/data', [TelemedicineController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('telemedicine.data');
 
 Route::get('/opd/disease-rank', [OpdDiseaseRankController::class, 'index'])
     ->name('opd.disease-rank.index');
 
 Route::get('/opd/disease-rank/data', [OpdDiseaseRankController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('opd.disease-rank.data');
 
 /*
@@ -92,6 +103,7 @@ Route::get('/er', [ErDashboardController::class, 'index'])
     ->name('er.index');
 
 Route::get('/er/data', [ErDashboardController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('er.data');
 
 /*
@@ -101,6 +113,7 @@ Route::get('/er/data', [ErDashboardController::class, 'data'])
 */
 
 Route::get('/opd/op-voice', [OpVoiceDashboardController::class, 'index'])
+    ->middleware('throttle:mis-json')
     ->name('opd.op-voice.index');
 
     /*
@@ -128,18 +141,21 @@ Route::get('/ipd/male', [IpdController::class, 'index'])
     ->name('ipd.male');
 
 Route::get('/ipd/data', [IpdController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('ipd.data');
 
 Route::get('/ipd/death', [IpdDeathController::class, 'index'])
     ->name('ipd.death.index');
 
 Route::get('/ipd/death/data', [IpdDeathController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('ipd.death.data');
 
 Route::get('/ipd/disease-rank', [IpdDiseaseRankController::class, 'index'])
     ->name('ipd.disease-rank.index');
 
 Route::get('/ipd/disease-rank/data', [IpdDiseaseRankController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('ipd.disease-rank.data');
 
 /*
@@ -152,12 +168,14 @@ Route::get('/refer', [ReferController::class, 'index'])
     ->name('refer.index');
 
 Route::get('/refer/data', [ReferController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('refer.data');
 
 Route::get('/refer/disease-rank', [ReferDiseaseRankController::class, 'index'])
     ->name('refer.disease-rank.index');
 
 Route::get('/refer/disease-rank/data', [ReferDiseaseRankController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('refer.disease-rank.data');
 
 /*
@@ -170,9 +188,11 @@ Route::get('/queue', [WaitingTimeDashboardController::class, 'index'])
     ->name('queue.index');
 
 Route::get('/queue/data', [WaitingTimeDashboardController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('queue.data');
 
 Route::get('/queue/export', [WaitingTimeDashboardController::class, 'export'])
+    ->middleware('throttle:mis-export')
     ->name('queue.export');
 
 /*
@@ -185,12 +205,14 @@ Route::get('/lab/annual-order', [AnnualLabOrderController::class, 'index'])
     ->name('lab.annual-order.index');
 
 Route::get('/lab/annual-order/data', [AnnualLabOrderController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('lab.annual-order.data');
 
 Route::get('/lab/outlab', [OutlabController::class, 'index'])
     ->name('lab.outlab.index');
 
 Route::get('/lab/outlab/data', [OutlabController::class, 'data'])
+    ->middleware('throttle:mis-json')
     ->name('lab.outlab.data');
 
 // Population statistics are public; all data entry uses a separate MIS session and module permission.

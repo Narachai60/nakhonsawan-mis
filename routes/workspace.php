@@ -15,10 +15,10 @@ Route::middleware('auth:workspace')->prefix('workspace')->name('workspace.')->gr
         Route::get('/', [LifeExpectancyController::class, 'index'])->name('index');
         Route::get('/create', [LifeExpectancyController::class, 'create'])->name('create');
         Route::get('/template', [LifeExpectancyController::class, 'template'])->name('template');
-        Route::post('/import', [LifeExpectancyController::class, 'import'])->name('import');
-        Route::post('/', [LifeExpectancyController::class, 'store'])->name('store');
+        Route::post('/import', [LifeExpectancyController::class, 'import'])->middleware('throttle:workspace-write')->name('import');
+        Route::post('/', [LifeExpectancyController::class, 'store'])->middleware('throttle:workspace-write')->name('store');
         Route::get('/{dataset}/edit', [LifeExpectancyController::class, 'edit'])->whereNumber('dataset')->name('edit');
-        Route::put('/{dataset}', [LifeExpectancyController::class, 'update'])->whereNumber('dataset')->name('update');
+        Route::put('/{dataset}', [LifeExpectancyController::class, 'update'])->whereNumber('dataset')->middleware('throttle:workspace-write')->name('update');
         Route::get('/{dataset}/preview', [LifeExpectancyController::class, 'preview'])->whereNumber('dataset')->name('preview');
     });
 });

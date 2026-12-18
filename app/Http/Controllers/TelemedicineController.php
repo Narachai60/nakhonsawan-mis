@@ -43,6 +43,9 @@ class TelemedicineController extends Controller
             if ($startDate > $endDate) {
                 [$startDate, $endDate] = [$endDate, $startDate];
             }
+            if (Carbon::parse($startDate)->diffInDays(Carbon::parse($endDate)) > 1827) {
+                $startDate = Carbon::parse($endDate)->subDays(1826)->toDateString();
+            }
 
             $bindings = [
                 'start_date' => $startDate,

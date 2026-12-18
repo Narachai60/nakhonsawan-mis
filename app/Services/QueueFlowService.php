@@ -260,6 +260,12 @@ class QueueFlowService
         if ($startDate > $endDate) {
             [$startDate, $endDate] = [$endDate, $startDate];
         }
+        // Bound date range to at most 366 days to protect HOSxP PostgreSQL from unbounded scans (OWASP API4)
+        $startObj = new DateTimeImmutable($startDate, $tz);
+        $endObj = new DateTimeImmutable($endDate, $tz);
+        if ((int) $startObj->diff($endObj)->days > 366) {
+            $startDate = $endObj->modify('-365 days')->format('Y-m-d');
+        }
 
         $timeWindow = (string) ($input['time_window'] ?? 'all');
         if (!in_array($timeWindow, ['all', '0700_1630', 'office', 'after_hours'], true)) {
@@ -386,8 +392,11 @@ class QueueFlowService
             return $this->buildReportFromQueryResults($rows, $filters, $now->format('d/m/Y H:i:s'));
         };
 
-        if ($bypassCache) {
-            return $runner();
+        if ($bypassCache && Cache::store('file')->add($cacheKey . ':refresh_cd', 1, 15)) {
+            $fresh = $runner();
+            Cache::store('file')->put($cacheKey, $fresh, $ttl);
+
+            return $fresh;
         }
 
         return Cache::store('file')->remember($cacheKey, $ttl, $runner);
@@ -399,12 +408,13 @@ class QueueFlowService
         $now = new DateTimeImmutable('now', $tz);
         $filters = $this->normalizeFilters($rawFilters, $now);
 
-        $page = max(1, (int) ($rawFilters['page'] ?? 1));
+        $page = max(1, min(500, (int) ($rawFilters['page'] ?? 1)));
         $perPage = (int) ($rawFilters['per_page'] ?? 25);
         $perPage = max(1, min(100, $perPage));
         $offset = ($page - 1) * $perPage;
 
         $search = trim((string) ($rawFilters['search'] ?? $rawFilters['q'] ?? ''));
+        $search = str_replace(['\\', '%', '_'], '', $search);
         if (mb_strlen($search) > 40) {
             $search = mb_substr($search, 0, 40);
         }

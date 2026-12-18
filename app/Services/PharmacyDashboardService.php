@@ -38,6 +38,13 @@ class PharmacyDashboardService
             [$startDate, $endDate] = [$endDate, $startDate];
         }
 
+        // Bound date span to at most 5 years (1,827 days) to prevent unbounded HOSxP scans (OWASP API4)
+        $startCarbon = Carbon::parse($startDate);
+        $endCarbon = Carbon::parse($endDate);
+        if ($startCarbon->diffInDays($endCarbon) > 1827) {
+            $startDate = $endCarbon->copy()->subDays(1826)->format('Y-m-d');
+        }
+
         $yearMode = ($input['year_mode'] ?? 'calendar') === 'fiscal' ? 'fiscal' : 'calendar';
         $refresh = filter_var($input['refresh'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
@@ -65,7 +72,7 @@ class PharmacyDashboardService
             $filters['year_mode'],
         ]));
 
-        if ($filters['refresh']) {
+        if ($filters['refresh'] && Cache::add($cacheKey . ':refresh_cd', 1, 15)) {
             Cache::forget($cacheKey);
         }
 

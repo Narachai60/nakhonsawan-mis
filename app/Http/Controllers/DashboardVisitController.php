@@ -48,8 +48,11 @@ class DashboardVisitController extends Controller
             $date = (new DateTimeImmutable('now', new DateTimeZone('Asia/Bangkok')))->format('Y-m-d');
             $secret = (string) config('app.key');
             if ($secret === '') throw new \RuntimeException('Application key is required.');
-            // Resolve today's pseudonymous ID; never expose or accept an HN/VN in the URL.
-            $visits = DB::connection('pgsql')->table('ovst')->where('vstdate', $date)->distinct()->pluck('vn');
+            // Resolve today's pseudonymous ID using a short-lived cache; never expose or accept an HN/VN in the URL.
+            $vnListKey = 'visit_map_vns_' . hash('sha256', $date . '|' . $secret);
+            $visits = Cache::remember($vnListKey, 15, static function () use ($date) {
+                return DB::connection('pgsql')->table('ovst')->where('vstdate', $date)->distinct()->pluck('vn')->all();
+            });
             foreach ($visits as $vn) {
                 if (!hash_equals(hash_hmac('sha256', $date . '|' . trim((string) $vn), $secret), $visitId)) continue;
                 return response()->json(['ok' => true, 'id' => $visitId, 'patient' => $details->fetch((string) $vn, $date)])
