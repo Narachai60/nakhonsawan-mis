@@ -8,7 +8,9 @@ class TrustHosts extends Middleware
 {
     /**
      * Get the host patterns that should be trusted.
-     * Supports explicit TRUSTED_HOSTS env (comma-separated) plus APP_URL host.
+     * Enforced ONLY when TRUSTED_HOSTS is explicitly configured in .env
+     * (comma-separated, e.g. TRUSTED_HOSTS=misp-mwg.moph.go.th,mwg.nsn-moph.com)
+     * so proxy/NAT domain aliases never accidentally cause 404 lockouts.
      *
      * @return array<int, string|null>
      */
@@ -17,12 +19,14 @@ class TrustHosts extends Middleware
         $patterns = [];
 
         $explicit = trim((string) env('TRUSTED_HOSTS', ''));
-        if ($explicit !== '') {
-            foreach (explode(',', $explicit) as $host) {
-                $clean = trim($host);
-                if ($clean !== '') {
-                    $patterns[] = '^(.+\.)?' . preg_quote($clean, '/') . '$';
-                }
+        if ($explicit === '') {
+            return [];
+        }
+
+        foreach (explode(',', $explicit) as $host) {
+            $clean = trim($host);
+            if ($clean !== '') {
+                $patterns[] = '^(.+\.)?' . preg_quote($clean, '/') . '$';
             }
         }
 
@@ -31,15 +35,11 @@ class TrustHosts extends Middleware
             $patterns[] = $this->allSubdomainsOfApplicationUrl();
         }
 
-        return $patterns;
+        return array_values(array_unique($patterns));
     }
 
-    /**
-     * Only enforce host-header filtering when at least one non-localhost host is configured,
-     * preventing accidental lockout if APP_URL is still default localhost.
-     */
     protected function shouldSpecifyTrustedHosts()
     {
-        return !empty(array_filter($this->hosts()));
+        return trim((string) env('TRUSTED_HOSTS', '')) !== '';
     }
 }
