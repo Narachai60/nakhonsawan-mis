@@ -43,6 +43,13 @@
  }
  function renderPatient(data){
   patient=data;
+  if(data&&data.vital_status==='redacted'){
+   text('visitDemographics',`เพศ ${data.sex||'ไม่ระบุ'} · กลุ่มอายุ ${data.age_group||'ไม่ระบุ'}`);
+   ['visitWeight','visitHeight','visitBMI','visitBMILevel','visitBP','visitPulse','visitTemperature','visitRespiratoryRate'].forEach(id=>text(id,'สงวนตาม PDPA'));
+   text('visitBMINote',data.bmi_note||'สงวนข้อมูลสัญญาณชีพรายบุคคลตามนโยบาย PDPA');
+   text('visitClinicalStatus','สงวนข้อมูลสัญญาณชีพรายบุคคลตามนโยบาย PDPA');
+   return;
+  }
   text('visitDemographics',data?`เพศ ${data.sex||'ไม่ระบุ'} · อายุ ${data.age_years==null?'ไม่ทราบ':data.age_years+' ปี'}`:'กำลังโหลดเพศและอายุ…');
   const v=data?.vitals||{};
   const value=(n,unit)=>n==null?'ไม่มีข้อมูล':Number(n).toLocaleString('th-TH',{maximumFractionDigits:2})+' '+unit;
