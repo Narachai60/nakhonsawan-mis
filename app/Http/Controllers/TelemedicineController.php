@@ -103,7 +103,6 @@ class TelemedicineController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดข้อมูล Telemedicine',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

@@ -141,7 +141,6 @@ class OutlabController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดรายงานยอดการสั่ง Lab นอก',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

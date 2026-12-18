@@ -120,7 +120,6 @@ class OpdController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดข้อมูล OPD',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

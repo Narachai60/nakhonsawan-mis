@@ -196,7 +196,6 @@ class ReferController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดข้อมูล Refer',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

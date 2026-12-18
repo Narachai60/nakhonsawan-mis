@@ -110,7 +110,6 @@ class IpdDiseaseRankController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดรายงานอันดับโรค IPD',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

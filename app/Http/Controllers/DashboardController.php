@@ -548,7 +548,7 @@ class DashboardController extends Controller
                         report($e);
 
                         $backAvailable = false;
-                        $backMessage = 'ไม่สามารถโหลดข้อมูล Refer Back ได้: ' . $e->getMessage();
+                        $backMessage = 'ไม่สามารถโหลดข้อมูล Refer Back ได้ในขณะนี้';
                     }
 
                     return [
@@ -609,7 +609,7 @@ class DashboardController extends Controller
 
             return array_merge($default, [
                 'available' => false,
-                'message' => 'ไม่สามารถโหลดข้อมูลรีเฟอร์จาก mysql2 ได้: ' . $e->getMessage(),
+                'message' => 'ไม่สามารถโหลดข้อมูลรีเฟอร์ได้ในขณะนี้',
             ]);
         }
     }

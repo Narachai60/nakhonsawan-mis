@@ -92,7 +92,6 @@ class AnnualLabOrderController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดรายงานการสั่ง Lab รายปี',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

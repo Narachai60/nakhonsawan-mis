@@ -103,7 +103,7 @@ class HealthMapController extends Controller
                     (string) $request->query('disease_keyword', '')
                 ),
 
-                'icd10_regex' => trim(
+                'icd10_regex' => $this->safeIcd10Regex(
                     (string) $request->query('icd10_regex', '')
                 ),
 
@@ -186,9 +186,24 @@ class HealthMapController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดแผนที่โรคตามพื้นที่',
-                'error' => $e->getMessage(),
             ], 500);
         }
+    }
+
+    private function safeIcd10Regex(string $raw): string
+    {
+        $pattern = trim($raw);
+        if ($pattern === '') {
+            return '';
+        }
+        if (strlen($pattern) > 80 || !preg_match('/^[\^A-Za-z0-9\[\]\-\|\(\)\.\$]+$/', $pattern)) {
+            return '';
+        }
+        if (@preg_match('/' . str_replace('/', '\/', $pattern) . '/', '') === false) {
+            return '';
+        }
+
+        return $pattern;
     }
 
     private function fiscalYearStart(Carbon $date): Carbon

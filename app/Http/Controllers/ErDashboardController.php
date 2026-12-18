@@ -101,8 +101,7 @@ class ErDashboardController extends Controller
 
             return response()->json([
                 'ok' => false,
-                'message' => 'เกิดข้อผิดพลาดในการโหลดข้อมูล ER: ' . $e->getMessage(),
-                'error' => $e->getMessage(),
+                'message' => 'เกิดข้อผิดพลาดในการโหลดข้อมูล ER',
             ], 500);
         }
     }

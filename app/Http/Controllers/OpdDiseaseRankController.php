@@ -97,7 +97,6 @@ class OpdDiseaseRankController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => 'เกิดข้อผิดพลาดในการโหลดรายงานอันดับโรค OPD',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }
