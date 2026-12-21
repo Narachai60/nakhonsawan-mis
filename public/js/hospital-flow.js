@@ -781,9 +781,9 @@
    $('hfZones').append(showAllBtn);
   }
 
-  // Update visit picker
+  // Update visit picker (only physically present waiting/in_service visits)
   $('hfPicker').replaceChildren(new Option('คลิกคนในผัง หรือเลือกเลขคิว', ''));
-  for (const s of current.states.filter((st) => !st.exit)) {
+  for (const s of current.states.filter((st) => !st.exit && st.status !== 'exiting')) {
    $('hfPicker').add(
     new Option(
      (s.queue_no !== null ? 'คิว ' + s.queue_no : 'ไม่แสดง/ไม่มีเลขคิว') +

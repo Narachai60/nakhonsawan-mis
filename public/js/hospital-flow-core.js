@@ -886,7 +886,10 @@
 
   const filteredVisits = (data.visits || []).filter(includes);
   const states = filteredVisits.map((v) => state(v, at, { config, snapshotAt: snapAt, replay })).filter(Boolean);
-  const active = states.filter((s) => !s.exit);
+  // Only patients physically present in a service point (waiting or in_service) count in room occupancy.
+  // Visits in `status === 'exiting'` have already finished service and are leaving the building (not rendered in-room).
+  const active = states.filter((s) => !s.exit && s.status !== 'exiting');
+  const exitingStates = states.filter((s) => !s.exit && s.status === 'exiting');
   const admittedStates = states.filter((s) => s.exit?.kind === 'admitted');
   const returnedStates = states.filter((s) => s.exit && s.exit.kind !== 'admitted');
 
@@ -981,7 +984,8 @@
    active: active.length,
    waiting_count: active.filter((s) => s.status === 'waiting').length,
    in_service_count: active.filter((s) => s.status === 'in_service').length,
-   returned: returnedStates.length,
+   exiting_count: exitingStates.length,
+   returned: returnedStates.length + exitingStates.length,
    admitted: admittedStates.length,
    estimated: states.filter((s) => s.exit?.confidence === 'estimated').length,
    median_wait: activeWaitStats.median,

@@ -333,6 +333,18 @@ test('finance_done_at with no Rx transitions to exiting (0..179s) then returned_
   assert.equal(grace.status, 'exiting');
   assert.equal(grace.exit, null);
 
+  // Snapshot MUST NOT count exiting visits as occupying Finance (prevents "การเงิน · 1" with 0 waiting / 0 in_service)
+  const snapGrace = core.snapshot(
+    { config, snapshot_at: ts('16:27:00'), visits: [vFin], pcu: [], satellite: [] },
+    ts('16:27:00')
+  );
+  const finZone = snapGrace.zones.find((z) => z.id === 'finance');
+  assert.equal(finZone.count, 0);
+  assert.equal(finZone.waiting, 0);
+  assert.equal(finZone.in_service, 0);
+  assert.equal(snapGrace.active, 0);
+  assert.equal(snapGrace.returned, 1);
+
   const gone = core.state(vFin, ts('16:28:00'), { config, snapshotAt: AT_1639 });
   assert.equal(gone.status, 'returned_home');
   assert.equal(gone.exit.time, ts('16:25:00'));
