@@ -12,9 +12,10 @@ const colours={
 const MAX_CONCURRENT_EXITS=8;
 const BED_ZOOM_THRESHOLD=1.8;
 
-// Fixed clinical floorplan (7 top + 7 bottom = 14 slots) so coordinates NEVER reshuffle between Live & Replay.
+// Fixed 2-bank clinical floorplan (4 columns x 2 banks = 14 rooms) so rooms are large,
+// aspect ratio fills desktop viewports cleanly, and ALL 14 room labels stay 100% visible.
 const CLINICAL_FLOORPLAN={
-    // Top wing (side = -1, left -> right main OPD flow -> exit portal on right)
+    // Bank 0 — Main OPD Flow & ER (cols = 4: top 0..3, bottom 4..7)
     registration:0, '006':0,
     screening:1,    '031':1,
     doctor:2,       '009':2,
@@ -22,8 +23,8 @@ const CLINICAL_FLOORPLAN={
     xray:4,         '017':4,
     finance:5,      '007':5,
     pharmacy:6,     '010':6,
-    // Bottom wing (side = +1, ER, One-Stop clinics & IPD wards)
     er:7,           '030':7,
+    // Bank 1 — One-Stop Clinics & IPD Wards (cols = 4: top 8..11, bottom 12..13)
     dental:8,       '011':8,
     thai_med:9,     '005':9,
     rehab:10,       '016':10,
@@ -64,6 +65,7 @@ const shortRoomNames={
     'ห้องชันสูตร':'ห้องแล็บ',
     'ห้องปฏิบัติการ':'ห้องแล็บ',
     'ห้องแล็บ':'ห้องแล็บ',
+    'ห้องรังสี (X-Ray)':'X-Ray',
     'ห้องรังสีวิทยา':'X-Ray',
     'ห้องเอกซเรย์':'X-Ray',
     'รังสีวิทยา':'X-Ray',
@@ -83,6 +85,7 @@ const shortRoomNames={
     'คลินิกแพทย์แผนไทย':'แผนไทย',
     'กายภาพบำบัดและฟื้นฟู':'กายภาพ',
     'กายภาพบำบัด':'กายภาพ',
+    'ส่งเสริมฯ / ANC':'ANC/ส่งเสริมฯ',
     'ส่งเสริมสุขภาพและฝากครรภ์':'ANC/ส่งเสริมฯ',
     'คลินิกฝากครรภ์และส่งเสริมฯ':'ANC/ส่งเสริมฯ',
     'คลินิกฝากครรภ์':'ฝากครรภ์',
@@ -154,7 +157,7 @@ export class VisitHospitalMap extends HospitalMap {
         this.floorMeshes=[];this.roomLookup=new Map();this.zoneLookup=new Map();
         this.roomCatalog=new Map();this.roomSlots=new Map();this.bedCapacities=new Map();
         this.htmlSigns=[];this.roomMarkers=new Map();this.exitMarkers=[];
-        this.flowMaterials=[];this.bedBlanketMeshes=[];
+        this.flowMaterials=[];this.bedBlanketMeshes=[];this.latestFlows=[];
         this.hasInitialized=false;this.replaySpeed=1;this.returnedCount=0;
         this.labelMeasure=document.createElement('canvas').getContext('2d');
         this.overlay=document.createElement('div');this.overlay.className='mf-room-signs';host.append(this.overlay);
@@ -245,16 +248,14 @@ export class VisitHospitalMap extends HospitalMap {
             const countStr=Number(room.count||0).toLocaleString('th-TH');
             mainText=this.options.zoneMode!==false?`${markerName} · ${countStr}`:markerName;
             const minStr=formatMin(room.medianWaitMin);
+            const wNum=Number(room.waiting??0);
+            const sNum=Number(room.inService??0);
+            const cNum=Number(room.completedToday??0);
             const parts=[];
-            if(room.waiting!=null||room.inService!=null) {
-                parts.push(`รอ ${Number(room.waiting??0).toLocaleString('th-TH')}`);
-                parts.push(`บริการ ${Number(room.inService??0).toLocaleString('th-TH')}`);
-                if(room.completedToday!=null)parts.push(`เสร็จ ${Number(room.completedToday).toLocaleString('th-TH')}`);
-                else if(minStr!=null)parts.push(`~${minStr} น.`);
-            } else {
-                if(room.completedToday!=null)parts.push(`เสร็จ ${Number(room.completedToday).toLocaleString('th-TH')}`);
-                if(minStr!=null)parts.push(`รอมัธยฐาน ${minStr} น.`);
-            }
+            if(wNum>0)parts.push(`รอ ${wNum.toLocaleString('th-TH')}`);
+            if(sNum>0)parts.push(`บริการ ${sNum.toLocaleString('th-TH')}`);
+            if(cNum>0)parts.push(`เสร็จ ${cNum.toLocaleString('th-TH')}`);
+            else if(minStr!=null&&wNum>0)parts.push(`~${minStr} น.`);
             subText=parts.join(' · ');
             const titleParts=[`${fullName} (${countStr} ราย)`];
             if(room.waiting!=null)titleParts.push(`รอ ${room.waiting}`);
@@ -269,33 +270,30 @@ export class VisitHospitalMap extends HospitalMap {
     applyRoomMarkerContent(sign, room) {
         const {mainText,subText,title}=this.buildRoomMarkerContent(room);
         const el=sign.element;
+        const isActive=room.isAdmit?Number(room.occupied??room.count??0)>0:Number(room.count||0)>0;
         el.title=title;
         el.setAttribute('aria-label',title+' · คลิกเพื่อดูรายละเอียดและซูมเข้า');
         el.style.setProperty('--room-accent',room.accent);
-        el.style.borderColor=room.accent;
-        el.style.borderLeftWidth='4px';
+        el.style.borderColor=isActive?room.accent:'#c7dad6';
+        el.style.borderLeftColor=room.accent;
+        el.classList.toggle('is-active-room',isActive);
+        el.classList.toggle('is-idle-room',!isActive);
         if(!sign.mainEl) {
             sign.mainEl=document.createElement('span');
             sign.mainEl.className='mf-marker-main';
-            sign.mainEl.style.display='block';
             sign.subEl=document.createElement('span');
             sign.subEl.className='mf-marker-sub';
-            sign.subEl.style.cssText='display:block;font-size:10px;font-weight:500;line-height:1.25;opacity:.86';
             el.replaceChildren(sign.mainEl,sign.subEl);
         }
         sign.mainEl.textContent=mainText;
         sign.subEl.textContent=subText;
         sign.subEl.hidden=!subText;
-        el.style.height=subText?'auto':'30px';
-        const w1=this.measureTextWidth(mainText,'700 12px Tahoma, sans-serif');
-        const w2=subText?this.measureTextWidth(subText,'500 10px Tahoma, sans-serif'):0;
-        sign.width=Math.min(220,Math.max(54,Math.max(w1,w2)+20));
-        sign.height=subText?42:30;
-        el.style.width=sign.width+'px';
+        el.style.width='';
+        el.style.height='';
     }
 
     sign(room) {
-        const sign=this.marker(room.code,'',room.name,new THREE.Vector3(room.x,1.35,room.z+room.side*room.depth/2),room.accent,room.side<0?'below':'above',1,room.zone);
+        const sign=this.marker(room.code,'',room.name,new THREE.Vector3(room.x,1.35,room.z+room.side*(room.depth/2+.35)),room.accent,room.side<0?'above':'below',1,room.zone);
         this.applyRoomMarkerContent(sign,room);
         this.roomMarkers.set(room.code,sign);
         return sign;
@@ -310,8 +308,6 @@ export class VisitHospitalMap extends HospitalMap {
         element.setAttribute('aria-label',title+' · ซูมเข้า');
         element.style.setProperty('--room-accent',accent);
         element.style.borderColor=accent;
-        const width=Math.min(220,Math.max(48,this.measureTextWidth(text,'700 12px Tahoma, sans-serif')+20));
-        element.style.width=width+'px';
         element.addEventListener('click',()=>{
             this.focus(code);
             if(code!=='046') {
@@ -320,22 +316,20 @@ export class VisitHospitalMap extends HospitalMap {
             }
         });
         this.overlay.append(element);
-        const sign={element,position,width,height:30,placement,priority,code,zoneKey};
+        const sign={element,position,width:0,height:30,placement,priority,code,zoneKey};
         this.htmlSigns.push(sign);
         return sign;
     }
 
     updateExitMarkers() {
         const n=Number(this.returnedCount||0);
-        const text=n>0?`ออก → · ${n.toLocaleString('th-TH')}`:'ออก →';
+        const text=n>0?`ออก → ${n.toLocaleString('th-TH')}`:'ออก →';
         const title=n>0?`ทางออก · กลับบ้านแล้ววันนี้ ${n.toLocaleString('th-TH')} ราย`:'ทางออก · กลับบ้าน';
-        const width=Math.min(220,Math.max(64,this.measureTextWidth(text,'700 12px Tahoma, sans-serif')+20));
         for(const sign of this.exitMarkers) {
             sign.element.textContent=text;
             sign.element.title=title;
             sign.element.setAttribute('aria-label',title+' · ซูมเข้า');
-            sign.width=width;
-            sign.element.style.width=width+'px';
+            sign.element.style.width='';
         }
     }
 
@@ -448,11 +442,16 @@ export class VisitHospitalMap extends HospitalMap {
     }
 
     updateFlows(flows=[]) {
+        this.latestFlows=Array.isArray(flows)?flows:[];
         this.clearFlows();
-        if(!Array.isArray(flows)||!flows.length||!this.rooms?.length)return;
+        // Keep the overview hallway clean and uncluttered; illuminate directional flows when a room is focused!
+        if(!this.focusCode||this.focusCode==='046')return;
+        if(!this.latestFlows.length||!this.rooms?.length)return;
+        const focusedRoom=this.findRoom(this.focusCode);
+        if(!focusedRoom)return;
         const valid=[];
         let maxCount=1;
-        for(const f of flows){
+        for(const f of this.latestFlows){
             const count=Number(f?.count||0);
             if(count<=0)continue;
             const fromRoom=this.findRoom(f.from);
@@ -460,16 +459,20 @@ export class VisitHospitalMap extends HospitalMap {
             const toExit=isExitCode(f.to);
             const toRoom=toExit?null:this.findRoom(f.to);
             if(!toExit&&(!toRoom||toRoom.code===fromRoom.code))continue;
+            const isOut=fromRoom.code===focusedRoom.code;
+            const isIn=!toExit&&toRoom.code===focusedRoom.code;
+            if(!isOut&&!isIn)continue;
             if(count>maxCount)maxCount=count;
-            valid.push({fromRoom,toRoom,toExit,count});
+            valid.push({fromRoom,toRoom,toExit,count,isOut});
         }
         if(!valid.length)return;
-        valid.forEach((entry,idx)=>{
-            const {fromRoom,toRoom,toExit,count}=entry;
+        valid.sort((a,b)=>b.count-a.count);
+        valid.slice(0,6).forEach((entry,idx)=>{
+            const {fromRoom,toRoom,toExit,count,isOut}=entry;
             const ratio=THREE.MathUtils.clamp(count/maxCount,0,1);
-            const width=.16+.34*ratio;
-            const opacity=.26+.48*ratio;
-            const color=toExit?'#10b981':(toRoom&&['high','critical'].includes(toRoom.densityLevel)?'#d97706':'#0e9aa7');
+            const width=.18+.28*ratio;
+            const opacity=.45+.38*ratio;
+            const color=toExit?'#10b981':(isOut?'#0e9aa7':'#3b82f6');
             const mat=new THREE.MeshBasicMaterial({color,transparent:true,opacity,depthWrite:false,side:THREE.DoubleSide});
             this.flowMaterials.push(mat);
             const targetX=toExit?this.buildingWidth/2-.8:toRoom.x;
@@ -491,7 +494,6 @@ export class VisitHospitalMap extends HospitalMap {
             if(!toExit){
                 pts.push(new THREE.Vector3(toRoom.x,y,toRoom.wingZ+toRoom.side*(this.corridorHalf*.62)));
             }
-            // Render ribbon segments and directional chevrons
             for(let i=0;i<pts.length-1;i++){
                 const a=pts[i],b=pts[i+1];
                 const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
@@ -502,7 +504,6 @@ export class VisitHospitalMap extends HospitalMap {
                 seg.scale.set(width,1,len);
                 seg.renderOrder=4;
                 this.flowGroup.add(seg);
-                // Place directional chevrons along corridor segments (and longer spurs)
                 if(len>=2.4){
                     const arrows=Math.max(1,Math.min(4,Math.floor(len/7)));
                     for(let k=1;k<=arrows;k++){
@@ -510,7 +511,7 @@ export class VisitHospitalMap extends HospitalMap {
                         const arrow=new THREE.Mesh(this.flowArrowGeometry,mat);
                         arrow.position.set(a.x+dx*t,y+.006,a.z+dz*t);
                         arrow.rotation.y=Math.atan2(dx,dz);
-                        const s=.65+.55*ratio;
+                        const s=.65+.5*ratio;
                         arrow.scale.set(s,1,s);
                         arrow.renderOrder=5;
                         this.flowGroup.add(arrow);
@@ -584,7 +585,7 @@ export class VisitHospitalMap extends HospitalMap {
 
     assignRoomSlots(items) {
         const useClinical=Boolean(this.options.zoneMode)||items.some(r=>CLINICAL_FLOORPLAN[r.zone]!=null||CLINICAL_FLOORPLAN[r.code]!=null);
-        const cols=useClinical?7:Math.max(2,Math.min(7,Math.ceil(Math.min(items.length,14)/2)));
+        const cols=useClinical?4:Math.max(2,Math.min(5,Math.ceil(Math.min(items.length,10)/2)));
         const slots=new Map();
         const used=new Set();
         const overflow=[];
@@ -868,7 +869,7 @@ export class VisitHospitalMap extends HospitalMap {
         this.corridorHalf=Math.max(4,outsideRows?outsideRows*2.8+2.4:4);
         const maxOverflow=Math.max(0,...items.filter(r=>!r.isAdmit).map(r=>Number(r.count)-(this.options.zoneMode!==false?Math.min(50,Math.max(1,Number(r.capacity)||50)):50)));
         this.roomDepth=Math.max(12.4,Math.ceil(maxOverflow/3)*.78+2.3,bedRows*2.8+3);
-        const wingStep=this.roomDepth*2+this.corridorHalf*2+1;
+        const wingStep=this.roomDepth*2+this.corridorHalf*2+6.2;
         const depthFor=item=>item.kind==='ward'?Math.max(12.4,Math.ceil(item.bed_inventory.filter(b=>!b.outside).length/8)*2.8+3):item.isAdmit?this.roomDepth:Math.max(12.4,Math.ceil(Math.max(0,Number(item.count)-(Number(item.capacity)||50))/3)*.78+2.3);
         const extents=items.map(item=>{
             const slot=this.roomSlots.get(item.code),bank=Math.floor(slot/(cols*2)),side=slot%(cols*2)<cols?-1:1;
@@ -898,9 +899,12 @@ export class VisitHospitalMap extends HospitalMap {
             for(const offset of [-1.65,1.65])this.boxAt(g,'#289789',this.buildingWidth/2-.4,1.15,cz+offset,.16,2.3,.16);
             this.boxAt(g,'#289789',this.buildingWidth/2-.4,2.3,cz,.18,.22,3.46);
             this.makePlant(this.buildingWidth/2+3,cz+3,g);
-            const exitSign=this.marker('046','ออก →','ทางออก · กลับบ้าน',new THREE.Vector3(this.buildingWidth/2-.4,2.6,cz),'#289789','above',3,'exit');
-            exitSign.isExit=true;
-            this.exitMarkers.push(exitSign);
+            if(b===0){
+                const exitSign=this.marker('046','ออก →','ทางออก · กลับบ้าน',new THREE.Vector3(this.buildingWidth/2+.6,2.2,cz),'#289789','above',3,'exit');
+                exitSign.isExit=true;
+                exitSign.element.classList.add('mf-exit-marker');
+                this.exitMarkers.push(exitSign);
+            }
         }
 
         this.rooms=items.map(item=>{
@@ -1064,15 +1068,17 @@ export class VisitHospitalMap extends HospitalMap {
     fit() {
         if(this.disposed||!this.renderer)return;
         this.followSelected=false;this.viewMode='overview';this.focusCode=null;this.camera.zoom=1;
-        this.target.set(3,0,this.centerZ||0);this.resize();
+        this.target.set(2.5,0,this.centerZ||0);
+        this.updateFlows(this.latestFlows);
+        this.resize();
     }
 
     resize() {
         if(this.disposed||!this.renderer)return;
         if(this.viewMode==='overview'){
             const w=Math.max(1,this.host.clientWidth),h=Math.max(1,this.host.clientHeight),aspect=w/h;
-            const vertical=(this.depth||15)*this.offset.y/this.offset.length()+4;
-            this.span=Math.max(vertical/(2*Math.max(.35,1-100/h)),((this.width||36)+4)/(2*aspect*Math.max(.35,1-70/w)));
+            const vertical=(this.depth||15)*this.offset.y/this.offset.length()+8;
+            this.span=Math.max(vertical/(2*Math.max(.35,1-130/h)),((this.width||36)+6)/(2*aspect*Math.max(.35,1-90/w)));
         } else if(this.viewMode==='room'){
             const room=this.rooms?.find(r=>r.code===this.focusCode);
             const aspect=Math.max(.4,this.host.clientWidth/Math.max(1,this.host.clientHeight));
@@ -1096,6 +1102,7 @@ export class VisitHospitalMap extends HospitalMap {
         }
         const room=this.findRoom(codeOrZone);if(!room)return;
         this.viewMode='room';this.focusCode=room.code;
+        this.updateFlows(this.latestFlows);
         this.target.set(room.x,.5,room.z-room.side*(room.kind==='ward'?(this.corridorHalf-1)/2:1.2));
         this.resize();this.draw();this.options.onFocus?.(room.code);
     }
@@ -1140,13 +1147,22 @@ export class VisitHospitalMap extends HospitalMap {
         for(const sign of orderedSigns){
             if(sign.bed&&this.camera.zoom<BED_ZOOM_THRESHOLD){sign.element.hidden=true;continue;}
             const p=sign.position.clone().project(this.camera),x=(p.x+1)*w/2,y=(1-p.y)*h/2;
-            const half=sign.width/2+3;
-            const boxH=sign.height||32;
-            const top=sign.placement==='below'?y+4:y-boxH-2;
-            const rect={left:x-half,right:x+half,top,bottom:top+boxH};
-            const hidden=p.z<-1||p.z>1||rect.left<0||rect.right>w||rect.top<0||rect.bottom>h||occupied.some(r=>rect.left<r.right&&rect.right>r.left&&rect.top<r.bottom&&rect.bottom>r.top);
-            sign.element.hidden=hidden;
-            if(!hidden){occupied.push(rect);sign.element.style.transform=`translate(${x}px,${top}px) translate(-50%,0)`;}
+            const offScreen=p.z<-1||p.z>1||x<-40||x>w+40||y<-30||y>h+30;
+            if(offScreen){sign.element.hidden=true;continue;}
+            sign.element.hidden=false;
+            const elW=sign.element.offsetWidth||sign.width||84;
+            const elH=sign.element.offsetHeight||sign.height||30;
+            const top=sign.placement==='below'?y+3:y-elH-3;
+            const clampedX=Math.max(elW/2+4,Math.min(w-elW/2-4,x));
+            const clampedTop=Math.max(4,Math.min(h-elH-4,top));
+            const rect={left:clampedX-elW/2-2,right:clampedX+elW/2+2,top:clampedTop-1,bottom:clampedTop+elH+1};
+            // NEVER hide primary room labels or the exit portal; only suppress overlapping bed numbers
+            if(sign.bed&&occupied.some(r=>rect.left<r.right&&rect.right>r.left&&rect.top<r.bottom&&rect.bottom>r.top)){
+                sign.element.hidden=true;
+                continue;
+            }
+            occupied.push(rect);
+            sign.element.style.transform=`translate(${clampedX}px,${clampedTop}px) translate(-50%,0)`;
         }
         if(this.lastSelection!==this.focusCode){
             this.lastSelection=this.focusCode;
