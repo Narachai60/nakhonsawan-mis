@@ -333,19 +333,23 @@
    : xrays.map((x) => x.report_at).filter((t) => known(t, at)).at(-1) ??
      spans.filter((s) => s.zone === 'xray' && !s.in_progress && known(s.effective_end_at, at)).at(-1)
       ?.effective_end_at ?? null;
+  const otherClinicDoneAt = known(comp.other_clinic_done_at, at) ? comp.other_clinic_done_at : null;
 
   const erInfo = extractErInfo(v, at, spans, config);
   const homeDeliveryRx = Boolean(v.home_delivery_rx) || isHomeDeliveryCur;
-  const hasRx =
-   Boolean(v.has_rx) ||
+  const hasExplicitPharmacyEvidence =
    rxEntryAt !== null ||
    rxCheckAt !== null ||
    dispensedAt !== null ||
    st.service5 !== null ||
    st.service7 !== null ||
    curZone === 'pharmacy';
+  const hasRx = Boolean(v.has_rx) || hasExplicitPharmacyEvidence;
   const needsPhysicalPharmacy = hasRx && !homeDeliveryRx;
   const needsPendingPhysicalRx = needsPhysicalPharmacy && dispensedAt === null;
+  // For ER & One-Stop clinics (where rx_operator may log in-clinic injections/local anesthetics),
+  // require explicit 010 Pharmacy evidence before routing patient into the Pharmacy room.
+  const needsPharmacyAfterErOrOneStop = !homeDeliveryRx && hasExplicitPharmacyEvidence && dispensedAt === null;
 
   // Clinical activity timestamps up to `at` (strictly excluding back-office 039 and home-delivery 034)
   const activityTimes = [
@@ -370,6 +374,7 @@
    tbDoneAt,
    psychDoneAt,
    xrayDoneAt,
+   otherClinicDoneAt,
    currentTime,
    !hasComp ? st.service1 : null,
    !hasComp ? st.service2 : null,
@@ -437,6 +442,7 @@
    tbDoneAt,
    psychDoneAt,
    xrayDoneAt,
+   otherClinicDoneAt,
   ].filter(Number.isFinite);
 
   let activeSpan = null;
@@ -539,8 +545,8 @@
    }
   }
 
-  // 7. ER finished -> exit after 180s (unless admitted or waiting for physical take-home pharmacy)
-  if (erInfo.isEr && erInfo.finishAt !== null && !needsPendingPhysicalRx) {
+  // 7. ER finished -> exit after 180s (unless admitted or explicitly queued at physical 010 Pharmacy)
+  if (erInfo.isEr && erInfo.finishAt !== null && !needsPharmacyAfterErOrOneStop) {
    if (at - erInfo.finishAt >= 180) {
     return done('เสร็จสิ้นบริการฉุกเฉิน', 'confirmed', erInfo.finishAt, 'home');
    }
@@ -560,13 +566,27 @@
   if (
    oneStopDoneAt !== null &&
    !activeSpan &&
-   !needsPendingPhysicalRx &&
+   !needsPharmacyAfterErOrOneStop &&
    !(curZone === 'finance' && financeDoneAt === null && currentTime !== null && currentTime >= oneStopDoneAt) &&
    doctorDoneAt === null &&
    !erInfo.isEr
   ) {
    if (at - oneStopDoneAt >= 180) {
     return done('เสร็จสิ้นบริการคลินิก', 'confirmed', oneStopDoneAt, 'home');
+   }
+  }
+
+  // 8b. Unmapped specialty/counseling clinic (e.g. 021 Counseling, 037 Health Checkup) completed with no Rx/Doctor/Finance pending
+  if (
+   otherClinicDoneAt !== null &&
+   !activeSpan &&
+   !needsPharmacyAfterErOrOneStop &&
+   doctorDoneAt === null &&
+   !erInfo.isEr &&
+   !(curZone === 'finance' && financeDoneAt === null && currentTime !== null && currentTime >= otherClinicDoneAt)
+  ) {
+   if (at - otherClinicDoneAt >= 180) {
+    return done('เสร็จสิ้นบริการคลินิกเฉพาะทาง', 'confirmed', otherClinicDoneAt, 'home');
    }
   }
 
@@ -600,7 +620,7 @@
   } else if (
    erInfo.isEr &&
    !(
-    needsPendingPhysicalRx &&
+    needsPharmacyAfterErOrOneStop &&
     (erInfo.finishAt !== null ||
      rxEntryAt !== null ||
      rxCheckAt !== null ||
@@ -668,7 +688,10 @@
    waitStart = null;
    basis = 'finance_done';
    customLabel = labels.finance_done;
-  } else if (needsPendingPhysicalRx && (rxEntryAt !== null || rxCheckAt !== null || financeDoneAt !== null || doctorDoneAt !== null || erInfo.finishAt !== null || oneStopDoneAt !== null || curZone === 'pharmacy') && zonesConfig.pharmacy) {
+  } else if (
+   (needsPendingPhysicalRx && (doctorDoneAt !== null || rxEntryAt !== null || rxCheckAt !== null || financeDoneAt !== null || curZone === 'pharmacy')) ||
+   (needsPharmacyAfterErOrOneStop && (erInfo.finishAt !== null || oneStopDoneAt !== null))
+  ) {
    // Waiting for Pharmacy dispense (unless explicitly waiting at Finance before Rx)
    const waitingFinanceFirst =
     curZone === 'finance' &&
@@ -683,7 +706,7 @@
     status = 'waiting';
     waitStart = currentTime ?? doctorDoneAt ?? v.opened;
     basis = 'cur_dep';
-   } else {
+   } else if (zonesConfig.pharmacy) {
     zone = 'pharmacy';
     phase = 'pharmacy_wait';
     status = 'waiting';
@@ -691,13 +714,24 @@
     basis = rxEntryAt !== null ? 'ovst_service_time' : 'completion';
    }
   } else if (doctorDoneAt !== null) {
-   // Doctor finished, no pending Rx -> Finance wait (or exit if finance zone missing)
-   zone = zonesConfig.finance ? 'finance' : 'pharmacy';
-   phase = waitPhaseFor(zone);
-   status = 'waiting';
-   waitStart = currentTime !== null && currentTime >= doctorDoneAt ? currentTime : doctorDoneAt;
-   basis = 'completion';
-  } else if (oneStopDoneAt !== null && !needsPendingPhysicalRx) {
+   // Doctor finished, no pending Rx: only hold in Finance if explicitly sent to 007 Finance,
+   // otherwise allow 5-minute exit window (UC/free visits with no Rx often leave without stopping at cashier).
+   if (curZone === 'finance' && zonesConfig.finance) {
+    zone = 'finance';
+    phase = 'finance_wait';
+    status = 'waiting';
+    waitStart = currentTime !== null && currentTime >= doctorDoneAt ? currentTime : doctorDoneAt;
+    basis = 'cur_dep';
+   } else if (at - doctorDoneAt >= 300) {
+    return done('เสร็จสิ้นหลังพบแพทย์ (ไม่มียา)', 'estimated', doctorDoneAt, 'home');
+   } else {
+    zone = zonesConfig.finance ? 'finance' : 'doctor';
+    phase = 'finance_done';
+    status = 'exiting';
+    waitStart = null;
+    basis = 'completion';
+   }
+  } else if (oneStopDoneAt !== null && !needsPharmacyAfterErOrOneStop) {
    // Within 180s grace after One-Stop clinic completion
    const doneZone = Object.entries(oneStopDoneMap).find(([, t]) => t === oneStopDoneAt)?.[0] || mainZone || 'screening';
    zone = zonesConfig[doneZone] ? doneZone : 'screening';
@@ -705,6 +739,9 @@
    status = 'exiting';
    waitStart = null;
    basis = 'completion';
+  } else if (otherClinicDoneAt !== null && !needsPharmacyAfterErOrOneStop) {
+   // Unmapped specialty/counseling clinic (e.g. 021/037/050) finished -> never inflate screening/doctor
+   return done('เสร็จสิ้นบริการคลินิกเฉพาะทาง', 'confirmed', otherClinicDoneAt, 'home');
   } else if (screenDoneAt !== null) {
    // Screening completed -> transition directly to Doctor wait (or One-Stop clinic wait / X-ray wait)
    if (ONESTOP_ZONES.has(curZone) && zonesConfig[curZone]) {
@@ -758,9 +795,11 @@
    basis = 'ovst';
   }
 
-  // Causal opd_dep_queue check (only if strictly newer than milestone & not already in activeSpan)
+  // Causal opd_dep_queue check (only if strictly newer than ALL milestones, not already finished/cancelled, & not in activeSpan)
   if (!activeSpan && queues.length) {
    const latestQ = queues.at(-1);
+   const qStatus = String(latestQ.status || '').toUpperCase();
+   const qIsClosed = ['F', 'C', 'D', 'X'].includes(qStatus) || known(latestQ.finished_at, at);
    const qZone = zoneFor(latestQ.department_code, config);
    const qAt = Math.max(latestQ.queued_at, known(latestQ.accepted_at, at) ? latestQ.accepted_at : 0);
    const milestoneAt = Math.max(
@@ -769,17 +808,23 @@
     screenDoneAt ?? 0,
     doctorDoneAt ?? 0,
     rxEntryAt ?? 0,
+    rxCheckAt ?? 0,
+    dispensedAt ?? 0,
     financeDoneAt ?? 0,
-    oneStopDoneAt ?? 0
+    rcptAt ?? 0,
+    erInfo.finishAt ?? 0,
+    xrayDoneAt ?? 0,
+    oneStopDoneAt ?? 0,
+    otherClinicDoneAt ?? 0
    );
-   if (qZone && zonesConfig[qZone] && !known(latestQ.finished_at, at) && qAt > milestoneAt) {
+   if (!qIsClosed && qZone && zonesConfig[qZone] && qAt > milestoneAt) {
     zone = qZone;
     basis = 'opd_dep_queue';
     if (known(latestQ.accepted_at, at)) {
      phase = servicePhaseFor(qZone);
      status = 'in_service';
      waitStart = null;
-    } else if (latestQ.status !== 'F') {
+    } else {
      phase = waitPhaseFor(qZone);
      status = 'waiting';
      waitStart = latestQ.queued_at;

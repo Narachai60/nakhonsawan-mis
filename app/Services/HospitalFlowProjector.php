@@ -184,6 +184,7 @@ class HospitalFlowProjector
         ), static fn ($s) => $s !== '')));
         $backofficeDeps = array_map(fn ($d) => $this->code($d), $config['backoffice_departments'] ?? ['039']);
         $homeDeliveryDeps = array_map(fn ($d) => $this->code($d), $config['home_delivery_rx_departments'] ?? ['034']);
+        $telemedDeps = array_map(fn ($d) => $this->code($d), $config['telemed_departments'] ?? ['042', '051']);
 
         $names = [];
         foreach ($tables['kskdepartment'] ?? [] as $r) {
@@ -200,6 +201,7 @@ class HospitalFlowProjector
         $satelliteLegacyCount = 0;
         $admittedTodayCount = 0;
         $homeDeliveryRxCount = 0;
+        $telemedCount = 0;
         $unknown = 0;
         $seen = [];
 
@@ -245,6 +247,12 @@ class HospitalFlowProjector
                 continue;
             }
 
+            // Exclude remote Telemedicine visits (042/051) from physical hospital waiting rooms.
+            if ($main !== '' && in_array($main, $telemedDeps, true)) {
+                $telemedCount++;
+                continue;
+            }
+
             if ((string) ($row['pt_subtype'] ?? '') !== '0') {
                 continue;
             }
@@ -256,7 +264,17 @@ class HospitalFlowProjector
 
             $backofficeTouched = in_array($curDep, $backofficeDeps, true);
             $homeDeliveryRx = in_array($curDep, $homeDeliveryDeps, true) || in_array($main, $homeDeliveryDeps, true);
-            $hasRx = !empty($groups['rx_operator'][$vn]);
+            $rxOpRows = $groups['rx_operator'][$vn] ?? [];
+            $hasRx = false;
+            foreach ($rxOpRows as $rxr) {
+                $rDep = $this->code($rxr['rx_depcode'] ?? '');
+                $pDep = $this->code($rxr['pay_depcode'] ?? '');
+                if (($rDep !== '' && in_array($rDep, $homeDeliveryDeps, true)) || ($pDep !== '' && in_array($pDep, $homeDeliveryDeps, true))) {
+                    $homeDeliveryRx = true;
+                    continue;
+                }
+                $hasRx = true;
+            }
 
             // 1. Real Maewong service_time slots (no dead service4/11/12/16, no cross-slot monotonic nulling).
             $service = $groups['service_time'][$vn] ?? [];
@@ -329,6 +347,7 @@ class HospitalFlowProjector
                 'tb_done_at' => null,
                 'psych_done_at' => null,
                 'xray_done_at' => null,
+                'other_clinic_done_at' => null,
             ];
 
             $serviceSpans = [];
@@ -478,17 +497,22 @@ class HospitalFlowProjector
                     if ($completion['finance_done_at'] === null || $effectiveEnd > $completion['finance_done_at']) {
                         $completion['finance_done_at'] = $effectiveEnd;
                     }
-                } elseif ($zone === 'registration' || $tc === 'OPD-NEW-VISIT') {
+                } elseif ($zone === 'registration' || ($depCode === '' && $tc === 'OPD-NEW-VISIT')) {
                     if ($completion['reg_done_at'] === null || $effectiveEnd > $completion['reg_done_at']) {
                         $completion['reg_done_at'] = $effectiveEnd;
                     }
-                } elseif ($zone === 'screening' || $tc === 'OPD-SCREEN') {
+                } elseif ($zone === 'screening' || ($depCode === '' && $tc === 'OPD-SCREEN')) {
                     if ($completion['screen_done_at'] === null || $effectiveEnd > $completion['screen_done_at']) {
                         $completion['screen_done_at'] = $effectiveEnd;
                     }
-                } elseif ($zone === 'doctor' || $tc === 'OPD-DOCTOR') {
+                } elseif ($zone === 'doctor' || ($depCode === '' && $tc === 'OPD-DOCTOR')) {
                     if ($completion['doctor_done_at'] === null || $effectiveEnd > $completion['doctor_done_at']) {
                         $completion['doctor_done_at'] = $effectiveEnd;
+                    }
+                } elseif ($depCode !== '' && $zone === null) {
+                    // Unmapped clinics (e.g. 021 Counseling, 037 Health Checkup, 050) must NEVER leak into screening/doctor_wait!
+                    if ($completion['other_clinic_done_at'] === null || $effectiveEnd > $completion['other_clinic_done_at']) {
+                        $completion['other_clinic_done_at'] = $effectiveEnd;
                     }
                 }
             }
@@ -522,6 +546,10 @@ class HospitalFlowProjector
                 $doctorTxAt = $this->time($r['doctor_tx_time'] ?? null);
                 $finishAt = $this->time($r['finish_time'] ?? null);
                 $leaveAt = $this->time($r['leave_datetime'] ?? null);
+                $dispositionAt = $this->time($r['disposition_decision_datetime'] ?? null);
+                $updateAt = $this->time($r['update_datetime'] ?? null);
+                $leaveStatusId = trim((string) ($r['er_leave_status_id'] ?? ''));
+                $hasLeaveStatus = ($leaveStatusId !== '' && $leaveStatusId !== '0');
                 $observe = in_array(strtoupper(trim((string) ($r['observe'] ?? ''))), ['Y', '1', 'TRUE'], true);
 
                 if ($enterAt !== null && $enterAt < $opened - self::CLOCK_SKEW_SECONDS) {
@@ -535,10 +563,21 @@ class HospitalFlowProjector
                 if ($leaveAt !== null && $leaveAt < ($enterAt ?? $opened)) {
                     $leaveAt = null;
                 }
+                if ($dispositionAt !== null && $dispositionAt < ($enterAt ?? $opened)) {
+                    $dispositionAt = null;
+                }
 
-                $doneCandidate = $finishAt ?? $leaveAt;
+                $doneCandidate = $finishAt ?? $leaveAt ?? $dispositionAt;
                 if ($finishAt !== null && $leaveAt !== null) {
                     $doneCandidate = max($finishAt, $leaveAt);
+                }
+                // If nurse already recorded an ER disposition/leave status (e.g. Discharged/Admit/Refer) without finish_time,
+                // use update_datetime or doctor_tx_time so discharged ER patients never linger for 3 hours!
+                if ($doneCandidate === null && $hasLeaveStatus) {
+                    $fallbackDone = ($updateAt !== null && $updateAt >= ($enterAt ?? $opened))
+                        ? $updateAt
+                        : (($doctorTxAt !== null && $doctorTxAt >= ($enterAt ?? $opened)) ? $doctorTxAt : null);
+                    $doneCandidate = $fallbackDone;
                 }
 
                 if ($enterAt !== null || $doneCandidate !== null) {
@@ -847,6 +886,7 @@ class HospitalFlowProjector
                 'satellite_rphst' => $satelliteRphstCount,
                 'admitted_today' => $admittedTodayCount,
                 'home_delivery_rx' => $homeDeliveryRxCount,
+                'telemed' => $telemedCount,
             ],
             'invalid_visit_count' => $unknown,
             'departments' => $names,

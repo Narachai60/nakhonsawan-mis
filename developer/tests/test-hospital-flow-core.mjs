@@ -516,4 +516,56 @@ test('journey() builds dynamic clinical steps matching patient actual path', () 
   assert.equal(j.steps.find((s) => s.zone === 'doctor').complete, false);
 });
 
+// 12. Forensic 100% accuracy guards
+test('Forensic 100% accuracy: closed opd_dep_queue F/C ignored, 021 unmapped clinic never leaks to doctor, post-doctor no-Rx exits after 5m, ER in-clinic rx_operator does not push to pharmacy', () => {
+  // 1. opd_dep_queue with tx_status='F' (finished) and null finished_at MUST NOT yank patient back into ER
+  const vClosedQ = makeVisit({
+    id: 'v-closed-q',
+    opened: ts('15:00:00'),
+    main_dep: '031',
+    cur_dep: '031',
+    completion: { ...emptyCompletion(), screen_done_at: ts('15:10:00') },
+    queues: [{ department_code: '030', queued_at: ts('15:15:00'), accepted_at: null, finished_at: null, status: 'F' }],
+  });
+  const sq = core.state(vClosedQ, ts('15:20:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(sq.zone, 'doctor', 'Closed opd_dep_queue (status F) must NOT overwrite zone to ER');
+
+  // 2. Unmapped clinic 021 (other_clinic_done_at) MUST NOT leak into doctor_wait or screening
+  const v021 = makeVisit({
+    id: 'v-021-counseling',
+    opened: ts('15:00:00'),
+    main_dep: '021',
+    cur_dep: '021',
+    completion: { ...emptyCompletion(), other_clinic_done_at: ts('15:20:00') },
+  });
+  const s021 = core.state(v021, ts('15:25:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(s021.status, 'returned_home', 'Completed 021 counseling clinic exits cleanly');
+
+  // 3. Post-doctor with NO Rx and cur_dep != 007 MUST NOT sit in Finance for 20m (exits after 5m)
+  const vDocNoRx = makeVisit({
+    id: 'v-doc-norx',
+    opened: ts('15:00:00'),
+    main_dep: '031',
+    cur_dep: '009',
+    has_rx: false,
+    completion: { ...emptyCompletion(), doctor_done_at: ts('15:30:00') },
+  });
+  const sDocNoRx = core.state(vDocNoRx, ts('15:36:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(sDocNoRx.status, 'returned_home', 'Doctor done with no Rx and not sent to 007 exits after 5m');
+
+  // 4. ER finished with bare rx_operator (in-clinic injection, no 010 pharmacy entry/cur_dep) MUST NOT pile up in Pharmacy
+  const vErInj = makeVisit({
+    id: 'v-er-inj',
+    opened: ts('15:00:00'),
+    main_dep: '030',
+    cur_dep: '030',
+    er: true,
+    er_finish_at: ts('15:40:00'),
+    has_rx: true,
+    completion: { ...emptyCompletion(), er_done_at: ts('15:40:00') },
+  });
+  const sErInj = core.state(vErInj, ts('15:45:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(sErInj.status, 'returned_home', 'ER finished with only in-clinic rx_operator does not falsely wait in Pharmacy');
+});
+
 console.log(`PASS: All ${passed} HospitalFlowCore regression test suites passed.`);

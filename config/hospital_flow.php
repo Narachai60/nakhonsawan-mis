@@ -15,6 +15,7 @@ return [
     'satellite_spclty' => ['31', '031'],
     'backoffice_departments' => ['039'],
     'home_delivery_rx_departments' => ['034'],
+    'telemed_departments' => ['042', '051'],
 
     // 14 truthful Maewong Hospital clinical zones mapped to the real 5-building campus layout (campus-tour).
     // Buildings: 'admin' (ตึกอำนวยการ), 'thai' (ตึกแผนไทย), 'rehab' (ตึกกายภาพ), 'anniversary' (ตึกแอมพาส 40ปี), 'ipd' (ตึกผู้ป่วยใน)
@@ -33,7 +34,7 @@ return [
             'name' => 'ซักประวัติ',
             'code' => '031',
             'capacity' => 30,
-            'departments' => ['031', '024', '026', '027', '038', '041', '042', '040', '043'],
+            'departments' => ['031', '024', '026', '027', '038', '041', '040', '043'],
             'building' => 'admin',
             'wing' => 'top',
             'group' => 'opd',

@@ -240,7 +240,7 @@ class HospitalFlowSource
                 $data['er_regist'] = $this->rows(
                     'er_regist',
                     $vns,
-                    ['enter_er_time', 'doctor_tx_time', 'finish_time', 'leave_datetime', 'er_leave_status_id', 'observe'],
+                    ['enter_er_time', 'doctor_tx_time', 'finish_time', 'leave_datetime', 'disposition_decision_datetime', 'update_datetime', 'er_leave_status_id', 'observe'],
                     false
                 );
             }
@@ -337,16 +337,22 @@ class HospitalFlowSource
             $this->warnings[] = 'ยังอ่านข้อมูลทันตกรรม dtmain ไม่ได้';
         }
 
-        // rx_operator: PDPA-safe VN presence check only (never select staff/login columns on public endpoint).
+        // rx_operator: PDPA-safe VN + department presence check only (never select staff/login columns on public endpoint).
         try {
             $rxCols = $this->columns('rx_operator');
             if (in_array('vn', $rxCols, true)) {
+                $rxSelect = ['vn'];
+                foreach (['rx_depcode', 'pay_depcode'] as $depCol) {
+                    if (in_array($depCol, $rxCols, true)) {
+                        $rxSelect[] = $depCol;
+                    }
+                }
                 $rxRows = [];
                 foreach (array_chunk($vns, self::VN_CHUNK_SIZE) as $chunk) {
                     $chunkRows = DB::connection('pgsql')
                         ->table('rx_operator')
                         ->whereIn('vn', $chunk)
-                        ->select(['vn'])
+                        ->select($rxSelect)
                         ->distinct()
                         ->get();
                     foreach ($chunkRows as $row) {
