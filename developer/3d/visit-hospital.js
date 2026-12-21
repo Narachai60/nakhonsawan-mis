@@ -341,6 +341,7 @@ export class VisitHospitalMap extends HospitalMap {
         room.floorMesh=floorMesh;
         this.floorMeshes.push(floorMesh);
         this.boxAt(g,'#dfe9ed',x-w/2,.55,z,.12,1.1,d);
+        this.boxAt(g,'#dfe9ed',x+w/2,.55,z,.12,1.1,d);
         this.boxAt(g,'#f5fafb',x,.58,z+side*d/2,w,1.16,.12);
         for(const dir of [-1,1])this.boxAt(g,'#e5eef0',x+dir*4.18,.35,z-side*d/2,5.82,.7,.12);
         room.accentMesh=this.boxAt(g,room.accent,x,.11,z-side*d/2,2.8,.06,.28);
@@ -585,45 +586,56 @@ export class VisitHospitalMap extends HospitalMap {
 
     assignRoomSlots(items, compactLayout=false) {
         const useClinical=Boolean(this.options.zoneMode)||items.some(r=>CLINICAL_FLOORPLAN[r.zone]!=null||CLINICAL_FLOORPLAN[r.code]!=null);
+        const opdItems=items.filter(r=>!r.isAdmit);
+        const ipdItems=items.filter(r=>r.isAdmit);
         const slots=new Map();
-        if(compactLayout){
-            const ordered=items.slice().sort((a,b)=>{
-                const oa=CLINICAL_FLOORPLAN[a.zone]??CLINICAL_FLOORPLAN[a.code]??(a.order!=null?a.order:99);
-                const ob=CLINICAL_FLOORPLAN[b.zone]??CLINICAL_FLOORPLAN[b.code]??(b.order!=null?b.order:99);
-                return oa-ob;
-            });
-            const n=ordered.length;
-            const cols=n<=2?Math.max(1,n):Math.min(4,Math.ceil(Math.min(n,8)/2));
-            ordered.forEach((room,idx)=>slots.set(room.code,idx));
-            return {cols,slots};
-        }
-        const cols=useClinical?4:Math.max(2,Math.min(5,Math.ceil(Math.min(items.length,10)/2)));
-        const used=new Set();
-        const overflow=[];
-        for(const room of items){
-            let slot=null;
-            if(useClinical){
-                if(CLINICAL_FLOORPLAN[room.zone]!=null)slot=CLINICAL_FLOORPLAN[room.zone];
-                else if(CLINICAL_FLOORPLAN[room.code]!=null)slot=CLINICAL_FLOORPLAN[room.code];
-                else if(room.wing&&room.order!=null){
-                    slot=(room.wing==='bottom'?cols:0)+Math.min(cols-1,Math.max(0,room.order));
+
+        // 1. OPD / ER / One-Stop Building (Left Building)
+        let opdCols=0;
+        if(opdItems.length){
+            if(compactLayout){
+                const ordered=opdItems.slice().sort((a,b)=>{
+                    const oa=CLINICAL_FLOORPLAN[a.zone]??CLINICAL_FLOORPLAN[a.code]??(a.order!=null?a.order:99);
+                    const ob=CLINICAL_FLOORPLAN[b.zone]??CLINICAL_FLOORPLAN[b.code]??(b.order!=null?b.order:99);
+                    return oa-ob;
+                });
+                const n=ordered.length;
+                opdCols=n<=2?Math.max(1,n):Math.min(4,Math.ceil(Math.min(n,8)/2));
+                ordered.forEach((room,idx)=>slots.set(room.code,idx));
+            } else {
+                opdCols=useClinical?4:Math.max(2,Math.min(4,Math.ceil(Math.min(opdItems.length,8)/2)));
+                const used=new Set();
+                const overflow=[];
+                for(const room of opdItems){
+                    let slot=null;
+                    if(useClinical){
+                        if(CLINICAL_FLOORPLAN[room.zone]!=null&&CLINICAL_FLOORPLAN[room.zone]<12)slot=CLINICAL_FLOORPLAN[room.zone];
+                        else if(CLINICAL_FLOORPLAN[room.code]!=null&&CLINICAL_FLOORPLAN[room.code]<12)slot=CLINICAL_FLOORPLAN[room.code];
+                    }
+                    if(slot!=null&&!used.has(slot)){slots.set(room.code,slot);used.add(slot);}
+                    else overflow.push(room);
+                }
+                for(const room of overflow){
+                    let candidate=0;while(used.has(candidate))candidate++;
+                    slots.set(room.code,candidate);used.add(candidate);
                 }
             }
-            if(slot!=null&&!used.has(slot)){
-                slots.set(room.code,slot);
-                used.add(slot);
-            } else {
-                overflow.push(room);
-            }
         }
-        // Assign any unmapped/custom rooms deterministically without colliding with clinical slots
-        for(const room of overflow){
-            let candidate=useClinical?14:0;
-            while(used.has(candidate))candidate++;
-            slots.set(room.code,candidate);
-            used.add(candidate);
-        }
-        return {cols,slots};
+
+        // 2. IPD Building (Separate Right Building) — slots stored as negative/separate index in ipdSlots
+        const ipdSlots=new Map();
+        const ipdOrdered=ipdItems.slice().sort((a,b)=>{
+            const oa=a.code==='IPD'||a.zone==='ipd'||a.zone==='ward_IPD'?0:1;
+            const ob=b.code==='IPD'||b.zone==='ipd'||b.zone==='ward_IPD'?0:1;
+            return oa-ob;
+        });
+        const ipdCols=ipdOrdered.length?Math.max(1,Math.ceil(ipdOrdered.length/2)):0;
+        ipdOrdered.forEach((room,idx)=>{
+            ipdSlots.set(room.code,idx);
+            slots.set(room.code,100+idx);
+        });
+
+        return {cols:opdCols,ipdCols,slots,ipdSlots};
     }
 
     update(arg1,arg2,arg3) {
@@ -681,8 +693,9 @@ export class VisitHospitalMap extends HospitalMap {
         for(const [code,room] of incoming)this.roomCatalog.set(code,room);
         const items=[...this.roomCatalog.values()];
 
-        const {cols,slots}=this.assignRoomSlots(items,compactLayout);
+        const {cols,ipdCols,slots,ipdSlots}=this.assignRoomSlots(items,compactLayout);
         this.roomSlots=slots;
+        this.ipdSlots=ipdSlots;
         items.forEach(room=>{
             if(room.isAdmit){
                 const cap=room.kind==='ward'?room.bed_inventory.length:Math.max(this.bedCapacities.get(room.code)||room.capacity||12,Math.ceil(Number(room.count)/4)*4);
@@ -695,13 +708,13 @@ export class VisitHospitalMap extends HospitalMap {
             const beds=(r.bed_inventory||[]).map(b=>b.id+':'+(b.outside?1:0)).join(',');
             const cap=r.isAdmit?this.bedCapacities.get(r.code):(this.options.zoneMode!==false?Math.min(50,Math.max(1,r.capacity)):50);
             return `${r.code}@${slot}:${r.isAdmit?1:0}:${cap}:${beds}`;
-        }).sort().join('|')+`#c${cols}:${compactLayout?1:0}`;
+        }).sort().join('|')+`#c${cols}i${ipdCols}:${compactLayout?1:0}`;
 
         const layoutChanged=layoutSignature!==this.layoutSignature;
 
         if(layoutChanged){
             this.layoutSignature=layoutSignature;
-            this.rebuildStaticScene(items,cols);
+            this.rebuildStaticScene(items,cols,ipdCols);
         } else {
             this.updateRoomsInPlace(items);
         }
@@ -868,7 +881,7 @@ export class VisitHospitalMap extends HospitalMap {
         this.wake();
     }
 
-    rebuildStaticScene(items,cols) {
+    rebuildStaticScene(items,cols,ipdCols=0) {
         this.furniture.forEach(m=>m.dispose());
         this.furniture=[];
         this.floorMeshes=[];
@@ -879,59 +892,145 @@ export class VisitHospitalMap extends HospitalMap {
         this.exitMarkers=[];
         this.lastSelection=undefined;
 
-        const maxSlot=items.length?Math.max(...items.map(r=>this.roomSlots.get(r.code))):0;
-        const banks=Math.max(1,Math.ceil((maxSlot+1)/(cols*2)));
-        const bedRows=Math.max(0,...items.filter(r=>r.isAdmit).map(r=>Math.ceil((r.kind==='ward'?r.bed_inventory.filter(b=>!b.outside).length:this.bedCapacities.get(r.code))/(r.kind==='ward'?8:4))));
-        const outsideRows=Math.max(0,...items.map(r=>Math.ceil((r.bed_inventory||[]).filter(b=>b.outside).length/4)));
+        const opdItems=items.filter(r=>!r.isAdmit);
+        const ipdItems=items.filter(r=>r.isAdmit);
+
+        const bedRows=Math.max(0,...ipdItems.map(r=>Math.ceil((r.kind==='ward'?r.bed_inventory.filter(b=>!b.outside).length:this.bedCapacities.get(r.code))/(r.kind==='ward'?8:4))));
+        const outsideRows=Math.max(0,...ipdItems.map(r=>Math.ceil((r.bed_inventory||[]).filter(b=>b.outside).length/4)));
         this.corridorHalf=Math.max(4,outsideRows?outsideRows*2.8+2.4:4);
-        const maxOverflow=Math.max(0,...items.filter(r=>!r.isAdmit).map(r=>Number(r.count)-(this.options.zoneMode!==false?Math.min(50,Math.max(1,Number(r.capacity)||50)):50)));
+        const maxOverflow=Math.max(0,...opdItems.map(r=>Number(r.count)-(this.options.zoneMode!==false?Math.min(50,Math.max(1,Number(r.capacity)||50)):50)));
         this.roomDepth=Math.max(12.4,Math.ceil(maxOverflow/3)*.78+2.3,bedRows*2.8+3);
         const wingStep=this.roomDepth*2+this.corridorHalf*2+6.2;
         const depthFor=item=>item.kind==='ward'?Math.max(12.4,Math.ceil(item.bed_inventory.filter(b=>!b.outside).length/8)*2.8+3):item.isAdmit?this.roomDepth:Math.max(12.4,Math.ceil(Math.max(0,Number(item.count)-(Number(item.capacity)||50))/3)*.78+2.3);
-        const extents=items.map(item=>{
-            const slot=this.roomSlots.get(item.code),bank=Math.floor(slot/(cols*2)),side=slot%(cols*2)<cols?-1:1;
-            return {wing:bank*wingStep,side,depth:depthFor(item)};
-        });
-        const minZ=Math.min(-this.corridorHalf,...extents.map(r=>r.wing+(r.side<0?-this.corridorHalf-r.depth:this.corridorHalf)))-1;
-        const maxZ=Math.max((banks-1)*wingStep+this.corridorHalf,...extents.map(r=>r.wing+(r.side>0?this.corridorHalf+r.depth:-this.corridorHalf)))+1;
-        this.buildingWidth=cols*14.2+4;
-        this.width=this.buildingWidth+14;
-        this.depth=maxZ-minZ;
-        this.spineX=-cols*7.1-1.15;
-        this.centerZ=(minZ+maxZ)/2;
-        this.exitX=this.buildingWidth/2+6;
-        this.exitWings=[];
 
         const g=this.staticGroup;
-        this.boxAt(g,'#c5d9e1',0,-.23,this.centerZ,this.buildingWidth,.45,this.depth);
-        this.boxAt(g,'#ecf3f4',0,0,this.centerZ,this.buildingWidth-.12,.04,this.depth-.12);
-        this.boxAt(g,'#fbfdfd',this.spineX,.035,this.centerZ,1.9,.035,this.depth-.2);
-        this.boxAt(g,'#d5e8d9',this.buildingWidth/2+3.8,-.04,this.centerZ,7.6,.08,this.depth);
+        this.exitWings=[];
+        const builtRooms=[];
+        let allMinZ=Infinity, allMaxZ=-Infinity;
 
-        for(let b=0;b<banks;b++){
-            const cz=b*wingStep;this.exitWings.push(cz);
-            this.boxAt(g,'#fbfdfd',0,.035,cz,this.buildingWidth-.2,.035,this.corridorHalf*2);
-            this.boxAt(g,'#b9d5d3',0,.06,cz,this.buildingWidth-.2,.012,.07);
-            this.boxAt(g,'#f6faf7',this.buildingWidth/2+3.3,.035,cz,6.8,.035,3.2);
-            for(const offset of [-1.65,1.65])this.boxAt(g,'#289789',this.buildingWidth/2-.4,1.15,cz+offset,.16,2.3,.16);
-            this.boxAt(g,'#289789',this.buildingWidth/2-.4,2.3,cz,.18,.22,3.46);
-            this.makePlant(this.buildingWidth/2+3,cz+3,g);
-            if(b===0){
-                const exitSign=this.marker('046','ออก →','ทางออก · กลับบ้าน',new THREE.Vector3(this.buildingWidth/2+.6,2.2,cz),'#289789','above',3,'exit');
-                exitSign.isExit=true;
-                exitSign.element.classList.add('mf-exit-marker');
-                this.exitMarkers.push(exitSign);
+        // --- LEFT BUILDING: OPD / ER / One-Stop ---
+        const opdMaxSlot=opdItems.length?Math.max(...opdItems.map(r=>this.roomSlots.get(r.code))):0;
+        const opdBanks=opdItems.length?Math.max(1,Math.ceil((opdMaxSlot+1)/(cols*2))):0;
+        this.buildingWidth=opdItems.length?cols*14.2+4:0;
+        this.spineX=opdItems.length?-cols*7.1-1.15:0;
+        this.exitX=this.buildingWidth/2+5.6;
+
+        let opdCenterZ=0, opdMinZ=-this.corridorHalf-1, opdMaxZ=this.corridorHalf+1;
+        if(opdItems.length){
+            const opdExtents=opdItems.map(item=>{
+                const slot=this.roomSlots.get(item.code),bank=Math.floor(slot/(cols*2)),side=slot%(cols*2)<cols?-1:1;
+                return {wing:bank*wingStep,side,depth:depthFor(item)};
+            });
+            opdMinZ=Math.min(-this.corridorHalf,...opdExtents.map(r=>r.wing+(r.side<0?-this.corridorHalf-r.depth:this.corridorHalf)))-1;
+            opdMaxZ=Math.max((opdBanks-1)*wingStep+this.corridorHalf,...opdExtents.map(r=>r.wing+(r.side>0?this.corridorHalf+r.depth:-this.corridorHalf)))+1;
+            opdCenterZ=(opdMinZ+opdMaxZ)/2;
+            const opdDepth=opdMaxZ-opdMinZ;
+            allMinZ=Math.min(allMinZ,opdMinZ);
+            allMaxZ=Math.max(allMaxZ,opdMaxZ);
+
+            // OPD Building foundation & corridor
+            this.boxAt(g,'#c5d9e1',0,-.23,opdCenterZ,this.buildingWidth,.45,opdDepth);
+            this.boxAt(g,'#ecf3f4',0,0,opdCenterZ,this.buildingWidth-.12,.04,opdDepth-.12);
+            this.boxAt(g,'#fbfdfd',this.spineX,.035,opdCenterZ,1.9,.035,opdDepth-.2);
+
+            for(let b=0;b<opdBanks;b++){
+                const cz=b*wingStep;this.exitWings.push(cz);
+                this.boxAt(g,'#fbfdfd',0,.035,cz,this.buildingWidth-.2,.035,this.corridorHalf*2);
+                this.boxAt(g,'#b9d5d3',0,.06,cz,this.buildingWidth-.2,.012,.07);
+                for(const offset of [-1.65,1.65])this.boxAt(g,'#289789',this.buildingWidth/2-.4,1.15,cz+offset,.16,2.3,.16);
+                this.boxAt(g,'#289789',this.buildingWidth/2-.4,2.3,cz,.18,.22,3.46);
+                if(b===0){
+                    const exitSign=this.marker('046','ออก →','ทางออก · กลับบ้าน',new THREE.Vector3(this.buildingWidth/2+.6,2.2,cz),'#289789','above',3,'exit');
+                    exitSign.isExit=true;
+                    exitSign.element.classList.add('mf-exit-marker');
+                    this.exitMarkers.push(exitSign);
+                }
+            }
+
+            opdItems.forEach(item=>{
+                const i=this.roomSlots.get(item.code);
+                const bank=Math.floor(i/(cols*2)),local=i%(cols*2),side=local<cols?-1:1;
+                const wingZ=bank*wingStep;
+                const depth=depthFor(item);
+                const capacity=this.options.zoneMode!==false?Math.min(50,Math.max(1,item.capacity)):50;
+                builtRooms.push({...item,depth,capacity,x:(local%cols-(cols-1)/2)*14.2,z:wingZ+side*(this.corridorHalf+depth/2),side,wingZ});
+            });
+        }
+
+        // --- COURTYARD + SEPARATE RIGHT BUILDING: IPD WARDS ---
+        const courtyardGap=opdItems.length?9.8:0;
+        const ipdBuildingWidth=ipdItems.length?Math.max(1,ipdCols)*14.2+4:0;
+        const ipdCenterX=ipdItems.length?(opdItems.length?this.buildingWidth/2+courtyardGap+ipdBuildingWidth/2:0):0;
+
+        if(ipdItems.length){
+            const ipdWingZ=opdItems.length?opdCenterZ:0;
+            if(!this.exitWings.length)this.exitWings.push(ipdWingZ);
+            const ipdExtents=ipdItems.map(item=>{
+                const idx=this.ipdSlots?.get(item.code)??0;
+                const side=idx<ipdCols?-1:1;
+                return {wing:ipdWingZ,side,depth:depthFor(item)};
+            });
+            const ipdMinZ=Math.min(ipdWingZ-this.corridorHalf,...ipdExtents.map(r=>r.wing+(r.side<0?-this.corridorHalf-r.depth:this.corridorHalf)))-1;
+            const ipdMaxZ=Math.max(ipdWingZ+this.corridorHalf,...ipdExtents.map(r=>r.wing+(r.side>0?this.corridorHalf+r.depth:-this.corridorHalf)))+1;
+            const ipdCenterZ=(ipdMinZ+ipdMaxZ)/2;
+            const ipdDepth=ipdMaxZ-ipdMinZ;
+            allMinZ=Math.min(allMinZ,ipdMinZ);
+            allMaxZ=Math.max(allMaxZ,ipdMaxZ);
+
+            // Green landscaped courtyard between OPD (left) and IPD (right)
+            if(opdItems.length){
+                const lawnCenterX=this.buildingWidth/2+courtyardGap/2;
+                const lawnMinZ=Math.min(opdMinZ,ipdMinZ);
+                const lawnMaxZ=Math.max(opdMaxZ,ipdMaxZ);
+                this.boxAt(g,'#d5e8d9',lawnCenterX,-.04,(lawnMinZ+lawnMaxZ)/2,courtyardGap,.08,lawnMaxZ-lawnMinZ);
+                // Paved exit & inter-building walkway
+                this.boxAt(g,'#f6faf7',lawnCenterX,.035,0,courtyardGap-.4,.035,3.2);
+                if(Math.abs(ipdWingZ)>.5){
+                    this.boxAt(g,'#f6faf7',lawnCenterX,.035,ipdWingZ,courtyardGap-.4,.035,2.6);
+                }
+                this.makePlant(this.buildingWidth/2+3.2,3.4,g);
+                this.makePlant(this.buildingWidth/2+3.2,-3.4,g);
+                this.makePlant(ipdCenterX-ipdBuildingWidth/2-2.6,ipdWingZ+3.4,g);
+                this.makePlant(ipdCenterX-ipdBuildingWidth/2-2.6,ipdWingZ-3.4,g);
+            }
+
+            // Distinct IPD Building foundation, slab & central corridor (cool blue-slate architectural theme)
+            this.boxAt(g,'#b7cfe0',ipdCenterX,-.23,ipdCenterZ,ipdBuildingWidth,.45,ipdDepth);
+            this.boxAt(g,'#e9f2f7',ipdCenterX,0,ipdCenterZ,ipdBuildingWidth-.12,.04,ipdDepth-.12);
+            this.boxAt(g,'#fbfdff',ipdCenterX,.035,ipdWingZ,ipdBuildingWidth-.2,.035,this.corridorHalf*2);
+            this.boxAt(g,'#9fc2db',ipdCenterX,.06,ipdWingZ,ipdBuildingWidth-.2,.012,.07);
+            // IPD entrance doorway facing the courtyard on left wall
+            for(const offset of [-1.5,1.5])this.boxAt(g,'#4b84ad',ipdCenterX-ipdBuildingWidth/2+.35,1.15,ipdWingZ+offset,.16,2.3,.16);
+            this.boxAt(g,'#4b84ad',ipdCenterX-ipdBuildingWidth/2+.35,2.3,ipdWingZ,.18,.22,3.16);
+
+            ipdItems.forEach(item=>{
+                const idx=this.ipdSlots?.get(item.code)??0;
+                const side=idx<ipdCols?-1:1;
+                const col=idx%ipdCols;
+                const depth=depthFor(item);
+                const capacity=this.bedCapacities.get(item.code);
+                const x=ipdCenterX+(col-(ipdCols-1)/2)*14.2;
+                builtRooms.push({...item,depth,capacity,x,z:ipdWingZ+side*(this.corridorHalf+depth/2),side,wingZ:ipdWingZ});
+            });
+        } else if(opdItems.length){
+            // No IPD building: standard green lawn on right of OPD building
+            this.boxAt(g,'#d5e8d9',this.buildingWidth/2+3.8,-.04,opdCenterZ,7.6,.08,opdMaxZ-opdMinZ);
+            for(let b=0;b<opdBanks;b++){
+                const cz=b*wingStep;
+                this.boxAt(g,'#f6faf7',this.buildingWidth/2+3.3,.035,cz,6.8,.035,3.2);
+                this.makePlant(this.buildingWidth/2+3,cz+3,g);
             }
         }
 
-        this.rooms=items.map(item=>{
-            const i=this.roomSlots.get(item.code);
-            const bank=Math.floor(i/(cols*2)),local=i%(cols*2),side=local<cols?-1:1;
-            const wingZ=bank*wingStep;
-            const depth=depthFor(item);
-            const capacity=item.isAdmit?this.bedCapacities.get(item.code):(this.options.zoneMode!==false?Math.min(50,Math.max(1,item.capacity)):50);
-            return {...item,depth,capacity,x:(local%cols-(cols-1)/2)*14.2,z:wingZ+side*(this.corridorHalf+depth/2),side,wingZ};
-        });
+        if(!Number.isFinite(allMinZ)){allMinZ=-10;allMaxZ=10;}
+        const worldMinX=opdItems.length?-this.buildingWidth/2:ipdCenterX-ipdBuildingWidth/2;
+        const worldMaxX=ipdItems.length?ipdCenterX+ipdBuildingWidth/2:(opdItems.length?this.buildingWidth/2+7.6:20);
+        this.centerX=(worldMinX+worldMaxX)/2;
+        this.width=(worldMaxX-worldMinX)+6;
+        this.centerZ=(allMinZ+allMaxZ)/2;
+        this.depth=allMaxZ-allMinZ;
+
+        this.rooms=builtRooms;
 
         this.roomLookup.clear();this.zoneLookup.clear();
         for(const room of this.rooms){
@@ -1085,7 +1184,7 @@ export class VisitHospitalMap extends HospitalMap {
     fit() {
         if(this.disposed||!this.renderer)return;
         this.followSelected=false;this.viewMode='overview';this.focusCode=null;this.camera.zoom=1;
-        this.target.set(2.5,0,this.centerZ||0);
+        this.target.set(this.centerX??2.5,0,this.centerZ||0);
         this.updateFlows(this.latestFlows);
         this.resize();
     }
