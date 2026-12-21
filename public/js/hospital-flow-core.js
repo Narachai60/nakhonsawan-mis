@@ -9,7 +9,7 @@
  const DEFAULT_ADMIT_DEPS = ['045', '052'];
  const DEFAULT_BACKOFFICE_DEPS = ['039'];
  const DEFAULT_HOME_DELIVERY_DEPS = ['034'];
- const ONESTOP_ZONES = new Set(['dental', 'thai_med', 'rehab', 'anc_pp']);
+ const ONESTOP_ZONES = new Set(['dental', 'thai_med', 'rehab', 'anc_pp', 'psych']);
  const MAX_INTERVAL_MINUTES = 480;
 
  const labels = {
@@ -38,6 +38,8 @@
   rehab: 'กำลังทำกายภาพบำบัด',
   anc_pp_wait: 'รอฝากครรภ์/ส่งเสริมสุขภาพ',
   anc_pp: 'กำลังรับบริการฝากครรภ์/ส่งเสริมฯ',
+  psych_wait: 'รอคลินิกจิตเวช',
+  psych: 'กำลังรับบริการจิตเวช',
   admitted: 'รับไว้เป็นผู้ป่วยใน (IPD)',
   home: 'กลับบ้านแล้ว',
  };
@@ -310,6 +312,10 @@
    ? comp.anc_pp_done_at
    : spans.filter((s) => s.zone === 'anc_pp' && !s.in_progress && known(s.effective_end_at, at)).at(-1)
       ?.effective_end_at ?? null;
+  const psychDoneAt = known(comp.psych_done_at, at)
+   ? comp.psych_done_at
+   : spans.filter((s) => s.zone === 'psych' && !s.in_progress && known(s.effective_end_at, at)).at(-1)
+      ?.effective_end_at ?? null;
   const xrayDoneAt = known(comp.xray_done_at, at)
    ? comp.xray_done_at
    : xrays.map((x) => x.report_at).filter((t) => known(t, at)).at(-1) ??
@@ -348,6 +354,7 @@
    thaiMedDoneAt,
    rehabDoneAt,
    ancPpDoneAt,
+   psychDoneAt,
    xrayDoneAt,
    currentTime,
    !hasComp ? st.service1 : null,
@@ -412,6 +419,7 @@
    thaiMedDoneAt,
    rehabDoneAt,
    ancPpDoneAt,
+   psychDoneAt,
    xrayDoneAt,
   ].filter(Number.isFinite);
 
@@ -479,7 +487,7 @@
 
   // 4. Home delivery Rx (034): exit cleanly once clinical/finance step finishes
   if (homeDeliveryRx) {
-   const clinicalEnd = [financeDoneAt, doctorDoneAt, dentalDoneAt, thaiMedDoneAt, rehabDoneAt, ancPpDoneAt, erInfo.finishAt]
+   const clinicalEnd = [financeDoneAt, doctorDoneAt, dentalDoneAt, thaiMedDoneAt, rehabDoneAt, ancPpDoneAt, psychDoneAt, erInfo.finishAt]
     .filter(Number.isFinite)
     .sort((a, b) => a - b)
     .at(-1);
@@ -522,12 +530,13 @@
    }
   }
 
-  // 8. One-Stop clinic completed (005 thai_med, 011 dental, 016 rehab, 012/029 anc_pp)
+  // 8. One-Stop clinic completed (005 thai_med, 011 dental, 016 rehab, 012/029 anc_pp, 047 psych)
   const oneStopDoneMap = {
    dental: dentalDoneAt,
    thai_med: thaiMedDoneAt,
    rehab: rehabDoneAt,
    anc_pp: ancPpDoneAt,
+   psych: psychDoneAt,
   };
   const oneStopDoneAt = Object.values(oneStopDoneMap).filter(Number.isFinite).sort((a, b) => a - b).at(-1) ?? null;
   if (
@@ -820,6 +829,8 @@
     return known(comp.rehab_done_at, at) || (!hasComp && st.service9 !== null);
    case 'anc_pp':
     return known(comp.anc_pp_done_at, at);
+   case 'psych':
+    return known(comp.psych_done_at, at);
    default:
     return false;
   }

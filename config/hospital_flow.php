@@ -16,7 +16,7 @@ return [
     'backoffice_departments' => ['039'],
     'home_delivery_rx_departments' => ['034'],
 
-    // 12 truthful Maewong Hospital clinical zones in flow order.
+    // 13 truthful Maewong Hospital clinical zones in flow order.
     'zones' => [
         'registration' => [
             'name' => 'เวชระเบียน',
@@ -112,7 +112,7 @@ return [
             'name' => 'กายภาพบำบัด',
             'code' => '016',
             'capacity' => 12,
-            'departments' => ['016'],
+            'departments' => ['016', '025'],
             'wing' => 'bottom',
             'group' => 'onestop',
             'order' => 11,
@@ -121,10 +121,19 @@ return [
             'name' => 'ส่งเสริมฯ / ANC',
             'code' => '012',
             'capacity' => 15,
-            'departments' => ['012', '029'],
+            'departments' => ['012', '029', '002', '004', '019'],
             'wing' => 'bottom',
             'group' => 'onestop',
             'order' => 12,
+        ],
+        'psych' => [
+            'name' => 'คลินิกจิตเวช',
+            'code' => '047',
+            'capacity' => 12,
+            'departments' => ['047'],
+            'wing' => 'bottom',
+            'group' => 'onestop',
+            'order' => 13,
         ],
     ],
 
@@ -141,9 +150,9 @@ return [
     // Real populated Maewong HOSxP XE v4 service_time slots (dead service4/11/12/16 removed).
     // Empty _dep keeps the slot's default clinical meaning; recorded _dep must match allowed list.
     'service_departments' => [
-        'service1' => ['006', '031', '024', '026', '027', '038', '041', '042', '040', '043', '005', '011', '012', '016', '029', '030'],
-        'service2' => ['009', '005', '011', '012', '016', '029', '030'],
-        'service3' => ['031', '009', '008', '005', '011', '012', '016', '029', '030'],
+        'service1' => ['006', '031', '024', '026', '027', '038', '041', '042', '040', '043', '002', '004', '005', '011', '012', '016', '019', '025', '029', '030', '047'],
+        'service2' => ['009', '002', '004', '005', '011', '012', '016', '019', '025', '029', '030', '047'],
+        'service3' => ['031', '009', '008', '002', '004', '005', '011', '012', '016', '019', '025', '029', '030', '047'],
         'service5' => ['010', '034'],
         'service6' => ['007', '005', '030'],
         'service7' => ['010', '034'],

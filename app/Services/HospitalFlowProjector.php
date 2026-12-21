@@ -325,6 +325,7 @@ class HospitalFlowProjector
                 'thai_med_done_at' => null,
                 'rehab_done_at' => null,
                 'anc_pp_done_at' => null,
+                'psych_done_at' => null,
                 'xray_done_at' => null,
             ];
 
@@ -446,6 +447,10 @@ class HospitalFlowProjector
                 } elseif ($zone === 'anc_pp') {
                     if ($completion['anc_pp_done_at'] === null || $effectiveEnd > $completion['anc_pp_done_at']) {
                         $completion['anc_pp_done_at'] = $effectiveEnd;
+                    }
+                } elseif ($zone === 'psych') {
+                    if ($completion['psych_done_at'] === null || $effectiveEnd > $completion['psych_done_at']) {
+                        $completion['psych_done_at'] = $effectiveEnd;
                     }
                 } elseif ($zone === 'xray') {
                     if ($completion['xray_done_at'] === null || $effectiveEnd > $completion['xray_done_at']) {
@@ -701,10 +706,12 @@ class HospitalFlowProjector
                 }
                 if ($d === '005' && $completion['thai_med_done_at'] === null && !isset($inProgressZones['thai_med'])) {
                     $completion['thai_med_done_at'] = $t;
-                } elseif ($d === '016' && $completion['rehab_done_at'] === null && !isset($inProgressZones['rehab'])) {
+                } elseif (in_array($d, ['016', '025'], true) && $completion['rehab_done_at'] === null && !isset($inProgressZones['rehab'])) {
                     $completion['rehab_done_at'] = $t;
-                } elseif (in_array($d, ['012', '029'], true) && $completion['anc_pp_done_at'] === null && !isset($inProgressZones['anc_pp'])) {
+                } elseif (in_array($d, ['012', '029', '002', '004', '019'], true) && $completion['anc_pp_done_at'] === null && !isset($inProgressZones['anc_pp'])) {
                     $completion['anc_pp_done_at'] = $t;
+                } elseif ($d === '047' && $completion['psych_done_at'] === null && !isset($inProgressZones['psych'])) {
+                    $completion['psych_done_at'] = $t;
                 } elseif ($d === '011' && $completion['dental_done_at'] === null && !isset($inProgressZones['dental'])) {
                     $completion['dental_done_at'] = $t;
                 } elseif ($d === '030' && $completion['er_done_at'] === null && !isset($inProgressZones['er'])) {

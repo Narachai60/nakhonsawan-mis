@@ -35,9 +35,9 @@ export class HospitalMap {
         this.sun=new THREE.DirectionalLight('#fff5e5',1.65);
         this.sun.position.set(-15,30,15); this.sun.castShadow=true;
         this.sun.shadow.mapSize.set(1024,1024); this.sun.shadow.bias=-.0005;
-        this.sun.shadow.camera.left=-90; this.sun.shadow.camera.right=90;
-        this.sun.shadow.camera.top=70; this.sun.shadow.camera.bottom=-70;
-        this.sun.shadow.camera.far=160;
+        this.sun.shadow.camera.left=-120; this.sun.shadow.camera.right=120;
+        this.sun.shadow.camera.top=75; this.sun.shadow.camera.bottom=-75;
+        this.sun.shadow.camera.far=200;
         this.scene.add(this.sun); this.scene.add(this.sun.target);
         this.world=new THREE.Group(); this.scene.add(this.world);
         this.onContextLost=e=>{e.preventDefault(); this.stop(); options.onError?.();};

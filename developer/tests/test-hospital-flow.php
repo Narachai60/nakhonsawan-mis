@@ -49,16 +49,17 @@ check(($config['home_delivery_rx_departments'] ?? []) === ['034'], 'home_deliver
 
 $expectedZoneOrder = [
     'registration', 'screening', 'doctor', 'lab', 'xray', 'finance', 'pharmacy',
-    'er', 'dental', 'thai_med', 'rehab', 'anc_pp',
+    'er', 'dental', 'thai_med', 'rehab', 'anc_pp', 'psych',
 ];
-check(array_keys($config['zones'] ?? []) === $expectedZoneOrder, 'All 12 Maewong zones defined in exact flow order');
+check(array_keys($config['zones'] ?? []) === $expectedZoneOrder, 'All 13 Maewong zones defined in exact flow order');
 check(($config['zones']['lab']['departments'] ?? []) === ['001'], 'lab zone contains ONLY 001 (017 and 003 removed)');
 check(($config['zones']['xray']['departments'] ?? []) === ['017'], 'xray zone maps 017');
 check(($config['zones']['finance']['departments'] ?? []) === ['007'], 'finance zone contains ONLY 007 (039 removed)');
 check(($config['zones']['pharmacy']['departments'] ?? []) === ['010'], 'pharmacy zone contains ONLY 010 (034 removed)');
 check(($config['zones']['thai_med']['departments'] ?? []) === ['005'], 'thai_med zone maps 005');
-check(($config['zones']['rehab']['departments'] ?? []) === ['016'], 'rehab zone maps 016');
-check(($config['zones']['anc_pp']['departments'] ?? []) === ['012', '029'], 'anc_pp zone maps 012 and 029');
+check(($config['zones']['rehab']['departments'] ?? []) === ['016', '025'], 'rehab zone maps 016 and 025');
+check(($config['zones']['anc_pp']['departments'] ?? []) === ['012', '029', '002', '004', '019'], 'anc_pp zone maps 012, 029, 002, 004, 019');
+check(($config['zones']['psych']['departments'] ?? []) === ['047'], 'psych zone maps 047');
 check(($config['zones']['dental']['departments'] ?? []) === ['011'], 'dental zone maps 011');
 check(($config['zones']['er']['departments'] ?? []) === ['030'], 'er zone maps 030');
 

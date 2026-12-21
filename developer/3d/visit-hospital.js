@@ -12,10 +12,12 @@ const colours={
 const MAX_CONCURRENT_EXITS=8;
 const BED_ZOOM_THRESHOLD=1.8;
 
-// Fixed 2-bank clinical floorplan (4 columns x 2 banks = 14 rooms) so rooms are large,
-// aspect ratio fills desktop viewports cleanly, and ALL 14 room labels stay 100% visible.
+// Fixed 3-building hospital campus floorplan:
+// - Left Building (OPD / ER / Dental): slots 0..8
+// - Middle Building (Wellness: ส่งเสริมฯ, กายภาพ, แผนไทย, จิตเวช): wellnessSlots 0..3
+// - Right Building (IPD Wards): ipdSlots 0..1
 const CLINICAL_FLOORPLAN={
-    // Bank 0 — Main OPD Flow & ER (cols = 4: top 0..3, bottom 4..7)
+    // Left Building — Main OPD Flow, ER & Dental
     registration:0, '006':0,
     screening:1,    '031':1,
     doctor:2,       '009':2,
@@ -24,13 +26,22 @@ const CLINICAL_FLOORPLAN={
     finance:5,      '007':5,
     pharmacy:6,     '010':6,
     er:7,           '030':7,
-    // Bank 1 — One-Stop Clinics & IPD Wards (cols = 4: top 8..11, bottom 12..13)
     dental:8,       '011':8,
-    thai_med:9,     '005':9,
-    rehab:10,       '016':10,
-    anc_pp:11,      '012':11, '029':11,
-    ipd:12,         'IPD':12, '045':12,
-    ipd_extra:13,   'IPD_EXTRA':13,
+    // Middle Building — ส่งเสริมฯ, กายภาพ, แผนไทย, จิตเวช
+    anc_pp:10,      '012':10, '029':10, '002':10, '004':10, '019':10,
+    rehab:11,       '016':11, '025':11,
+    thai_med:12,    '005':12,
+    psych:13,       '047':13,
+    // Right Building — IPD Wards
+    ipd:20,         'IPD':20, '045':20,
+    ipd_extra:21,   'IPD_EXTRA':21,
+};
+
+const WELLNESS_ORDER={
+    anc_pp:0, '012':0, '029':0, '002':0, '004':0, '019':0,
+    rehab:1,  '016':1, '025':1,
+    thai_med:2, '005':2,
+    psych:3,  '047':3,
 };
 
 const CODE_TO_ZONE={
@@ -45,8 +56,13 @@ const CODE_TO_ZONE={
     '011':'dental',
     '005':'thai_med',
     '016':'rehab',
+    '025':'rehab',
     '012':'anc_pp',
     '029':'anc_pp',
+    '002':'anc_pp',
+    '004':'anc_pp',
+    '019':'anc_pp',
+    '047':'psych',
     'IPD':'ipd',
     '045':'ipd',
     'IPD_EXTRA':'ipd_extra',
@@ -85,10 +101,13 @@ const shortRoomNames={
     'คลินิกแพทย์แผนไทย':'แผนไทย',
     'กายภาพบำบัดและฟื้นฟู':'กายภาพ',
     'กายภาพบำบัด':'กายภาพ',
-    'ส่งเสริมฯ / ANC':'ANC/ส่งเสริมฯ',
-    'ส่งเสริมสุขภาพและฝากครรภ์':'ANC/ส่งเสริมฯ',
-    'คลินิกฝากครรภ์และส่งเสริมฯ':'ANC/ส่งเสริมฯ',
+    'ส่งเสริมฯ / ANC':'ส่งเสริมฯ',
+    'ส่งเสริมสุขภาพและฝากครรภ์':'ส่งเสริมฯ',
+    'คลินิกฝากครรภ์และส่งเสริมฯ':'ส่งเสริมฯ',
     'คลินิกฝากครรภ์':'ฝากครรภ์',
+    'คลินิกจิตเวช':'จิตเวช',
+    'คลินิกยาเสพติดและจิตเวช':'จิตเวช',
+    'จิตเวช':'จิตเวช',
     'คลินิกให้การปรึกษา':'ให้คำปรึกษา',
     'คลินิกเบาหวาน':'เบาหวาน',
     'หอผู้ป่วยใน':'หอผู้ป่วยใน',
@@ -106,6 +125,10 @@ const isAdmitRoom=room=>Boolean(
     room.isIpd||room.is_ipd||room.kind==='ward'||room.code==='045'||room.code==='IPD'||room.code==='IPD_EXTRA'||
     room.zone==='ipd'||room.zone==='ipd_extra'||
     /\badmit\b/i.test(room.name||'')||String(room.name||'').trim()==='หอผู้ป่วยใน'||String(room.name||'').trim()==='เตียงแทรกผู้ป่วยใน'
+);
+
+const isWellnessRoom=room=>!isAdmitRoom(room)&&(
+    WELLNESS_ORDER[room.zone]!=null||WELLNESS_ORDER[room.code]!=null
 );
 
 function formatMin(value) {
@@ -586,11 +609,12 @@ export class VisitHospitalMap extends HospitalMap {
 
     assignRoomSlots(items, compactLayout=false) {
         const useClinical=Boolean(this.options.zoneMode)||items.some(r=>CLINICAL_FLOORPLAN[r.zone]!=null||CLINICAL_FLOORPLAN[r.code]!=null);
-        const opdItems=items.filter(r=>!r.isAdmit);
         const ipdItems=items.filter(r=>r.isAdmit);
+        const wellnessItems=items.filter(r=>isWellnessRoom(r));
+        const opdItems=items.filter(r=>!r.isAdmit&&!isWellnessRoom(r));
         const slots=new Map();
 
-        // 1. OPD / ER / One-Stop Building (Left Building)
+        // 1. Left Building — OPD / ER / Dental
         let opdCols=0;
         if(opdItems.length){
             if(compactLayout){
@@ -609,8 +633,8 @@ export class VisitHospitalMap extends HospitalMap {
                 for(const room of opdItems){
                     let slot=null;
                     if(useClinical){
-                        if(CLINICAL_FLOORPLAN[room.zone]!=null&&CLINICAL_FLOORPLAN[room.zone]<12)slot=CLINICAL_FLOORPLAN[room.zone];
-                        else if(CLINICAL_FLOORPLAN[room.code]!=null&&CLINICAL_FLOORPLAN[room.code]<12)slot=CLINICAL_FLOORPLAN[room.code];
+                        if(CLINICAL_FLOORPLAN[room.zone]!=null&&CLINICAL_FLOORPLAN[room.zone]<10)slot=CLINICAL_FLOORPLAN[room.zone];
+                        else if(CLINICAL_FLOORPLAN[room.code]!=null&&CLINICAL_FLOORPLAN[room.code]<10)slot=CLINICAL_FLOORPLAN[room.code];
                     }
                     if(slot!=null&&!used.has(slot)){slots.set(room.code,slot);used.add(slot);}
                     else overflow.push(room);
@@ -622,7 +646,20 @@ export class VisitHospitalMap extends HospitalMap {
             }
         }
 
-        // 2. IPD Building (Separate Right Building) — slots stored as negative/separate index in ipdSlots
+        // 2. Middle Building — ส่งเสริมฯ, กายภาพ, แผนไทย, จิตเวช (2x2 dedicated building)
+        const wellnessSlots=new Map();
+        const wellnessOrdered=wellnessItems.slice().sort((a,b)=>{
+            const oa=WELLNESS_ORDER[a.zone]??WELLNESS_ORDER[a.code]??9;
+            const ob=WELLNESS_ORDER[b.zone]??WELLNESS_ORDER[b.code]??9;
+            return oa-ob;
+        });
+        const wellnessCols=wellnessOrdered.length?(wellnessOrdered.length<=2?wellnessOrdered.length:2):0;
+        wellnessOrdered.forEach((room,idx)=>{
+            wellnessSlots.set(room.code,idx);
+            slots.set(room.code,200+idx);
+        });
+
+        // 3. Right Building — IPD Wards
         const ipdSlots=new Map();
         const ipdOrdered=ipdItems.slice().sort((a,b)=>{
             const oa=a.code==='IPD'||a.zone==='ipd'||a.zone==='ward_IPD'?0:1;
@@ -635,7 +672,7 @@ export class VisitHospitalMap extends HospitalMap {
             slots.set(room.code,100+idx);
         });
 
-        return {cols:opdCols,ipdCols,slots,ipdSlots};
+        return {cols:opdCols,wellnessCols,ipdCols,slots,wellnessSlots,ipdSlots};
     }
 
     update(arg1,arg2,arg3) {
@@ -693,8 +730,9 @@ export class VisitHospitalMap extends HospitalMap {
         for(const [code,room] of incoming)this.roomCatalog.set(code,room);
         const items=[...this.roomCatalog.values()];
 
-        const {cols,ipdCols,slots,ipdSlots}=this.assignRoomSlots(items,compactLayout);
+        const {cols,wellnessCols,ipdCols,slots,wellnessSlots,ipdSlots}=this.assignRoomSlots(items,compactLayout);
         this.roomSlots=slots;
+        this.wellnessSlots=wellnessSlots;
         this.ipdSlots=ipdSlots;
         items.forEach(room=>{
             if(room.isAdmit){
@@ -708,13 +746,13 @@ export class VisitHospitalMap extends HospitalMap {
             const beds=(r.bed_inventory||[]).map(b=>b.id+':'+(b.outside?1:0)).join(',');
             const cap=r.isAdmit?this.bedCapacities.get(r.code):(this.options.zoneMode!==false?Math.min(50,Math.max(1,r.capacity)):50);
             return `${r.code}@${slot}:${r.isAdmit?1:0}:${cap}:${beds}`;
-        }).sort().join('|')+`#c${cols}i${ipdCols}:${compactLayout?1:0}`;
+        }).sort().join('|')+`#c${cols}w${wellnessCols}i${ipdCols}:${compactLayout?1:0}`;
 
         const layoutChanged=layoutSignature!==this.layoutSignature;
 
         if(layoutChanged){
             this.layoutSignature=layoutSignature;
-            this.rebuildStaticScene(items,cols,ipdCols);
+            this.rebuildStaticScene(items,cols,wellnessCols,ipdCols);
         } else {
             this.updateRoomsInPlace(items);
         }
@@ -881,7 +919,7 @@ export class VisitHospitalMap extends HospitalMap {
         this.wake();
     }
 
-    rebuildStaticScene(items,cols,ipdCols=0) {
+    rebuildStaticScene(items,cols,wellnessCols=0,ipdCols=0) {
         this.furniture.forEach(m=>m.dispose());
         this.furniture=[];
         this.floorMeshes=[];
@@ -892,13 +930,14 @@ export class VisitHospitalMap extends HospitalMap {
         this.exitMarkers=[];
         this.lastSelection=undefined;
 
-        const opdItems=items.filter(r=>!r.isAdmit);
         const ipdItems=items.filter(r=>r.isAdmit);
+        const wellnessItems=items.filter(r=>isWellnessRoom(r));
+        const opdItems=items.filter(r=>!r.isAdmit&&!isWellnessRoom(r));
 
         const bedRows=Math.max(0,...ipdItems.map(r=>Math.ceil((r.kind==='ward'?r.bed_inventory.filter(b=>!b.outside).length:this.bedCapacities.get(r.code))/(r.kind==='ward'?8:4))));
         const outsideRows=Math.max(0,...ipdItems.map(r=>Math.ceil((r.bed_inventory||[]).filter(b=>b.outside).length/4)));
         this.corridorHalf=Math.max(4,outsideRows?outsideRows*2.8+2.4:4);
-        const maxOverflow=Math.max(0,...opdItems.map(r=>Number(r.count)-(this.options.zoneMode!==false?Math.min(50,Math.max(1,Number(r.capacity)||50)):50)));
+        const maxOverflow=Math.max(0,...items.filter(r=>!r.isAdmit).map(r=>Number(r.count)-(this.options.zoneMode!==false?Math.min(50,Math.max(1,Number(r.capacity)||50)):50)));
         this.roomDepth=Math.max(12.4,Math.ceil(maxOverflow/3)*.78+2.3,bedRows*2.8+3);
         const wingStep=this.roomDepth*2+this.corridorHalf*2+6.2;
         const depthFor=item=>item.kind==='ward'?Math.max(12.4,Math.ceil(item.bed_inventory.filter(b=>!b.outside).length/8)*2.8+3):item.isAdmit?this.roomDepth:Math.max(12.4,Math.ceil(Math.max(0,Number(item.count)-(Number(item.capacity)||50))/3)*.78+2.3);
@@ -907,28 +946,45 @@ export class VisitHospitalMap extends HospitalMap {
         this.exitWings=[];
         const builtRooms=[];
         let allMinZ=Infinity, allMaxZ=-Infinity;
+        let worldMinX=Infinity, worldMaxX=-Infinity;
+        let cursorRightX=0;
+        let prevHasBuilding=false;
+        let prevMinZ=-this.corridorHalf-1, prevMaxZ=this.corridorHalf+1, prevCenterZ=0;
+        const courtyardGap=9.4;
 
-        // --- LEFT BUILDING: OPD / ER / One-Stop ---
+        const addCourtyard=(leftX, minZ, maxZ, walkwayZ1, walkwayZ2)=>{
+            const cx=leftX+courtyardGap/2;
+            this.boxAt(g,'#d5e8d9',cx,-.04,(minZ+maxZ)/2,courtyardGap,.08,maxZ-minZ);
+            this.boxAt(g,'#f6faf7',cx,.035,walkwayZ1,courtyardGap-.4,.035,3.2);
+            if(walkwayZ2!=null&&Math.abs(walkwayZ2-walkwayZ1)>.5){
+                this.boxAt(g,'#f6faf7',cx,.035,walkwayZ2,courtyardGap-.4,.035,2.6);
+            }
+            this.makePlant(leftX+2.8,walkwayZ1+3.4,g);
+            this.makePlant(leftX+2.8,walkwayZ1-3.4,g);
+            this.makePlant(leftX+courtyardGap-2.6,(walkwayZ2??walkwayZ1)+3.4,g);
+            this.makePlant(leftX+courtyardGap-2.6,(walkwayZ2??walkwayZ1)-3.4,g);
+        };
+
+        // --- BUILDING 1 (LEFT): OPD / ER / Dental ---
         const opdMaxSlot=opdItems.length?Math.max(...opdItems.map(r=>this.roomSlots.get(r.code))):0;
         const opdBanks=opdItems.length?Math.max(1,Math.ceil((opdMaxSlot+1)/(cols*2))):0;
         this.buildingWidth=opdItems.length?cols*14.2+4:0;
         this.spineX=opdItems.length?-cols*7.1-1.15:0;
-        this.exitX=this.buildingWidth/2+5.6;
+        this.exitX=this.buildingWidth/2+5.4;
 
-        let opdCenterZ=0, opdMinZ=-this.corridorHalf-1, opdMaxZ=this.corridorHalf+1;
         if(opdItems.length){
             const opdExtents=opdItems.map(item=>{
                 const slot=this.roomSlots.get(item.code),bank=Math.floor(slot/(cols*2)),side=slot%(cols*2)<cols?-1:1;
                 return {wing:bank*wingStep,side,depth:depthFor(item)};
             });
-            opdMinZ=Math.min(-this.corridorHalf,...opdExtents.map(r=>r.wing+(r.side<0?-this.corridorHalf-r.depth:this.corridorHalf)))-1;
-            opdMaxZ=Math.max((opdBanks-1)*wingStep+this.corridorHalf,...opdExtents.map(r=>r.wing+(r.side>0?this.corridorHalf+r.depth:-this.corridorHalf)))+1;
-            opdCenterZ=(opdMinZ+opdMaxZ)/2;
+            const opdMinZ=Math.min(-this.corridorHalf,...opdExtents.map(r=>r.wing+(r.side<0?-this.corridorHalf-r.depth:this.corridorHalf)))-1;
+            const opdMaxZ=Math.max((opdBanks-1)*wingStep+this.corridorHalf,...opdExtents.map(r=>r.wing+(r.side>0?this.corridorHalf+r.depth:-this.corridorHalf)))+1;
+            const opdCenterZ=(opdMinZ+opdMaxZ)/2;
             const opdDepth=opdMaxZ-opdMinZ;
-            allMinZ=Math.min(allMinZ,opdMinZ);
-            allMaxZ=Math.max(allMaxZ,opdMaxZ);
+            allMinZ=Math.min(allMinZ,opdMinZ);allMaxZ=Math.max(allMaxZ,opdMaxZ);
+            worldMinX=Math.min(worldMinX,-this.buildingWidth/2);
+            worldMaxX=Math.max(worldMaxX,this.buildingWidth/2);
 
-            // OPD Building foundation & corridor
             this.boxAt(g,'#c5d9e1',0,-.23,opdCenterZ,this.buildingWidth,.45,opdDepth);
             this.boxAt(g,'#ecf3f4',0,0,opdCenterZ,this.buildingWidth-.12,.04,opdDepth-.12);
             this.boxAt(g,'#fbfdfd',this.spineX,.035,opdCenterZ,1.9,.035,opdDepth-.2);
@@ -955,76 +1011,123 @@ export class VisitHospitalMap extends HospitalMap {
                 const capacity=this.options.zoneMode!==false?Math.min(50,Math.max(1,item.capacity)):50;
                 builtRooms.push({...item,depth,capacity,x:(local%cols-(cols-1)/2)*14.2,z:wingZ+side*(this.corridorHalf+depth/2),side,wingZ});
             });
+
+            cursorRightX=this.buildingWidth/2;
+            prevHasBuilding=true;
+            prevMinZ=opdMinZ;prevMaxZ=opdMaxZ;prevCenterZ=opdCenterZ;
         }
 
-        // --- COURTYARD + SEPARATE RIGHT BUILDING: IPD WARDS ---
-        const courtyardGap=opdItems.length?9.8:0;
-        const ipdBuildingWidth=ipdItems.length?Math.max(1,ipdCols)*14.2+4:0;
-        const ipdCenterX=ipdItems.length?(opdItems.length?this.buildingWidth/2+courtyardGap+ipdBuildingWidth/2:0):0;
+        // --- BUILDING 2 (MIDDLE): ส่งเสริมฯ, กายภาพ, แผนไทย, จิตเวช ---
+        if(wellnessItems.length){
+            const wCols=Math.max(1,wellnessCols);
+            const wWidth=wCols*14.2+4;
+            const wCenterX=prevHasBuilding?cursorRightX+courtyardGap+wWidth/2:0;
+            const wWingZ=prevHasBuilding?prevCenterZ:0;
+            if(!this.exitWings.length)this.exitWings.push(wWingZ);
 
+            const wExtents=wellnessItems.map(item=>{
+                const idx=this.wellnessSlots?.get(item.code)??0;
+                const side=idx<wCols?-1:1;
+                return {wing:wWingZ,side,depth:depthFor(item)};
+            });
+            const wMinZ=Math.min(wWingZ-this.corridorHalf,...wExtents.map(r=>r.wing+(r.side<0?-this.corridorHalf-r.depth:this.corridorHalf)))-1;
+            const wMaxZ=Math.max(wWingZ+this.corridorHalf,...wExtents.map(r=>r.wing+(r.side>0?this.corridorHalf+r.depth:-this.corridorHalf)))+1;
+            const wCenterZ=(wMinZ+wMaxZ)/2;
+            const wDepth=wMaxZ-wMinZ;
+            allMinZ=Math.min(allMinZ,wMinZ);allMaxZ=Math.max(allMaxZ,wMaxZ);
+            worldMinX=Math.min(worldMinX,wCenterX-wWidth/2);
+            worldMaxX=Math.max(worldMaxX,wCenterX+wWidth/2);
+
+            if(prevHasBuilding){
+                addCourtyard(cursorRightX,Math.min(prevMinZ,wMinZ),Math.max(prevMaxZ,wMaxZ),0,wWingZ);
+            }
+
+            // Distinct warm sage-green architectural styling for Wellness Building (ส่งเสริม/กายภาพ/แผนไทย/จิตเวช)
+            this.boxAt(g,'#bdd7be',wCenterX,-.23,wCenterZ,wWidth,.45,wDepth);
+            this.boxAt(g,'#edf6ec',wCenterX,0,wCenterZ,wWidth-.12,.04,wDepth-.12);
+            this.boxAt(g,'#fbfefb',wCenterX,.035,wWingZ,wWidth-.2,.035,this.corridorHalf*2);
+            this.boxAt(g,'#9cc49f',wCenterX,.06,wWingZ,wWidth-.2,.012,.07);
+            // Entrance frame on left wall + east doorway
+            for(const offset of [-1.5,1.5])this.boxAt(g,'#4b8f62',wCenterX-wWidth/2+.35,1.15,wWingZ+offset,.16,2.3,.16);
+            this.boxAt(g,'#4b8f62',wCenterX-wWidth/2+.35,2.3,wWingZ,.18,.22,3.16);
+            for(const offset of [-1.5,1.5])this.boxAt(g,'#4b8f62',wCenterX+wWidth/2-.35,1.15,wWingZ+offset,.16,2.3,.16);
+            this.boxAt(g,'#4b8f62',wCenterX+wWidth/2-.35,2.3,wWingZ,.18,.22,3.16);
+            if(!opdItems.length){
+                this.buildingWidth=wWidth;
+                this.exitX=wCenterX+wWidth/2+5.4;
+                const exitSign=this.marker('046','ออก →','ทางออก · กลับบ้าน',new THREE.Vector3(wCenterX+wWidth/2+.6,2.2,wWingZ),'#4b8f62','above',3,'exit');
+                exitSign.isExit=true;
+                exitSign.element.classList.add('mf-exit-marker');
+                this.exitMarkers.push(exitSign);
+            }
+
+            wellnessItems.forEach(item=>{
+                const idx=this.wellnessSlots?.get(item.code)??0;
+                const side=idx<wCols?-1:1;
+                const col=idx%wCols;
+                const depth=depthFor(item);
+                const capacity=this.options.zoneMode!==false?Math.min(50,Math.max(1,item.capacity)):50;
+                const x=wCenterX+(col-(wCols-1)/2)*14.2;
+                builtRooms.push({...item,depth,capacity,x,z:wWingZ+side*(this.corridorHalf+depth/2),side,wingZ:wWingZ});
+            });
+
+            cursorRightX=wCenterX+wWidth/2;
+            prevHasBuilding=true;
+            prevMinZ=wMinZ;prevMaxZ=wMaxZ;prevCenterZ=wCenterZ;
+        }
+
+        // --- BUILDING 3 (RIGHT): IPD WARDS ---
         if(ipdItems.length){
-            const ipdWingZ=opdItems.length?opdCenterZ:0;
+            const iCols=Math.max(1,ipdCols);
+            const ipdBuildingWidth=iCols*14.2+4;
+            const ipdCenterX=prevHasBuilding?cursorRightX+courtyardGap+ipdBuildingWidth/2:0;
+            const ipdWingZ=prevHasBuilding?prevCenterZ:0;
             if(!this.exitWings.length)this.exitWings.push(ipdWingZ);
+
             const ipdExtents=ipdItems.map(item=>{
                 const idx=this.ipdSlots?.get(item.code)??0;
-                const side=idx<ipdCols?-1:1;
+                const side=idx<iCols?-1:1;
                 return {wing:ipdWingZ,side,depth:depthFor(item)};
             });
             const ipdMinZ=Math.min(ipdWingZ-this.corridorHalf,...ipdExtents.map(r=>r.wing+(r.side<0?-this.corridorHalf-r.depth:this.corridorHalf)))-1;
             const ipdMaxZ=Math.max(ipdWingZ+this.corridorHalf,...ipdExtents.map(r=>r.wing+(r.side>0?this.corridorHalf+r.depth:-this.corridorHalf)))+1;
             const ipdCenterZ=(ipdMinZ+ipdMaxZ)/2;
             const ipdDepth=ipdMaxZ-ipdMinZ;
-            allMinZ=Math.min(allMinZ,ipdMinZ);
-            allMaxZ=Math.max(allMaxZ,ipdMaxZ);
+            allMinZ=Math.min(allMinZ,ipdMinZ);allMaxZ=Math.max(allMaxZ,ipdMaxZ);
+            worldMinX=Math.min(worldMinX,ipdCenterX-ipdBuildingWidth/2);
+            worldMaxX=Math.max(worldMaxX,ipdCenterX+ipdBuildingWidth/2);
 
-            // Green landscaped courtyard between OPD (left) and IPD (right)
-            if(opdItems.length){
-                const lawnCenterX=this.buildingWidth/2+courtyardGap/2;
-                const lawnMinZ=Math.min(opdMinZ,ipdMinZ);
-                const lawnMaxZ=Math.max(opdMaxZ,ipdMaxZ);
-                this.boxAt(g,'#d5e8d9',lawnCenterX,-.04,(lawnMinZ+lawnMaxZ)/2,courtyardGap,.08,lawnMaxZ-lawnMinZ);
-                // Paved exit & inter-building walkway
-                this.boxAt(g,'#f6faf7',lawnCenterX,.035,0,courtyardGap-.4,.035,3.2);
-                if(Math.abs(ipdWingZ)>.5){
-                    this.boxAt(g,'#f6faf7',lawnCenterX,.035,ipdWingZ,courtyardGap-.4,.035,2.6);
-                }
-                this.makePlant(this.buildingWidth/2+3.2,3.4,g);
-                this.makePlant(this.buildingWidth/2+3.2,-3.4,g);
-                this.makePlant(ipdCenterX-ipdBuildingWidth/2-2.6,ipdWingZ+3.4,g);
-                this.makePlant(ipdCenterX-ipdBuildingWidth/2-2.6,ipdWingZ-3.4,g);
+            if(prevHasBuilding){
+                addCourtyard(cursorRightX,Math.min(prevMinZ,ipdMinZ),Math.max(prevMaxZ,ipdMaxZ),prevCenterZ,ipdWingZ);
             }
 
-            // Distinct IPD Building foundation, slab & central corridor (cool blue-slate architectural theme)
+            // Distinct cool blue-slate architectural styling for IPD Building
             this.boxAt(g,'#b7cfe0',ipdCenterX,-.23,ipdCenterZ,ipdBuildingWidth,.45,ipdDepth);
             this.boxAt(g,'#e9f2f7',ipdCenterX,0,ipdCenterZ,ipdBuildingWidth-.12,.04,ipdDepth-.12);
             this.boxAt(g,'#fbfdff',ipdCenterX,.035,ipdWingZ,ipdBuildingWidth-.2,.035,this.corridorHalf*2);
             this.boxAt(g,'#9fc2db',ipdCenterX,.06,ipdWingZ,ipdBuildingWidth-.2,.012,.07);
-            // IPD entrance doorway facing the courtyard on left wall
             for(const offset of [-1.5,1.5])this.boxAt(g,'#4b84ad',ipdCenterX-ipdBuildingWidth/2+.35,1.15,ipdWingZ+offset,.16,2.3,.16);
             this.boxAt(g,'#4b84ad',ipdCenterX-ipdBuildingWidth/2+.35,2.3,ipdWingZ,.18,.22,3.16);
 
             ipdItems.forEach(item=>{
                 const idx=this.ipdSlots?.get(item.code)??0;
-                const side=idx<ipdCols?-1:1;
-                const col=idx%ipdCols;
+                const side=idx<iCols?-1:1;
+                const col=idx%iCols;
                 const depth=depthFor(item);
                 const capacity=this.bedCapacities.get(item.code);
-                const x=ipdCenterX+(col-(ipdCols-1)/2)*14.2;
+                const x=ipdCenterX+(col-(iCols-1)/2)*14.2;
                 builtRooms.push({...item,depth,capacity,x,z:ipdWingZ+side*(this.corridorHalf+depth/2),side,wingZ:ipdWingZ});
             });
-        } else if(opdItems.length){
-            // No IPD building: standard green lawn on right of OPD building
-            this.boxAt(g,'#d5e8d9',this.buildingWidth/2+3.8,-.04,opdCenterZ,7.6,.08,opdMaxZ-opdMinZ);
-            for(let b=0;b<opdBanks;b++){
-                const cz=b*wingStep;
-                this.boxAt(g,'#f6faf7',this.buildingWidth/2+3.3,.035,cz,6.8,.035,3.2);
-                this.makePlant(this.buildingWidth/2+3,cz+3,g);
-            }
+        } else if(prevHasBuilding){
+            // No IPD building: add green lawn on the east side of the rightmost building
+            this.boxAt(g,'#d5e8d9',cursorRightX+3.8,-.04,prevCenterZ,7.6,.08,prevMaxZ-prevMinZ);
+            this.boxAt(g,'#f6faf7',cursorRightX+3.3,.035,prevCenterZ,6.8,.035,3.2);
+            this.makePlant(cursorRightX+3,prevCenterZ+3,g);
+            worldMaxX=Math.max(worldMaxX,cursorRightX+7.6);
         }
 
         if(!Number.isFinite(allMinZ)){allMinZ=-10;allMaxZ=10;}
-        const worldMinX=opdItems.length?-this.buildingWidth/2:ipdCenterX-ipdBuildingWidth/2;
-        const worldMaxX=ipdItems.length?ipdCenterX+ipdBuildingWidth/2:(opdItems.length?this.buildingWidth/2+7.6:20);
+        if(!Number.isFinite(worldMinX)){worldMinX=-15;worldMaxX=15;}
         this.centerX=(worldMinX+worldMaxX)/2;
         this.width=(worldMaxX-worldMinX)+6;
         this.centerZ=(allMinZ+allMaxZ)/2;
