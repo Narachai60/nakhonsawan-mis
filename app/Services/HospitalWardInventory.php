@@ -44,7 +44,7 @@ class HospitalWardInventory
 
     public function readCached(string $date, DateTimeImmutable $now, string $key, array $config, int $ttlSeconds = 15): array
     {
-        $cacheKey = 'hospital_ward_inventory_v2_' . hash(
+        $cacheKey = 'hospital_ward_inventory_v3_' . hash(
             'sha256',
             $date . '|' . json_encode($config['inpatient'] ?? []) . '|' . $key
         );
@@ -60,6 +60,7 @@ class HospitalWardInventory
             }
 
             $ipdCode = $this->wardCode($config['inpatient']['ward_code'] ?? '01');
+            $homeCode = $this->wardCode($config['inpatient']['home_ward_code'] ?? '04');
 
             foreach ([
                 'bedno' => ['bedno', 'roomno', 'bed_order'],
@@ -73,18 +74,18 @@ class HospitalWardInventory
 
             $db = DB::connection('pgsql');
 
-            // Filter bedno strictly to Ward 01 via bedno.ward or roomno.ward (matching WardBedDashboardService).
+            // Filter bedno strictly to Ward 01 (IPD) and Ward 04 (HOME WARD) while keeping ward tag per row.
             $bedCols = $this->columns('bedno');
             $roomCols = $this->columns('roomno');
             if (in_array('ward', $bedCols, true)) {
                 $beds = $db->select(
-                    'SELECT b.bedno::text, b.roomno::text, b.bed_order FROM bedno b WHERE BTRIM(b.ward::text) = :ward ORDER BY b.roomno, b.bed_order, b.bedno',
-                    ['ward' => $ipdCode]
+                    'SELECT b.bedno::text, b.roomno::text, b.bed_order, BTRIM(b.ward::text) AS bed_ward FROM bedno b WHERE BTRIM(b.ward::text) IN (:ward, :home_ward) ORDER BY b.roomno, b.bed_order, b.bedno',
+                    ['ward' => $ipdCode, 'home_ward' => $homeCode]
                 );
             } elseif (in_array('roomno', $bedCols, true) && in_array('roomno', $roomCols, true) && in_array('ward', $roomCols, true)) {
                 $beds = $db->select(
-                    'SELECT b.bedno::text, b.roomno::text, b.bed_order FROM bedno b INNER JOIN roomno r ON BTRIM(r.roomno::text) = BTRIM(b.roomno::text) WHERE BTRIM(r.ward::text) = :ward ORDER BY b.roomno, b.bed_order, b.bedno',
-                    ['ward' => $ipdCode]
+                    'SELECT b.bedno::text, b.roomno::text, b.bed_order, BTRIM(r.ward::text) AS bed_ward FROM bedno b INNER JOIN roomno r ON BTRIM(r.roomno::text) = BTRIM(b.roomno::text) WHERE BTRIM(r.ward::text) IN (:ward, :home_ward) ORDER BY b.roomno, b.bed_order, b.bedno',
+                    ['ward' => $ipdCode, 'home_ward' => $homeCode]
                 );
             } else {
                 throw new \RuntimeException('Incomplete inpatient schema: bedno ward relation');
@@ -244,7 +245,13 @@ class HospitalWardInventory
         }
 
         $waiting = is_array($options['waiting_bed_numbers']) ? $options['waiting_bed_numbers'] : ['รอรับ', 'รอเตียง'];
+        $numericPattern = (string) ($options['numeric_bed_pattern'] ?? '~^(?:0?[1-9]|1[0-9]|2[0-4])$~D');
+        $specialPattern = (string) ($options['special_bed_pattern'] ?? '~^P.*$~iD');
+        $isolationPattern = (string) ($options['isolation_bed_pattern'] ?? '~^C.*$~iD');
+        $homeWardPattern = (string) ($options['home_ward_bed_pattern'] ?? '~^0(?:0[1-9]|10)$~D');
+
         $catalog = [];
+        $homeCatalog = [];
         $latest = [];
         $byAn = [];
         $patients = [];
@@ -256,11 +263,55 @@ class HospitalWardInventory
             if ($code === '') {
                 continue;
             }
-            $kind = $this->isWaitingBed($code, $waiting)
-                ? 'waiting'
-                : (preg_match($options['regular_bed_pattern'], $code)
-                    ? 'regular'
-                    : (preg_match($options['supplemental_bed_pattern'], $code) ? 'supplemental' : 'other'));
+            $rawBedWard = trim((string) ($bed['bed_ward'] ?? ''));
+            $bedWard = $rawBedWard !== '' ? $this->wardCode($rawBedWard) : '';
+
+            // HOME WARD (001..010) beds live in Ward 04 or match the 001-010 home ward pattern.
+            $isHomeBed = ($bedWard === $homeCode && !$this->isWaitingBed($code, $waiting))
+                || ($bedWard === '' && preg_match($homeWardPattern, $code));
+            if ($isHomeBed) {
+                $hid = 'hw:' . $code;
+                if (!isset($homeCatalog[$hid])) {
+                    $homeCatalog[$hid] = [
+                        'id' => $hid,
+                        'label' => $code,
+                        'kind' => 'home_ward',
+                        'room_number' => trim((string) ($bed['roomno'] ?? '')),
+                        'order' => is_numeric($bed['bed_order'] ?? null) ? (int) $bed['bed_order'] : PHP_INT_MAX,
+                        'outside' => false,
+                        'occupancy' => 'vacant',
+                    ];
+                }
+                if ($bedWard === $homeCode) {
+                    continue;
+                }
+            }
+
+            if ($bedWard !== '' && $bedWard !== $ipdCode) {
+                continue;
+            }
+
+            $kind = 'other';
+            $subKind = 'other';
+            if ($this->isWaitingBed($code, $waiting)) {
+                $kind = 'waiting';
+                $subKind = 'waiting';
+            } elseif (preg_match($options['regular_bed_pattern'], $code)) {
+                $kind = 'regular';
+                if (preg_match($specialPattern, $code)) {
+                    $subKind = 'special';
+                } elseif (preg_match($isolationPattern, $code)) {
+                    $subKind = 'isolation';
+                } elseif (preg_match($numericPattern, $code)) {
+                    $subKind = 'numeric';
+                } else {
+                    $subKind = 'numeric';
+                }
+            } elseif (preg_match($options['supplemental_bed_pattern'], $code)) {
+                $kind = 'supplemental';
+                $subKind = 'supplemental';
+            }
+
             $id = 'bed:' . $code;
             if (isset($catalog[$id])) {
                 $catalog[$id]['ambiguous'] = true;
@@ -270,6 +321,7 @@ class HospitalWardInventory
                 'id' => $id,
                 'label' => $code,
                 'kind' => $kind,
+                'sub_kind' => $subKind,
                 'room_number' => trim((string) ($bed['roomno'] ?? '')),
                 'order' => is_numeric($bed['bed_order'] ?? null) ? (int) $bed['bed_order'] : PHP_INT_MAX,
                 'outside' => false,
@@ -324,7 +376,9 @@ class HospitalWardInventory
         }
 
         $occupants = [];
+        $homeOccupants = [];
         $unassigned = 0;
+        $subPatientCounts = ['numeric' => 0, 'special' => 0, 'isolation' => 0, 'supplemental' => 0];
         $nowTs = $now->getTimestamp();
         $tz = new DateTimeZone('Asia/Bangkok');
 
@@ -380,6 +434,34 @@ class HospitalWardInventory
                 $home['patients']++;
                 $profile = $this->appearance($row, $date, $config);
                 $home[$profile['sex'] === 'unknown' ? 'unknown_sex' : $profile['sex']]++;
+                // Place Home Ward patient on their real 001-010 bed when matched in homeCatalog
+                if ($bed !== null) {
+                    $rawCode = substr($bed, 4);
+                    $hwKey = 'hw:' . $rawCode;
+                    if (!isset($homeCatalog[$hwKey]) && ctype_digit($rawCode)) {
+                        $padded = str_pad($rawCode, 3, '0', STR_PAD_LEFT);
+                        if (isset($homeCatalog['hw:' . $padded])) {
+                            $hwKey = 'hw:' . $padded;
+                        }
+                    }
+                    if (isset($homeCatalog[$hwKey])) {
+                        $vn = trim((string) ($row['vn'] ?? ''));
+                        $hid = hash_hmac('sha256', $vn !== '' && $vnCounts[$vn] === 1 ? $date . '|' . $vn : $date . '|homeward|' . $an, $key);
+                        $patients[$hid] = [
+                            'id' => $hid,
+                            'ward_code' => 'HOME_WARD',
+                            'ward_name' => 'HOME WARD (001-010)',
+                            'bed_id' => $hwKey,
+                            'bed_label' => $homeCatalog[$hwKey]['label'],
+                            'room_number' => $homeCatalog[$hwKey]['room_number'],
+                            'outside' => false,
+                            'is_home_ward' => true,
+                            'admitted_at' => $admitted,
+                            'appearance' => $profile,
+                        ];
+                        $homeOccupants[$hwKey][] = $hid;
+                    }
+                }
                 continue;
             }
 
@@ -410,13 +492,22 @@ class HospitalWardInventory
             $ipd[$profile['sex'] === 'unknown' ? 'unknown_sex' : $profile['sex']]++;
             $ipd[$kind === 'regular' ? 'regular_patients' : 'supplemental_patients']++;
 
+            $subKind = $catalog[$bed]['sub_kind'] ?? ($kind === 'regular' ? 'numeric' : 'supplemental');
+            $subPatientCounts[$subKind] = ($subPatientCounts[$subKind] ?? 0) + 1;
+
             $vn = trim((string) ($row['vn'] ?? ''));
             $id = hash_hmac('sha256', $vn !== '' && $vnCounts[$vn] === 1 ? $date . '|' . $vn : $date . '|inpatient|' . $an, $key);
-            $code = $kind === 'regular' ? 'IPD' : 'IPD_EXTRA';
+            $wardMap = [
+                'numeric' => ['IPD', 'หอผู้ป่วยใน (1-24)'],
+                'special' => ['IPD_SPECIAL', 'ห้องพิเศษ (P)'],
+                'isolation' => ['IPD_ISOLATION', 'ห้องควบคุมโรค (C)'],
+                'supplemental' => ['IPD_EXTRA', 'เตียงแทรก (T)'],
+            ];
+            [$code, $wardName] = $wardMap[$subKind] ?? ['IPD', 'หอผู้ป่วยใน (1-24)'];
             $patients[$id] = [
                 'id' => $id,
                 'ward_code' => $code,
-                'ward_name' => $kind === 'regular' ? 'หอผู้ป่วยใน' : 'เตียงแทรกผู้ป่วยใน',
+                'ward_name' => $wardName,
                 'bed_id' => $bed,
                 'bed_label' => $catalog[$bed]['label'],
                 'room_number' => $catalog[$bed]['room_number'],
@@ -428,10 +519,20 @@ class HospitalWardInventory
         }
 
         $wards = [];
-        $counts = [];
+        $counts = [
+            'regular' => ['beds' => 0, 'occupied' => 0, 'free' => 0],
+            'supplemental' => ['beds' => 0, 'occupied' => 0, 'free' => 0],
+        ];
         $conflicts = 0;
-        foreach (['regular' => ['IPD', 'หอผู้ป่วยใน'], 'supplemental' => ['IPD_EXTRA', 'เตียงแทรกผู้ป่วยใน']] as $kind => [$code, $name]) {
-            $group = array_filter($catalog, fn ($b) => $b['kind'] === $kind);
+
+        $ipdGroups = [
+            'numeric' => ['IPD', 'หอผู้ป่วยใน (1-24)', 'regular'],
+            'special' => ['IPD_SPECIAL', 'ห้องพิเศษ (P)', 'regular'],
+            'isolation' => ['IPD_ISOLATION', 'ห้องควบคุมโรค (C)', 'regular'],
+            'supplemental' => ['IPD_EXTRA', 'เตียงแทรก (T)', 'supplemental'],
+        ];
+        foreach ($ipdGroups as $subKind => [$code, $name, $bucket]) {
+            $group = array_filter($catalog, fn ($b) => ($b['sub_kind'] ?? '') === $subKind);
             $used = 0;
             uasort(
                 $group,
@@ -455,7 +556,9 @@ class HospitalWardInventory
                 }
             }
             unset($bed);
-            $counts[$kind] = ['beds' => count($group), 'occupied' => $used, 'free' => count($group) - $used];
+            $counts[$bucket]['beds'] += count($group);
+            $counts[$bucket]['occupied'] += $used;
+            $counts[$bucket]['free'] += count($group) - $used;
             if ($group) {
                 $wards[] = [
                     'code' => $code,
@@ -464,12 +567,50 @@ class HospitalWardInventory
                         fn ($b) => array_intersect_key($b, array_flip(['id', 'label', 'room_number', 'outside', 'occupancy'])),
                         $group
                     )),
-                    'patients' => $kind === 'regular' ? $ipd['regular_patients'] : $ipd['supplemental_patients'],
+                    'patients' => $subPatientCounts[$subKind] ?? 0,
                     'occupied' => $used,
                     'waiting_patients' => 0,
                     'waiting_points' => 0,
+                    'cohort' => 'ipd',
                 ];
             }
+        }
+
+        // 5th IPD building room: HOME WARD (001-010, Ward 04) — separate cohort from IPD occupancy_percent!
+        if ($homeCatalog) {
+            uasort(
+                $homeCatalog,
+                fn ($a, $b) => ($a['order'] <=> $b['order']) ?: strnatcmp($a['label'], $b['label'])
+            );
+            $hwUsed = 0;
+            foreach ($homeCatalog as &$bed) {
+                $ids = $homeOccupants[$bed['id']] ?? [];
+                if ($ids) {
+                    $hwUsed++;
+                }
+                if (count($ids) > 1) {
+                    $bed['occupancy'] = 'unknown';
+                    foreach ($ids as $id) {
+                        $patients[$id]['bed_id'] = null;
+                    }
+                } elseif ($ids) {
+                    $bed['occupancy'] = 'occupied';
+                }
+            }
+            unset($bed);
+            $wards[] = [
+                'code' => 'HOME_WARD',
+                'name' => 'HOME WARD (001-010)',
+                'beds' => array_values(array_map(
+                    fn ($b) => array_intersect_key($b, array_flip(['id', 'label', 'room_number', 'outside', 'occupancy'])),
+                    $homeCatalog
+                )),
+                'patients' => $home['patients'],
+                'occupied' => $hwUsed,
+                'waiting_patients' => 0,
+                'waiting_points' => 0,
+                'cohort' => 'home_ward',
+            ];
         }
 
         $ipd['regular_beds'] = $counts['regular']['beds'];

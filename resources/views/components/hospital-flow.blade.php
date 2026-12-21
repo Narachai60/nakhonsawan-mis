@@ -30,7 +30,7 @@
    <p class="hf-map-hint">คลิกห้องหรือคนเพื่อดูรายละเอียด · ลากเพื่อเลื่อน · เลื่อนล้อเมาส์หรือกางนิ้วเพื่อซูม</p>
    <div id="hfMapError" class="hf-load-status" hidden>อุปกรณ์นี้แสดงภาพ 3D ไม่ได้ ยังเลือกดู Visit และจุดบริการได้ด้านล่าง</div>
   </div>
-  <aside class="hf-zones"><h4>จุดบริการ <span>OPD</span></h4><div id="hfZones"></div><section class="hf-ward-section"><h4>หอผู้ป่วยใน <span>IPD</span></h4><p id="hfWardStatus" class="hf-ward-note">กำลังอ่านทะเบียนเตียง…</p><div id="hfWardZones"></div><p class="hf-ward-note">เตียงหลัก 1–24 / 01–24 และ P, C (หอ 01) · เตียงแทรก T แสดงแยกห้อง · HOME WARD (หอ 04) แสดงยอดแยก · สีเขียว = เตียงว่าง, ฟ้า = มีผู้ป่วย, เทา = ข้อมูลขัดแย้ง</p></section></aside>
+  <aside class="hf-zones"><h4>จุดบริการ <span>OPD</span></h4><div id="hfZones"></div><section class="hf-ward-section"><h4>หอผู้ป่วยใน <span>IPD</span></h4><p id="hfWardStatus" class="hf-ward-note">กำลังอ่านทะเบียนเตียง…</p><div id="hfWardZones"></div><p class="hf-ward-note">ตึกผู้ป่วยในแยก 5 ห้องจริง: หอผู้ป่วยใน (1–24) · ห้องพิเศษ (P) · ห้องควบคุมโรค (C) · เตียงแทรก (T) · HOME WARD (001–010) · สีเขียว = เตียงว่าง, ฟ้า = มีผู้ป่วย, เทา = ข้อมูลขัดแย้ง</p></section></aside>
  </div>
  <p class="hf-avatar-legend" id="hfAvatarLegend">ตัวละครแยกเพศและช่วงวัยตามทะเบียน · ลักษณะเป็นภาพแทน ไม่ใช่รูปลักษณ์จริง</p>
  <div class="hf-pick"><label for="hfPicker">เลือก Visit</label><select id="hfPicker"><option value="">คลิกคนในผัง หรือเลือกเลขคิว</option></select></div>

@@ -49,17 +49,19 @@ check(($config['home_delivery_rx_departments'] ?? []) === ['034'], 'home_deliver
 
 $expectedZoneOrder = [
     'registration', 'screening', 'doctor', 'lab', 'xray', 'finance', 'pharmacy',
-    'er', 'dental', 'thai_med', 'rehab', 'anc_pp', 'psych',
+    'er', 'anc', 'dental', 'tb', 'thai_med', 'rehab', 'pp', 'psych',
 ];
-check(array_keys($config['zones'] ?? []) === $expectedZoneOrder, 'All 13 Maewong zones defined in exact flow order');
+check(array_keys($config['zones'] ?? []) === $expectedZoneOrder, 'All 15 Maewong zones defined in exact campus order');
 check(($config['zones']['lab']['departments'] ?? []) === ['001'], 'lab zone contains ONLY 001 (017 and 003 removed)');
 check(($config['zones']['xray']['departments'] ?? []) === ['017'], 'xray zone maps 017');
 check(($config['zones']['finance']['departments'] ?? []) === ['007'], 'finance zone contains ONLY 007 (039 removed)');
 check(($config['zones']['pharmacy']['departments'] ?? []) === ['010'], 'pharmacy zone contains ONLY 010 (034 removed)');
 check(($config['zones']['thai_med']['departments'] ?? []) === ['005'], 'thai_med zone maps 005');
 check(($config['zones']['rehab']['departments'] ?? []) === ['016', '025'], 'rehab zone maps 016 and 025');
-check(($config['zones']['anc_pp']['departments'] ?? []) === ['012', '029', '002', '004', '019'], 'anc_pp zone maps 012, 029, 002, 004, 019');
-check(($config['zones']['psych']['departments'] ?? []) === ['047'], 'psych zone maps 047');
+check(($config['zones']['anc']['departments'] ?? []) === ['029', '004', '019'], 'anc zone maps 029, 004, 019 in Admin building');
+check(($config['zones']['pp']['departments'] ?? []) === ['012', '002'], 'pp zone maps 012, 002 in Anniversary building');
+check(($config['zones']['tb']['departments'] ?? []) === ['028'], 'tb zone maps 028 in Admin building');
+check(($config['zones']['psych']['departments'] ?? []) === ['047'], 'psych zone maps 047 in Anniversary building');
 check(($config['zones']['dental']['departments'] ?? []) === ['011'], 'dental zone maps 011');
 check(($config['zones']['er']['departments'] ?? []) === ['030'], 'er zone maps 030');
 
@@ -266,7 +268,7 @@ check(!isset($v9['time_issues']['service6']), 'V9 service6_dep=005 accepted with
 
 // V10 ANC 029 One-Stop
 $v10 = $byId[$vid('SYN-VN-10')];
-check($v10['completion']['anc_pp_done_at'] === $ts('15:35:00'), 'V10 029 OPD-SCREEN span routed to anc_pp_done_at');
+check($v10['completion']['anc_done_at'] === $ts('15:35:00'), 'V10 029 OPD-SCREEN span routed to anc_done_at');
 check($v10['completion']['screen_done_at'] === null, 'V10 029 OPD-SCREEN span does NOT leak into screen_done_at');
 
 // V11 service1=006 + service5/service6 non-monotonic + rcpt_print
@@ -304,7 +306,7 @@ check(str_contains($sourceSrc, 'VN_CHUNK_SIZE = 500'), 'HospitalFlowSource chunk
 check(str_contains($sourceSrc, 'SCHEMA_CACHE_TTL = 900'), 'HospitalFlowSource caches Schema::getColumnListing for 15m');
 
 $controllerSrc = (string) file_get_contents($root . '/app/Http/Controllers/HospitalFlowController.php');
-check(str_contains($controllerSrc, 'hospital_flow_v7_realtime_'), 'HospitalFlowController uses v7 realtime cache key');
+check(str_contains($controllerSrc, 'hospital_flow_v8_campus_'), 'HospitalFlowController uses v8 campus cache key');
 check(str_contains($controllerSrc, 'JSON_INVALID_UTF8_SUBSTITUTE'), 'HospitalFlowController sets JSON_INVALID_UTF8_SUBSTITUTE');
 check(str_contains($controllerSrc, 'readCached('), 'HospitalFlowController uses shared HospitalWardInventory::readCached()');
 

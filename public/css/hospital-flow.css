@@ -136,6 +136,7 @@
 .hf-shell .mf-room-marker.is-active-room{background:#ffffff;box-shadow:0 3px 10px rgba(24,62,58,.2)}
 .hf-shell .mf-room-marker.is-selected{background:#eaf9f5;box-shadow:0 0 0 2.5px var(--room-accent,#279b89)}
 .hf-shell .mf-exit-marker{background:#e7f7f2;border-color:#289789;border-left-width:1.5px;color:#155e55;font-weight:700;padding:4px 10px}
+.hf-shell .mf-building-tag{position:absolute;top:0;left:0;pointer-events:none;width:max-content;padding:2px 8px;border-radius:999px;border:1.5px solid #289789;background:#ffffffeb;font:700 10.5px Tahoma,sans-serif;line-height:1.35;white-space:nowrap;box-shadow:0 2px 6px rgba(24,62,58,.12);z-index:2}
 .hf-shell .mf-bed-marker{font-size:10px;min-height:22px;padding:2px 5px;border-radius:5px;background:#ffffffed;border:1px solid var(--room-accent,#649fc9);border-left-width:1px}
 
 .hf-avatar-legend{margin:0;padding:9px 14px;background:#f2f8f6;border-top:1px solid var(--hf-line);font-size:11px;line-height:1.7;color:#5c7772}

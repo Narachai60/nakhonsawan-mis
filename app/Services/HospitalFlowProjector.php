@@ -324,7 +324,9 @@ class HospitalFlowProjector
                 'dental_done_at' => null,
                 'thai_med_done_at' => null,
                 'rehab_done_at' => null,
-                'anc_pp_done_at' => null,
+                'anc_done_at' => null,
+                'pp_done_at' => null,
+                'tb_done_at' => null,
                 'psych_done_at' => null,
                 'xray_done_at' => null,
             ];
@@ -444,9 +446,17 @@ class HospitalFlowProjector
                     if ($completion['rehab_done_at'] === null || $effectiveEnd > $completion['rehab_done_at']) {
                         $completion['rehab_done_at'] = $effectiveEnd;
                     }
-                } elseif ($zone === 'anc_pp') {
-                    if ($completion['anc_pp_done_at'] === null || $effectiveEnd > $completion['anc_pp_done_at']) {
-                        $completion['anc_pp_done_at'] = $effectiveEnd;
+                } elseif ($zone === 'anc') {
+                    if ($completion['anc_done_at'] === null || $effectiveEnd > $completion['anc_done_at']) {
+                        $completion['anc_done_at'] = $effectiveEnd;
+                    }
+                } elseif ($zone === 'pp') {
+                    if ($completion['pp_done_at'] === null || $effectiveEnd > $completion['pp_done_at']) {
+                        $completion['pp_done_at'] = $effectiveEnd;
+                    }
+                } elseif ($zone === 'tb') {
+                    if ($completion['tb_done_at'] === null || $effectiveEnd > $completion['tb_done_at']) {
+                        $completion['tb_done_at'] = $effectiveEnd;
                     }
                 } elseif ($zone === 'psych') {
                     if ($completion['psych_done_at'] === null || $effectiveEnd > $completion['psych_done_at']) {
@@ -708,8 +718,12 @@ class HospitalFlowProjector
                     $completion['thai_med_done_at'] = $t;
                 } elseif (in_array($d, ['016', '025'], true) && $completion['rehab_done_at'] === null && !isset($inProgressZones['rehab'])) {
                     $completion['rehab_done_at'] = $t;
-                } elseif (in_array($d, ['012', '029', '002', '004', '019'], true) && $completion['anc_pp_done_at'] === null && !isset($inProgressZones['anc_pp'])) {
-                    $completion['anc_pp_done_at'] = $t;
+                } elseif (in_array($d, ['029', '004', '019'], true) && $completion['anc_done_at'] === null && !isset($inProgressZones['anc'])) {
+                    $completion['anc_done_at'] = $t;
+                } elseif (in_array($d, ['012', '002'], true) && $completion['pp_done_at'] === null && !isset($inProgressZones['pp'])) {
+                    $completion['pp_done_at'] = $t;
+                } elseif ($d === '028' && $completion['tb_done_at'] === null && !isset($inProgressZones['tb'])) {
+                    $completion['tb_done_at'] = $t;
                 } elseif ($d === '047' && $completion['psych_done_at'] === null && !isset($inProgressZones['psych'])) {
                     $completion['psych_done_at'] = $t;
                 } elseif ($d === '011' && $completion['dental_done_at'] === null && !isset($inProgressZones['dental'])) {

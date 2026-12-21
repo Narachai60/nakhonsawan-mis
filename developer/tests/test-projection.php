@@ -30,8 +30,9 @@ check($ipd['new_today']===3&&$ipd['discharged_today']===1,'Today admissions incl
 check($home['patients']===3&&$home['male']===1&&$home['female']===2&&$home['capacity']===5,'HOME WARD uses ipt.ward=04 including no-bed patient, ward bedcount capacity');
 check($home['new_today']===2&&$home['discharged_today']===1,'Separate HOME WARD daily counters');
 check($data['dashboard_summary']['unassigned']===3,'Unknown/unmatched/future-only assignment is explicitly excluded, not put on a random bed');
-check(count($data['wards'])===2&&count($data['wards'][0]['beds'])===30&&count($data['wards'][1]['beds'])===20,'Map contains regular and T beds only');
-check(count($data['patients'])===5&&$data['summary']['waiting_patients']===0,'Map excludes HOME WARD and holding people');
+$wardsByCode=[];foreach($data['wards'] as $w)$wardsByCode[$w['code']]=$w;
+check(count($data['wards'])===5&&count($wardsByCode['IPD']['beds'])===24&&count($wardsByCode['IPD_SPECIAL']['beds'])===4&&count($wardsByCode['IPD_ISOLATION']['beds'])===2&&count($wardsByCode['IPD_EXTRA']['beds'])===20&&count($wardsByCode['HOME_WARD']['beds'])===5,'Map splits IPD into 1-24 (24), Special P (4), Isolation C (2), Supplemental T (20), and HOME WARD 001-005 (5)');
+check(count(array_filter($data['patients'],fn($p)=>empty($p['is_home_ward'])))===5&&$data['summary']['waiting_patients']===0,'Ward 01 IPD map contains 5 active patients and excludes holding people');
 check(!preg_match('/"(?:an|vn|hn|birthday|dchdate)"|SYNTHETIC-(?:AN|VN)-/',json_encode($data)),'No identifiers in public snapshot');
 $missing=$beds;array_shift($missing);check(snapshot($missing)['summary']['beds']===29,'No fabricated bed to reach 30');
 $more=$beds;foreach(['01','P5','C3','T21','0001','25'] as $i=>$code)$more[]=['bedno'=>$code,'roomno'=>'001','bed_order'=>200+$i];

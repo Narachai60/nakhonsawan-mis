@@ -21,9 +21,9 @@ $service = new App\Services\HospitalWardInventory();
 // 1. Verify source code enforces Ward 01 bedno filter and prefers live iptadm.bedno
 $wardSrc = (string) file_get_contents(__DIR__ . '/../../app/Services/HospitalWardInventory.php');
 check(
-    str_contains($wardSrc, "WHERE BTRIM(b.ward::text) = :ward")
-    && str_contains($wardSrc, "WHERE BTRIM(r.ward::text) = :ward"),
-    'HospitalWardInventory::read() filters bedno strictly to Ward 01 via bedno.ward or roomno.ward'
+    str_contains($wardSrc, "WHERE BTRIM(b.ward::text) IN (:ward, :home_ward)")
+    && str_contains($wardSrc, "WHERE BTRIM(r.ward::text) IN (:ward, :home_ward)"),
+    'HospitalWardInventory::read() filters bedno strictly to Ward 01 and Home Ward 04 via bedno.ward or roomno.ward'
 );
 check(
     str_contains($wardSrc, 'ia.bedno::text AS live_bedno')

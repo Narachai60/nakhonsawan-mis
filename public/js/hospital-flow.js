@@ -542,6 +542,7 @@
    p90WaitMin: z.p90_wait_min != null ? Math.round(z.p90_wait_min) : null,
    densityLevel: z.density_level,
    accentColor: z.accent_color,
+   building: z.building || 'admin',
    wing: z.wing || 'top',
    group: z.group || 'opd',
    order: z.order ?? idx,

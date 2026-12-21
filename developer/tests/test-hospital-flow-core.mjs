@@ -42,8 +42,11 @@ const config = {
     er: { name: 'ห้องฉุกเฉิน', code: '030', capacity: 12, departments: ['030'], wing: 'bottom', group: 'er', order: 8 },
     dental: { name: 'ห้องทันตกรรม', code: '011', capacity: 15, departments: ['011'], wing: 'bottom', group: 'onestop', order: 9 },
     thai_med: { name: 'แพทย์แผนไทย', code: '005', capacity: 12, departments: ['005'], wing: 'bottom', group: 'onestop', order: 10 },
-    rehab: { name: 'กายภาพบำบัด', code: '016', capacity: 12, departments: ['016'], wing: 'bottom', group: 'onestop', order: 11 },
-    anc_pp: { name: 'ส่งเสริมฯ / ANC', code: '012', capacity: 15, departments: ['012', '029'], wing: 'bottom', group: 'onestop', order: 12 },
+    anc: { name: 'คลินิกฝากครรภ์ (ANC)', code: '029', capacity: 15, departments: ['029', '004', '019'], building: 'admin', wing: 'bottom', group: 'onestop', order: 9 },
+    tb: { name: 'คลินิกวัณโรค (TB)', code: '028', capacity: 12, departments: ['028'], building: 'admin', wing: 'bottom', group: 'onestop', order: 11 },
+    rehab: { name: 'กายภาพบำบัด', code: '016', capacity: 12, departments: ['016', '025'], building: 'rehab', wing: 'top', group: 'onestop', order: 13 },
+    pp: { name: 'ส่งเสริมสุขภาพ', code: '012', capacity: 15, departments: ['012', '002'], building: 'anniversary', wing: 'bottom', group: 'onestop', order: 14 },
+    psych: { name: 'คลินิกจิตเวช', code: '047', capacity: 12, departments: ['047'], building: 'anniversary', wing: 'bottom', group: 'onestop', order: 15 },
   },
 };
 
@@ -60,7 +63,10 @@ const emptyCompletion = () => ({
   dental_done_at: null,
   thai_med_done_at: null,
   rehab_done_at: null,
-  anc_pp_done_at: null,
+  anc_done_at: null,
+  pp_done_at: null,
+  tb_done_at: null,
+  psych_done_at: null,
   xray_done_at: null,
 });
 
@@ -248,13 +254,15 @@ test('017 X-ray orders and department route to xray zone (not lab)', () => {
   assert.equal(ss.status, 'in_service');
 });
 
-// 6. One-Stop clinics (005 thai_med, 016 rehab, 012/029 anc_pp, 011 dental)
-test('One-Stop clinics 005/016/012/029/011 route to own zones and exit cleanly without leaking to doctor/finance', () => {
+// 6. One-Stop clinics (005 thai_med, 016 rehab, 012 pp, 029 anc, 028 tb, 047 psych, 011 dental)
+test('One-Stop clinics 005/016/012/029/028/047/011 route to own zones and exit cleanly without leaking to doctor/finance', () => {
   const cases = [
     ['005', 'thai_med', 'thai_med_done_at', { service6: ts('16:10:00') }],
     ['016', 'rehab', 'rehab_done_at', { service9: ts('16:10:00') }],
-    ['012', 'anc_pp', 'anc_pp_done_at', {}],
-    ['029', 'anc_pp', 'anc_pp_done_at', {}],
+    ['012', 'pp', 'pp_done_at', {}],
+    ['029', 'anc', 'anc_done_at', {}],
+    ['028', 'tb', 'tb_done_at', {}],
+    ['047', 'psych', 'psych_done_at', {}],
     ['011', 'dental', 'dental_done_at', { service10: ts('16:10:00') }],
   ];
   for (const [dep, expectedZone, doneKey, extraTimes] of cases) {
