@@ -238,7 +238,7 @@
 
  function state(v, at, arg3, arg4, arg5) {
   if (!v || !known(v.opened, at)) return null;
-  const { config, snapshotAt } = parseStateArgs(arg3, arg4, arg5);
+  const { config, snapshotAt, replay } = parseStateArgs(arg3, arg4, arg5);
   const zonesConfig = config?.zones || {};
   const { exitDeps, admitDeps, backofficeDeps, homeDeliveryDeps } = configLists(config);
 
@@ -464,6 +464,59 @@
    if (!laterSpanExists && !laterCompletionExists && at - sp.begin_at <= maxSpanSec) {
     activeSpan = sp;
     break;
+   }
+  }
+
+  // 0. LIVE GROUND-TRUTH MODE (HOSxP XE v4 ovst.ovstost + ovst.cur_dep):
+  // Confirmed on Maewong Hospital DB: ovstost = '00' means currently receiving care;
+  // any other code (99, 95, 97, 64, 62, ...) means discharged/completed/cancelled/referred.
+  const ovstost = v.ovstost != null && String(v.ovstost).trim() !== '' ? String(v.ovstost).trim() : null;
+  const isLiveSnapshot = !replay && (snapshotAt === null || at >= snapshotAt);
+  if (isLiveSnapshot && ovstost !== null) {
+   if (ovstost !== '00') {
+    const reason = v.ovstost_name
+     ? v.ovstost_name + ' (ovstost ' + ovstost + ')'
+     : 'จำหน่ายแล้ว (ovstost ' + ovstost + ')';
+    const exitTime =
+     [dispensedAt, financeDoneAt, erInfo.finishAt, doctorDoneAt, dentalDoneAt, ancDoneAt, tbDoneAt, thaiMedDoneAt, rehabDoneAt, ppDoneAt, psychDoneAt, otherClinicDoneAt, currentTime, last]
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b)
+      .at(-1) ?? last;
+    return done(reason, 'confirmed', exitTime, v.admitted ? 'admitted' : 'home');
+   }
+   // ovstost === '00' (confirmed STILL ACTIVE in hospital) -> trust ovst.cur_dep directly!
+   if (v.admitted) {
+    return done('รับไว้เป็นผู้ป่วยใน (IPD)', 'confirmed', currentTime ?? last, 'admitted');
+   }
+   if (isExitCur) {
+    return done('ส่งกลับบ้าน', 'confirmed', currentTime ?? last, 'home');
+   }
+   if (!isBackofficeCur && !isHomeDeliveryCur && curZone && zonesConfig[curZone]) {
+    const curQueue = queues
+     .filter((q) => zoneFor(q.department_code, config) === curZone && !['F', 'C', 'D', 'X'].includes(String(q.status || '').toUpperCase()) && !known(q.finished_at, at))
+     .at(-1);
+    const inServiceNow =
+     (activeSpan && activeSpan.zone === curZone) ||
+     Boolean(curQueue && known(curQueue.accepted_at, at)) ||
+     (curZone === 'dental' && dentalBegin !== null && dentalEnd === null);
+    const liveStatus = inServiceNow ? 'in_service' : 'waiting';
+    const livePhase = inServiceNow ? servicePhaseFor(curZone) : waitPhaseFor(curZone);
+    const liveWaitStart = curZone === 'er' || liveStatus !== 'waiting' ? null : (currentTime ?? v.opened);
+    const liveWaitMin = liveWaitStart !== null ? minute(liveWaitStart, at) : null;
+    return {
+     id: v.id,
+     source: v,
+     zone: curZone,
+     phase: livePhase,
+     status: liveStatus,
+     label: labels[livePhase] || (zonesConfig[curZone]?.name || curZone),
+     basis: 'ovst.cur_dep',
+     queue_no: curZone === 'er' ? null : v.queue_no ?? null,
+     wait: liveWaitMin,
+     wait_start: liveWaitStart,
+     exit: null,
+     last,
+    };
    }
   }
 

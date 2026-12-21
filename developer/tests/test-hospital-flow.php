@@ -306,7 +306,7 @@ check(str_contains($sourceSrc, 'VN_CHUNK_SIZE = 500'), 'HospitalFlowSource chunk
 check(str_contains($sourceSrc, 'SCHEMA_CACHE_TTL = 900'), 'HospitalFlowSource caches Schema::getColumnListing for 15m');
 
 $controllerSrc = (string) file_get_contents($root . '/app/Http/Controllers/HospitalFlowController.php');
-check(str_contains($controllerSrc, 'hospital_flow_v8_campus_'), 'HospitalFlowController uses v8 campus cache key');
+check(str_contains($controllerSrc, 'hospital_flow_v9_curdep_'), 'HospitalFlowController uses v9 cur_dep/ovstost cache key');
 check(str_contains($controllerSrc, 'JSON_INVALID_UTF8_SUBSTITUTE'), 'HospitalFlowController sets JSON_INVALID_UTF8_SUBSTITUTE');
 check(str_contains($controllerSrc, 'readCached('), 'HospitalFlowController uses shared HospitalWardInventory::readCached()');
 

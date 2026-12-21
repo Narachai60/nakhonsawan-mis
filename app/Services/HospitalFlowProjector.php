@@ -194,6 +194,14 @@ class HospitalFlowProjector
             }
         }
 
+        $ovstostNames = [];
+        foreach ($tables['ovstost_lookup'] ?? [] as $r) {
+            $code = trim((string) ($r['ovstost'] ?? ''));
+            if ($code !== '') {
+                $ovstostNames[$code] = trim((string) ($r['name'] ?? $code));
+            }
+        }
+
         $visits = [];
         $pcu = [];
         $satellite = [];
@@ -216,6 +224,9 @@ class HospitalFlowProjector
 
             $main = $this->code($row['main_dep'] ?? '');
             $curDep = $this->code($row['cur_dep'] ?? '');
+            $ovstostRaw = trim((string) ($row['ovstost'] ?? ''));
+            $ovstost = $ovstostRaw !== '' ? str_pad($ovstostRaw, 2, '0', STR_PAD_LEFT) : null;
+            $ovstostName = $ovstost !== null ? ($ovstostNames[$ovstost] ?? $ovstostNames[$ovstostRaw] ?? null) : null;
             $spcltyRaw = trim((string) ($row['spclty'] ?? ''));
             $spcltyNorm = $spcltyRaw !== '' ? ltrim($spcltyRaw, '0') : '';
             $an = trim((string) ($row['an'] ?? ''));
@@ -843,6 +854,8 @@ class HospitalFlowProjector
                 'main_name' => $names[$main] ?? $main,
                 'cur_dep' => $curDep,
                 'cur_time' => $cur,
+                'ovstost' => $ovstost,
+                'ovstost_name' => $ovstostName,
                 'opened' => $opened,
                 'queue_no' => trim((string) ($row['oqueue'] ?? '')) !== '' ? (string) $row['oqueue'] : null,
                 'admitted' => $admitted,

@@ -95,6 +95,9 @@ class HospitalFlowSource
         } else {
             $this->warnings[] = 'ไม่มีคอลัมน์ ovst.spclty';
         }
+        if (in_array('ovstost', $ovstCols, true)) {
+            $ovstSelect[] = 'ovstost';
+        }
 
         foreach ([
             'service_time' => ['vn'],
@@ -126,9 +129,25 @@ class HospitalFlowSource
             ->map(fn ($r) => (array) $r)
             ->all();
 
+        $ovstostLookup = [];
+        try {
+            $ostCols = $this->columns('ovstost');
+            if (in_array('ovstost', $ostCols, true) && in_array('name', $ostCols, true)) {
+                $ovstostLookup = DB::connection('pgsql')
+                    ->table('ovstost')
+                    ->select(['ovstost', 'name'])
+                    ->get()
+                    ->map(fn ($r) => (array) $r)
+                    ->all();
+            }
+        } catch (\Throwable $error) {
+            report($error);
+        }
+
         $data = [
             'ovst' => $visits,
             'kskdepartment' => $departments,
+            'ovstost_lookup' => $ovstostLookup,
             'patient_demographics' => [],
             'service_time' => [],
             'opd_dep_queue' => [],

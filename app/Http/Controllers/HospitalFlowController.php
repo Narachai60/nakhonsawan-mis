@@ -34,7 +34,7 @@ class HospitalFlowController extends Controller
                 throw new \RuntimeException('Missing application key');
             }
 
-            $cacheKey = 'hospital_flow_v8_campus_' . hash('sha256', $date . '|' . $mode . '|' . json_encode($config) . '|' . $key);
+            $cacheKey = 'hospital_flow_v9_curdep_' . hash('sha256', $date . '|' . $mode . '|' . json_encode($config) . '|' . $key);
             $data = Cache::remember($cacheKey, 15, function () use ($source, $projector, $wards, $date, $now, $key, $mode, $config) {
                 $result = $projector->project(
                     $source->read($date, $mode === 'replay'),

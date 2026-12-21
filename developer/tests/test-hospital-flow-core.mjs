@@ -568,4 +568,44 @@ test('Forensic 100% accuracy: closed opd_dep_queue F/C ignored, 021 unmapped cli
   assert.equal(sErInj.status, 'returned_home', 'ER finished with only in-clinic rx_operator does not falsely wait in Pharmacy');
 });
 
+// 13. Maewong Hospital 18:24 exact live ovstost + cur_dep 100% ground-truth verification
+test('Live mode matches ovst.ovstost + ovst.cur_dep 1-to-1 (only ovstost=00 stays active at cur_dep; 99/95/97/64/62 exit cleanly)', () => {
+  const AT_1824 = ts('18:24:00');
+  const visits = [
+    // Active ER patients (ovstost = '00', cur_dep = '030') -> MUST stay in ER (even if opened 4h ago)
+    makeVisit({ id: 'er-active-1', opened: ts('14:00:00'), main_dep: '030', cur_dep: '030', cur_time: ts('14:05:00'), ovstost: '00', er: true }),
+    makeVisit({ id: 'er-active-2', opened: ts('17:50:00'), main_dep: '030', cur_dep: '030', cur_time: ts('17:55:00'), ovstost: '00', er: true }),
+    // Discharged ER patients whose cur_dep stayed at 030 (ovstost = '64', '99') -> MUST exit!
+    makeVisit({ id: 'er-done-64', opened: ts('16:00:00'), main_dep: '030', cur_dep: '030', cur_time: ts('16:10:00'), ovstost: '64', ovstost_name: 'ส่งต่อ', er: true }),
+    makeVisit({ id: 'er-done-99', opened: ts('17:00:00'), main_dep: '030', cur_dep: '030', cur_time: ts('17:10:00'), ovstost: '99', ovstost_name: 'กลับบ้าน', er: true }),
+    // Discharged Finance patients whose cur_dep stayed at 007 (ovstost = '99', '95') -> MUST exit!
+    makeVisit({ id: 'fin-done-99', opened: ts('16:00:00'), main_dep: '031', cur_dep: '007', cur_time: ts('18:10:00'), ovstost: '99' }),
+    makeVisit({ id: 'fin-done-95', opened: ts('16:30:00'), main_dep: '031', cur_dep: '007', cur_time: ts('18:15:00'), ovstost: '95' }),
+    // Cancelled/no-show Registration patients whose cur_dep stayed at 006 (ovstost = '97') -> MUST exit!
+    makeVisit({ id: 'reg-done-97', opened: ts('17:00:00'), main_dep: '006', cur_dep: '006', cur_time: ts('17:01:00'), ovstost: '97' }),
+    // Home exit (cur_dep = '046', ovstost = '99') -> MUST exit!
+    makeVisit({ id: 'home-46', opened: ts('10:00:00'), main_dep: '031', cur_dep: '046', cur_time: ts('11:00:00'), ovstost: '99' }),
+    // Active OPD patient currently at Doctor room (ovstost = '00', cur_dep = '009') -> MUST show in Doctor!
+    makeVisit({ id: 'doc-active', opened: ts('17:40:00'), main_dep: '031', cur_dep: '009', cur_time: ts('18:04:00'), ovstost: '00' }),
+  ];
+
+  const snap = core.snapshot(
+    { config, snapshot_at: AT_1824, visits, pcu: [], satellite: [] },
+    AT_1824,
+    {},
+    false
+  );
+  const countOf = (id) => snap.zones.find((z) => z.id === id)?.count ?? -1;
+  assert.equal(countOf('er'), 2, 'ER count = 2 (only ovstost=00)');
+  assert.equal(countOf('doctor'), 1, 'Doctor count = 1 (ovstost=00 at cur_dep=009)');
+  assert.equal(countOf('finance'), 0, 'Finance count = 0 (ovstost 99/95 excluded)');
+  assert.equal(countOf('registration'), 0, 'Registration count = 0 (ovstost 97 excluded)');
+  assert.equal(snap.active, 3, 'Total active = 3');
+  assert.equal(snap.returned, 6, 'Total returned = 6');
+
+  const docState = snap.states.find((s) => s.id === 'doc-active');
+  assert.equal(docState.basis, 'ovst.cur_dep');
+  assert.equal(docState.wait, 20, 'Wait time in cur_dep = 18:24 - 18:04 = 20 min');
+});
+
 console.log(`PASS: All ${passed} HospitalFlowCore regression test suites passed.`);
