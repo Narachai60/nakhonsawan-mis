@@ -50,7 +50,7 @@ class HospitalFlowProjector
     public function project(array $tables,string $date,DateTimeImmutable $now,string $key,bool $replay,array $config): array
     {
         $this->date=$date;$this->now=$now->getTimestamp();$this->invalid=[];
-        $groups=[];foreach(['service_time','visit_pttype','er_regist','lab_head','vn_stat','opdscreen','rx_operator','patient_demographics','opd_dep_queue'] as $t)$groups[$t]=$this->group($tables[$t]??[]);
+        $groups=[];foreach(['service_time','ovst_service_time','rcpt_print','visit_pttype','er_regist','lab_head','vn_stat','opdscreen','rx_operator','patient_demographics','opd_dep_queue'] as $t)$groups[$t]=$this->group($tables[$t]??[]);
         $bands=$config['avatar_age_bands']??['child_max_age'=>14,'senior_min_age'=>60];
         if(!isset($bands['child_max_age'],$bands['senior_min_age'])||!is_int($bands['child_max_age'])||!is_int($bands['senior_min_age'])||$bands['child_max_age']<0||$bands['senior_min_age']<=$bands['child_max_age'])throw new \InvalidArgumentException('ช่วงวัยตัวละครไม่ถูกต้อง');
         $names=[];foreach($tables['kskdepartment']??[] as $r)$names[$this->code($r['depcode'])]=(string)$r['department'];
@@ -86,6 +86,69 @@ class HospitalFlowProjector
             }
             $times['service7']=$this->time($raw['service7']??null);
             if($times['service7']!==null&&$times['service7']<$opened)$times['service7']=null;
+            $s7Dep=trim((string)($raw['service7_dep']??''));
+            $s6Dep=trim((string)($raw['service6_dep']??''));
+            $s5Dep=trim((string)($raw['service5_dep']??''));
+            $s2Dep=trim((string)($raw['service2_dep']??''));
+            $s1Dep=trim((string)($raw['service1_dep']??''));
+
+            // Extract real HOSxP XE v4 completion timestamps from ovst_service_time, rcpt_print, and service_time
+            $dispensedAt=null;$financeDoneAt=null;$rxEntryAt=null;$doctorDoneAt=null;$screenAt=null;
+            $ostRows=$groups['ovst_service_time'][$vn]??[];
+            foreach($ostRows as $ost){
+                $tc=strtoupper(trim((string)($ost['ovst_service_time_type_code']??'')));
+                $dc=trim((string)($ost['depcode']??''));
+                $depCode=$dc!==''?$this->code($dc):'';
+                $begin=$this->time($ost['service_begin_datetime']??null);
+                if($begin===null||$begin<$opened)continue;
+                $endRaw=$this->time($ost['service_end_datetime']??null);
+                $secs=isset($ost['service_time_second'])&&is_numeric($ost['service_time_second'])?max(0,(int)$ost['service_time_second']):null;
+                $effEnd=$begin;
+                if($endRaw!==null&&$endRaw>=$begin){
+                    $effEnd=$secs!==null?min($endRaw,$begin+$secs):$endRaw;
+                }elseif($secs!==null){
+                    $effEnd=min($this->now,$begin+$secs);
+                }
+                if($depCode!==''){
+                    $serviceEvents[]=['at'=>$effEnd,'department_code'=>$depCode,'department_name'=>$names[$depCode]??$depCode,'source'=>'ovst_service_time.'.($tc?:'EVENT')];
+                }
+                if($tc==='OPD-RX-DISPENSE'){
+                    if($dispensedAt===null||$effEnd>$dispensedAt)$dispensedAt=$effEnd;
+                }elseif($tc==='OPD-FINANCE'||in_array($depCode,['007','039'],true)){
+                    if($financeDoneAt===null||$effEnd>$financeDoneAt)$financeDoneAt=$effEnd;
+                }elseif($tc==='OPD-RX-ENTRY'||$tc==='OPD-RX-CHECK'){
+                    if($rxEntryAt===null||$begin<$rxEntryAt)$rxEntryAt=$begin;
+                }elseif($tc==='OPD-DOCTOR'||$depCode==='009'){
+                    if($doctorDoneAt===null||$effEnd>$doctorDoneAt)$doctorDoneAt=$effEnd;
+                }elseif($tc==='OPD-SCREEN'){
+                    if($screenAt===null||$begin<$screenAt)$screenAt=$begin;
+                }
+            }
+            // Fallback from rcpt_print (receipt printed = finance completed)
+            foreach($groups['rcpt_print'][$vn]??[] as $rp){
+                $billAt=$this->time($rp['bill_date_time']??null)??$this->time($rp['bill_time']??null,$rp['bill_date']??null);
+                if($billAt!==null&&$billAt>=$opened&&($financeDoneAt===null||$billAt>$financeDoneAt))$financeDoneAt=$billAt;
+            }
+            // Fallback from Maewong HOSxP XE v4 service_time slots (service1=screen, service2=doctor, service5=rx_entry, service6=finance, service7=rx_dispense)
+            if($dispensedAt===null&&$times['service7']!==null&&($s7Dep===''||in_array($this->code($s7Dep),['010','034'],true))){
+                $dispensedAt=$times['service7'];
+            }
+            if($financeDoneAt===null&&$times['service6']!==null&&in_array($this->code($s6Dep),['007','039'],true)){
+                $financeDoneAt=$times['service6'];
+            }
+            if($rxEntryAt===null&&$times['service5']!==null&&in_array($this->code($s5Dep),['010','034'],true)){
+                $rxEntryAt=$times['service5'];
+            }
+            $s2At=$this->time($raw['service2']??null);
+            if($doctorDoneAt===null&&$s2At!==null&&$s2At>=$opened&&($s2Dep===''||$this->code($s2Dep)==='009')){
+                $doctorDoneAt=$s2At;
+            }
+            $s1At=$this->time($raw['service1']??null);
+            if($screenAt===null&&$s1At!==null&&$s1At>=$opened&&$s1Dep!==''){
+                $screenAt=$s1At;
+            }
+            usort($serviceEvents,fn($a,$b)=>$a['at']<=>$b['at']?:strnatcmp($a['source'],$b['source']));
+
             $cur=$this->time($row['cur_dep_time']);if($cur!==null&&$cur<$opened)$cur=null;
             $queues=[];
             foreach($groups['opd_dep_queue'][$vn]??[] as $q){
@@ -108,7 +171,7 @@ class HospitalFlowProjector
                 $report=$this->time($r['report_time']??null,$r['report_date']??$r['receive_date']??$r['order_date']??null);if($report!==null&&$report<($receive??$order))$report=null;
                 $labs[]=['order'=>$order,'receive'=>$receive,'report'=>$report,'items'=>isset($r['item_count'])&&is_numeric($r['item_count'])&&(int)$r['item_count']>=0?(int)$r['item_count']:null];
             }
-            $v=['id'=>hash_hmac('sha256',$date.'|'.$vn,$key),'main_dep'=>$main,'main_name'=>$names[$main]??$main,'cur_dep'=>$this->code($row['cur_dep']),'cur_time'=>$cur,'opened'=>$opened,'queue_no'=>trim((string)$row['oqueue'])!==''?(string)$row['oqueue']:null,'times'=>$times,'rights_locked'=>$allLocked,'locked_at'=>$lockedAt,'er'=>$er,'labs'=>$labs];
+            $v=['id'=>hash_hmac('sha256',$date.'|'.$vn,$key),'main_dep'=>$main,'main_name'=>$names[$main]??$main,'cur_dep'=>$this->code($row['cur_dep']),'cur_time'=>$cur,'opened'=>$opened,'queue_no'=>trim((string)$row['oqueue'])!==''?(string)$row['oqueue']:null,'times'=>$times,'completion'=>['dispensed_at'=>$dispensedAt,'finance_done_at'=>$financeDoneAt,'rx_entry_at'=>$rxEntryAt,'doctor_done_at'=>$doctorDoneAt,'screen_at'=>$screenAt],'rights_locked'=>$allLocked,'locked_at'=>$lockedAt,'er'=>$er,'labs'=>$labs];
             $v['appearance']=$this->appearance($groups['patient_demographics'][$vn]??[],$bands);
             $v['service_events']=$serviceEvents;$v['queues']=$queues;$v['time_issues']=$timeIssues;
             if($replay){$v['staff']=[];foreach(['doctor'=>['vn_stat','doctor'],'nurse'=>['opdscreen','staff'],'pharmacist'=>['rx_operator',$config['rx_staff_column']??'']] as $role=>[$table,$column]){$codes=[];foreach($groups[$table][$vn]??[] as $r){$code=trim((string)($r[$column]??''));if($role==='pharmacist'&&$code==='')$code=trim((string)($r[$config['rx_staff_fallback_column']??'']??''));if($code!=='')$codes[$code]=true;}$v['staff'][$role]=array_keys($codes);}}

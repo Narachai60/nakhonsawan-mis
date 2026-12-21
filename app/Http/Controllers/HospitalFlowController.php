@@ -19,7 +19,7 @@ class HospitalFlowController extends Controller
             $now=new DateTimeImmutable('now',new DateTimeZone('Asia/Bangkok'));
             $date=$now->format('Y-m-d');$config=config('hospital_flow');$key=(string)config('app.key');
             if($key==='')throw new \RuntimeException('Missing application key');
-            $cacheKey='hospital_flow_v5_homeward_'.hash('sha256',$date.'|'.$mode.'|'.json_encode($config).'|'.$key);
+            $cacheKey='hospital_flow_v6_realtime_'.hash('sha256',$date.'|'.$mode.'|'.json_encode($config).'|'.$key);
             $data=Cache::remember($cacheKey,15,function()use($source,$projector,$wards,$date,$now,$key,$mode,$config){
                 $result=$projector->project($source->read($date,$mode==='replay'),$date,$now,$key,$mode==='replay',$config);
                 $result['inpatient']=$mode==='live'?$wards->read($date,$now,$key,$config):['available'=>false,'message'=>'ข้อมูลเตียงปัจจุบันไม่ใช้แทนประวัติ Replay','wards'=>[],'patients'=>[]];

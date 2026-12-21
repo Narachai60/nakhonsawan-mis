@@ -17,48 +17,78 @@
  }
  function state(v,at,snapshot,config,replay=false){
   if(!known(v.opened,at))return null;
-  const t=Object.fromEntries(Object.entries(v.times).map(([k,n])=>[k,known(n,at)?n:null]));
+  const t=Object.fromEntries(Object.entries(v.times||{}).map(([k,n])=>[k,known(n,at)?n:null]));
+  const comp=v.completion||{};
+  const dispensedAt=known(comp.dispensed_at,at)?comp.dispensed_at:(t.service16!==null?t.service16:null);
+  const financeDoneAt=known(comp.finance_done_at,at)?comp.finance_done_at:null;
+  const rxEntryAt=known(comp.rx_entry_at,at)?comp.rx_entry_at:null;
+  const doctorDoneAt=known(comp.doctor_done_at,at)?comp.doctor_done_at:null;
+  const screenAt=known(comp.screen_at,at)?comp.screen_at:null;
   const currentTime=known(v.cur_time,at)?v.cur_time:null;
   const curZone=(currentTime!==null||at>=snapshot)?zoneFor(v.cur_dep,config):null;
   const observed=observedEvents(v,at,config);
-  const last=Math.max(v.opened,...['service4','service11','service5','service12','service6','service16'].map(k=>t[k]??v.opened),currentTime??v.opened,...observed.map(e=>e.at));
+  const last=Math.max(v.opened,...['service4','service11','service5','service12','service6','service16','service7'].map(k=>t[k]??v.opened),dispensedAt??v.opened,financeDoneAt??v.opened,rxEntryAt??v.opened,doctorDoneAt??v.opened,screenAt??v.opened,currentTime??v.opened,...observed.map(e=>e.at));
   const done=(reason,confidence,time)=>({id:v.id,source:v,zone:'home',phase:'home',label:labels.home,queue_no:v.queue_no,wait:null,exit:{reason,confidence,time},last});
-  if(v.cur_dep==='999'&&(currentTime!==null||at>=snapshot))return done('ส่งกลับบ้าน','confirmed',currentTime);
+  if((v.cur_dep==='999'||v.cur_dep==='046')&&(currentTime!==null||at>=snapshot))return done('ส่งกลับบ้าน','confirmed',currentTime);
   if(v.rights_locked){
-   const finalLast=Math.max(v.opened,...['service4','service11','service5','service12','service6','service16'].map(k=>v.times[k]??v.opened),v.cur_time??v.opened,...observedEvents(v,snapshot,config).map(e=>e.at));
+   const finalLast=Math.max(v.opened,...['service4','service11','service5','service12','service6','service16','service7'].map(k=>v.times?.[k]??v.opened),v.cur_time??v.opened,...observedEvents(v,snapshot,config).map(e=>e.at));
    const bulk=v.locked_at!==null&&v.locked_at-finalLast>3600;
    const exitTime=replay&&bulk?finalLast+600:v.locked_at;
    if((!replay&&at>=snapshot)||(exitTime!==null&&exitTime<=at)||(exitTime===null&&at>=snapshot))return done(replay&&bulk?'ปิดสิทธิเป็นชุด':'ปิดสิทธิครบทุกสิทธิ',replay&&bulk?'estimated':'confirmed',exitTime);
   }
-  if(t.service16!==null)return done('จ่ายยาเสร็จ','evidence',t.service16);
+  // Real-time HOSxP XE v4: Once medicine is dispensed (OPD-RX-DISPENSE / service7 / service16), patient is done.
+  // Ignore late post-dispense UC/civil-servant batch finance clearing (> 5 min after dispense) so discharged patients never pile up at Finance.
+  if(dispensedAt!==null){
+   if(financeDoneAt!==null||curZone!=='finance'||at-dispensedAt>=300){
+    return done('จ่ายยาเสร็จแล้ว','confirmed',dispensedAt);
+   }
+  }
+  // Real-time HOSxP XE v4: Once Finance (OPD-FINANCE / service6(007) / rcpt_print) finishes clearing/collecting bill:
+  // - If patient still has pending pharmacy (OPD-RX-ENTRY or cur_dep=010) and not yet dispensed -> move to Pharmacy wait.
+  // - Otherwise (no pending medicine) -> mark done within 3 minutes instead of sticking in Finance for 60 minutes.
+  const hasPendingRx=(rxEntryAt!==null||curZone==='pharmacy')&&dispensedAt===null;
+  if(financeDoneAt!==null&&!hasPendingRx){
+   if(at-financeDoneAt>=180)return done('ชำระเงิน/ปิดการเงินเสร็จ','confirmed',financeDoneAt);
+  }
   const erEvents=v.er.filter(e=>known(e.at,at)),er=erEvents.at(-1);
   let phase='screen_wait',zone='screening',waitStart=v.opened,basis=null,customLabel=null;
   // Later recorded steps take precedence, so skipped steps do not trap a Visit.
-  if(t.service6!==null){phase='pharmacy';zone='pharmacy';waitStart=null;}
-  else if(t.service12!==null){phase='pharmacy_wait';zone='pharmacy';waitStart=t.service12;}
-  else if(t.service5!==null){phase='doctor';zone='doctor';waitStart=null;}
-  else if(t.service11!==null){phase='doctor_wait';zone='doctor';waitStart=t.service11;}
+  if(hasPendingRx){phase='pharmacy_wait';zone='pharmacy';waitStart=rxEntryAt??financeDoneAt??currentTime;basis='ovst_service_time';}
+  else if(t.service6!==null&&financeDoneAt===null){phase='pharmacy';zone='pharmacy';waitStart=null;}
+  else if(t.service12!==null||doctorDoneAt!==null){
+   phase=curZone==='finance'?'finance':'pharmacy_wait';
+   zone=curZone==='finance'?'finance':'pharmacy';
+   waitStart=doctorDoneAt??t.service12;
+  }
+  else if(t.service5!==null&&rxEntryAt===null){phase='doctor';zone='doctor';waitStart=null;}
+  else if(t.service11!==null||screenAt!==null){phase='doctor_wait';zone='doctor';waitStart=screenAt??t.service11;}
   else if(t.service4!==null){phase='screening';waitStart=null;}
   const special=curZone||zoneFor(v.main_dep,config);
   if(special==='dental'){phase='dental';zone='dental';waitStart=null;}
-  if(special==='pharmacy'&&t.service6===null&&t.service12===null){phase='pharmacy_wait';zone='pharmacy';waitStart=currentTime;}
-  if(special==='finance'){phase='finance';zone='finance';waitStart=null;customLabel='อยู่ห้องการเงิน · ยังไม่ยืนยันสถานะย่อย';}
+  if(special==='pharmacy'&&dispensedAt===null){phase='pharmacy_wait';zone='pharmacy';waitStart=rxEntryAt??currentTime??doctorDoneAt;}
+  if(special==='finance'&&!hasPendingRx){
+   if(financeDoneAt!==null){
+    phase='finance';zone='finance';waitStart=null;customLabel='ปิดการเงินเสร็จ · กำลังออกจากจุดบริการ';
+   }else{
+    phase='finance';zone='finance';waitStart=currentTime??doctorDoneAt;customLabel='อยู่ห้องการเงิน · รอชำระเงิน/ตรวจสอบสิทธิ';
+   }
+  }
   if(at-v.opened<=300&&phase==='screen_wait'){phase='registration';zone='registration';waitStart=v.opened;}
   const latest=observed.filter(e=>e.zone).at(-1);
-  const semanticAt=Math.max(v.opened,...['service4','service11','service5','service12','service6'].map(k=>t[k]??v.opened));
-  if(latest&&(latest.at>semanticAt||(latest.priority>0&&latest.at===semanticAt))&&(zone!=='finance'||currentTime===null||latest.at>=currentTime)){
+  const semanticAt=Math.max(v.opened,...['service4','service11','service5','service12','service6'].map(k=>t[k]??v.opened),screenAt??v.opened,doctorDoneAt??v.opened,rxEntryAt??v.opened,financeDoneAt??v.opened);
+  if(latest&&(latest.at>semanticAt||(latest.priority>0&&latest.at===semanticAt))&&(zone!=='finance'||currentTime===null||latest.at>=currentTime)&&!(latest.zone==='finance'&&financeDoneAt!==null)){
    zone=latest.zone;phase='recorded';waitStart=null;basis=latest.source;customLabel='มีบันทึกที่'+config.zones[zone].name+' · ยังไม่ยืนยันสถานะย่อย';
    if(latest.kind==='queued'&&(latest.queue.status==='W'||known(latest.queue.accepted_at,snapshot)||known(latest.queue.finished_at,snapshot))){phase='queue_wait';waitStart=latest.at;customLabel='รอรับบริการตามคิว';}
    if(latest.kind==='accepted'){phase='queue_service';customLabel='กำลังรับบริการตามบันทึกคิว';}
    if(latest.kind==='finished'){customLabel='จบบริการจุดนี้ · ยังไม่มีบันทึกจุดถัดไป';}
   }
   const pendingLabs=v.labs.filter(l=>known(l.order,at)&&!known(l.receive,at)&&!known(l.report,at)&&at-l.order<=3600);
-  if(pendingLabs.length){phase='lab';zone='lab';waitStart=Math.min(...pendingLabs.map(l=>l.order));customLabel=null;basis='lab_head';}
+  if(pendingLabs.length&&doctorDoneAt===null&&rxEntryAt===null&&financeDoneAt===null){phase='lab';zone='lab';waitStart=Math.min(...pendingLabs.map(l=>l.order));customLabel=null;basis='lab_head';}
   if(er&&at-er.at<=(er.observe?180:20)*60){phase='er';zone='er';waitStart=null;customLabel=null;basis='er_regist';}
   // A department code alone does not provide a recorded ER entry time.
   if(special==='er'&&!er){phase='er';zone='er';waitStart=null;customLabel=null;}
   const erContext=!!er&&(special==='er'||phase==='er');
-  const timeout=erContext?(er.observe?240:60):['pharmacy','finance'].includes(zone)?60:120;
+  const timeout=erContext?(er.observe?240:60):zone==='finance'?20:zone==='pharmacy'?30:90;
   if(at-last>timeout*60)return done('ไม่มีความเคลื่อนไหวเกินกำหนด','estimated',last+timeout*60);
   const isER=zone==='er';
   if(zone==='dental')waitStart=null;

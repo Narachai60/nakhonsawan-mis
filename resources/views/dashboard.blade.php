@@ -1628,8 +1628,8 @@ $referBackMessage = $referSummary['back_message'] ?? null;
 
 
     <script src="{{ asset('js/mis-departments-3d.js') }}?v=flow-15"></script>
-    <script src="{{ asset('js/hospital-flow-core.js') }}?v=home-ward-1"></script>
-    <script src="{{ asset('js/hospital-flow.js') }}?v=home-ward-1"></script>
+    <script src="{{ asset('js/hospital-flow-core.js') }}?v=realtime-finance-2"></script>
+    <script src="{{ asset('js/hospital-flow.js') }}?v=realtime-finance-2"></script>
     <script>
             const waitingTimeDataUrl = "{{ route('queue.data') }}";
             const waitingTimeRefreshInterval = 300000;

@@ -61,6 +61,22 @@ class HospitalFlowSource
         } catch(\Throwable $error) {
             report($error);$this->warnings[]='ยังอ่านประวัติคิวรายจุดไม่ได้ จึงใช้เฉพาะหลักฐานเวลาอื่น';
         }
+        $data['ovst_service_time']=[];
+        try {
+            if (!empty($vns)) {
+                $data['ovst_service_time']=$this->rows('ovst_service_time',$vns,['depcode','ovst_service_time_type_code','service_begin_datetime','service_end_datetime','service_time_second']);
+            }
+        } catch(\Throwable $error) {
+            report($error);
+        }
+        $data['rcpt_print']=[];
+        try {
+            if (!empty($vns)) {
+                $data['rcpt_print']=$this->rows('rcpt_print',$vns,['bill_date_time','bill_date','bill_time']);
+            }
+        } catch(\Throwable $error) {
+            report($error);
+        }
         $data['visit_pttype']=$this->rows('visit_pttype',$vns,['confirm_and_locked','confirm_and_locked_datetime']);
         $data['er_regist']=$this->rows('er_regist',$vns,['enter_er_time','observe']);
         $mapping=config('hospital_flow.lab_columns');
