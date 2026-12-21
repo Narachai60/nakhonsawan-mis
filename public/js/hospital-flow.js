@@ -41,6 +41,7 @@
  let poll = null;
  let play = null;
  let paused = false;
+ let activeOnly = true;
  let lastAt = null;
  let isInitialRender = true;
  let clinicalRequest = null;
@@ -69,6 +70,27 @@
   };
  }
 
+ function syncActiveOnlyButton(shownCount, totalCount) {
+  const btn = $('hfActiveOnly');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(activeOnly));
+  btn.classList.toggle('is-on', activeOnly);
+  if (activeOnly) {
+   btn.textContent =
+    shownCount != null && totalCount != null
+     ? 'เฉพาะจุดที่มีคน (' + shownCount + '/' + totalCount + ')'
+     : 'เฉพาะจุดที่มีคนอยู่';
+  } else {
+   btn.textContent = totalCount != null ? 'แสดงครบทุกจุด (' + totalCount + ')' : 'แสดงครบทุกจุด';
+  }
+ }
+
+ function toggleActiveOnly() {
+  activeOnly = !activeOnly;
+  isInitialRender = true;
+  syncActiveOnlyButton();
+  if (data) render(mode === 'live' ? data.snapshot_at : Number($('hfTimeline').value));
+ }
  function stopPlay() {
   clearInterval(play);
   play = null;
@@ -602,6 +624,9 @@
      densityLevel: wd.level,
      accentColor: wd.accent,
     });
+    if (activeOnly && Number(ward.occupied || 0) <= 0 && Number(ward.patients || 0) <= 0 && selectedZone !== 'ward_' + ward.code) {
+     continue;
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'hf-zone hf-ward-zone';
@@ -655,21 +680,52 @@
   }
   lastAt = at;
 
+  // Filter 3D rooms to ONLY active/occupied points when activeOnly is ON
+  let mapItems = items;
+  if (activeOnly) {
+   const occupiedRooms = items.filter((r) => {
+    const hasPeople = r.isIpd ? Number(r.occupied || 0) > 0 || Number(r.count || 0) > 0 : Number(r.count || 0) > 0;
+    const isSel = selectedZone && (r.zone === selectedZone || r.code === selectedZone);
+    return hasPeople || isSel;
+   });
+   if (occupiedRooms.length > 0) {
+    mapItems = occupiedRooms;
+   } else {
+    // Graceful fallback if hospital is completely empty (e.g. 06:00 Replay start)
+    const coreFallback = items.filter((r) => ['registration', 'screening', 'doctor', 'pharmacy'].includes(r.zone));
+    mapItems = coreFallback.length ? coreFallback : items.slice(0, 4);
+   }
+  }
+  syncActiveOnlyButton(mapItems.length, items.length);
+
   if (!map && $('hfStage').childElementCount === 0) createMap();
   const replaySpeed =
    mode === 'replay' && play ? Math.max(1, Number($('hfSpeed')?.value || 60) / 60) : 1;
   map?.update({
-   rooms: items,
+   rooms: mapItems,
    visits,
    flows: current.flows,
    returnedCount: current.returned,
    replaySpeed,
+   compactLayout: activeOnly,
   });
   isInitialRender = false;
 
   // Render OPD Zone sidebar pills with Waiting / In-Service / Completed Today + real bottleneck colors
   $('hfZones').replaceChildren();
-  for (const zone of current.zones) {
+  const visibleOpdZones = activeOnly
+   ? current.zones.filter((z) => z.count > 0 || selectedZone === z.id)
+   : current.zones;
+  const hiddenOpdCount = current.zones.length - visibleOpdZones.length;
+
+  if (!visibleOpdZones.length) {
+   const emptyNote = document.createElement('p');
+   emptyNote.className = 'hf-zones-empty';
+   emptyNote.textContent = 'ขณะนี้ไม่มีผู้ป่วย OPD ค้างอยู่ตามจุดบริการ';
+   $('hfZones').append(emptyNote);
+  }
+
+  for (const zone of visibleOpdZones) {
    const button = document.createElement('button');
    button.type = 'button';
    button.className = 'hf-zone';
@@ -714,6 +770,15 @@
    }
    button.addEventListener('click', () => openZoneDetail(zone.id, true));
    $('hfZones').append(button);
+  }
+
+  if (activeOnly && hiddenOpdCount > 0) {
+   const showAllBtn = document.createElement('button');
+   showAllBtn.type = 'button';
+   showAllBtn.className = 'hf-zones-hidden-btn';
+   showAllBtn.textContent = 'ซ่อน ' + hiddenOpdCount + ' จุดที่ว่างอยู่ · คลิกแสดงทุกห้อง';
+   showAllBtn.onclick = toggleActiveOnly;
+   $('hfZones').append(showAllBtn);
   }
 
   // Update visit picker
@@ -1121,6 +1186,7 @@
    if (data) render(Number($('hfTimeline').value));
   };
  }
+ if ($('hfActiveOnly')) $('hfActiveOnly').onclick = toggleActiveOnly;
  $('hfReportToggle').onclick = () => {
   if (!data) return;
   $('hfReport').hidden = !$('hfReport').hidden;

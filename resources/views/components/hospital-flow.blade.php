@@ -2,6 +2,7 @@
  <header class="hf-header">
   <div class="hf-brand"><span class="hf-cross" aria-hidden="true">✚</span><div><h3>โรงพยาบาลแม่วงก์</h3><p id="hfConfig">OPD · หอผู้ป่วยใน · HOME WARD · กำลังอ่านข้อมูลเรียลไทม์</p></div></div>
   <label class="hf-sr" for="hfDepartment">แผนกที่ลงทะเบียน</label><select id="hfDepartment"><option value="">ทุกแผนกที่นับเข้า</option></select>
+  <button type="button" id="hfActiveOnly" class="hf-toggle-active is-on" aria-pressed="true" title="สลับระหว่างแสดงเฉพาะจุดบริการที่มีผู้ป่วยอยู่ขณะนี้ กับแสดงครบทุกห้อง">เฉพาะจุดที่มีคนอยู่</button>
   <button type="button" id="hfMode">◀ ย้อนดูวันนี้ (Replay)</button>
   <button type="button" id="hfReportToggle" aria-expanded="false">รายงานเวลารอ</button>
   <button type="button" id="hfMethodToggle" aria-expanded="false">วิธีคำนวณ</button>

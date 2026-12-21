@@ -3,6 +3,8 @@
 .hf-shell [hidden]{display:none!important}
 .hf-shell button,.hf-shell select{min-height:42px;padding:9px 12px;border:1px solid var(--hf-line);border-radius:10px;background:#fff;color:#2d6762;font:inherit;max-width:100%;cursor:pointer}
 .hf-shell button:hover{background:#edf8f5}
+.hf-shell button.hf-toggle-active.is-on{background:var(--hf-teal);border-color:var(--hf-teal);color:#fff;font-weight:600}
+.hf-shell button.hf-toggle-active.is-on:hover{background:#247a72;border-color:#247a72}
 .hf-shell button:focus-visible,.hf-shell select:focus-visible{outline:3px solid #71b9cf;outline-offset:2px}
 .hf-header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px}
 .hf-brand{display:flex;align-items:center;gap:10px;min-width:230px}
@@ -45,6 +47,9 @@
 .hf-meter i{display:block;height:100%;background:var(--zone-color);width:var(--zone-pct);border-radius:8px}
 .hf-zone em{font-style:normal;display:block;font-size:11px;color:#627f78;margin-top:4px}
 .hf-zone-breakdown{font-size:11px;color:#58756e}
+.hf-zones-empty{font-size:12px;color:#657f7a;padding:8px 4px;margin:0}
+.hf-zones-hidden-btn{display:block;width:100%;margin-top:8px;min-height:34px!important;padding:6px 10px!important;font-size:11.5px!important;color:#3d6b64!important;background:#f3f9f7!important;border:1px dashed #b9d5cf!important;border-radius:8px!important;text-align:center}
+.hf-zones-hidden-btn:hover{background:#e6f4f0!important}
 .hf-pick{display:flex;gap:10px;align-items:center;padding:10px 14px;border-top:1px solid var(--hf-line);font-size:12px}
 .hf-pick select{flex:1;max-width:600px}
 

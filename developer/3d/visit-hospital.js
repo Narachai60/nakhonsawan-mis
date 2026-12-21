@@ -583,10 +583,21 @@ export class VisitHospitalMap extends HospitalMap {
         return this.walkers.some(a=>a.gone||a.path!=null||(a.startDelay||0)>0);
     }
 
-    assignRoomSlots(items) {
+    assignRoomSlots(items, compactLayout=false) {
         const useClinical=Boolean(this.options.zoneMode)||items.some(r=>CLINICAL_FLOORPLAN[r.zone]!=null||CLINICAL_FLOORPLAN[r.code]!=null);
-        const cols=useClinical?4:Math.max(2,Math.min(5,Math.ceil(Math.min(items.length,10)/2)));
         const slots=new Map();
+        if(compactLayout){
+            const ordered=items.slice().sort((a,b)=>{
+                const oa=CLINICAL_FLOORPLAN[a.zone]??CLINICAL_FLOORPLAN[a.code]??(a.order!=null?a.order:99);
+                const ob=CLINICAL_FLOORPLAN[b.zone]??CLINICAL_FLOORPLAN[b.code]??(b.order!=null?b.order:99);
+                return oa-ob;
+            });
+            const n=ordered.length;
+            const cols=n<=2?Math.max(1,n):Math.min(4,Math.ceil(Math.min(n,8)/2));
+            ordered.forEach((room,idx)=>slots.set(room.code,idx));
+            return {cols,slots};
+        }
+        const cols=useClinical?4:Math.max(2,Math.min(5,Math.ceil(Math.min(items.length,10)/2)));
         const used=new Set();
         const overflow=[];
         for(const room of items){
@@ -617,14 +628,15 @@ export class VisitHospitalMap extends HospitalMap {
 
     update(arg1,arg2,arg3) {
         if(this.disposed||!this.renderer||!this.overlay)return;
-        // Accept both update({ rooms, visits, flows, returnedCount, replaySpeed }) and legacy update(items, visits, opts)
-        let rawRooms=[],rawVisits=[],flows=[],explicitReturned=null,replaySpeed=1;
+        // Accept both update({ rooms, visits, flows, returnedCount, replaySpeed, compactLayout }) and legacy update(items, visits, opts)
+        let rawRooms=[],rawVisits=[],flows=[],explicitReturned=null,replaySpeed=1,compactLayout=false;
         if(arg1&&!Array.isArray(arg1)&&typeof arg1==='object'){
             rawRooms=Array.isArray(arg1.rooms)?arg1.rooms:(Array.isArray(arg1.items)?arg1.items:[]);
             rawVisits=Array.isArray(arg1.visits)?arg1.visits:[];
             flows=Array.isArray(arg1.flows)?arg1.flows:[];
             if(arg1.returnedCount!=null)explicitReturned=Number(arg1.returnedCount);
             if(arg1.replaySpeed!=null)replaySpeed=Number(arg1.replaySpeed);
+            compactLayout=Boolean(arg1.compactLayout);
         } else {
             rawRooms=Array.isArray(arg1)?arg1:[];
             rawVisits=Array.isArray(arg2)?arg2:[];
@@ -632,6 +644,7 @@ export class VisitHospitalMap extends HospitalMap {
                 if(Array.isArray(arg3.flows))flows=arg3.flows;
                 if(arg3.returnedCount!=null)explicitReturned=Number(arg3.returnedCount);
                 if(arg3.replaySpeed!=null)replaySpeed=Number(arg3.replaySpeed);
+                compactLayout=Boolean(arg3.compactLayout);
             }
         }
         this.replaySpeed=Number.isFinite(replaySpeed)&&replaySpeed>0?replaySpeed:1;
@@ -658,13 +671,17 @@ export class VisitHospitalMap extends HospitalMap {
             }
         }
         for(const [code,room] of this.roomCatalog){
-            if(room.isAdmit&&!incoming.has(code)){this.roomCatalog.delete(code);this.bedCapacities.delete(code);}
-            else this.roomCatalog.set(code,incoming.get(code)||{...room,count:0,waiting:0,inService:0,medianWaitMin:null,densityLevel:'low',accent:colours.low[1],floor:colours.low[0]});
+            if(compactLayout||room.isAdmit){
+                if(!incoming.has(code)){this.roomCatalog.delete(code);this.bedCapacities.delete(code);}
+                else this.roomCatalog.set(code,incoming.get(code));
+            } else {
+                this.roomCatalog.set(code,incoming.get(code)||{...room,count:0,waiting:0,inService:0,medianWaitMin:null,densityLevel:'low',accent:colours.low[1],floor:colours.low[0]});
+            }
         }
         for(const [code,room] of incoming)this.roomCatalog.set(code,room);
         const items=[...this.roomCatalog.values()];
 
-        const {cols,slots}=this.assignRoomSlots(items);
+        const {cols,slots}=this.assignRoomSlots(items,compactLayout);
         this.roomSlots=slots;
         items.forEach(room=>{
             if(room.isAdmit){
@@ -678,7 +695,7 @@ export class VisitHospitalMap extends HospitalMap {
             const beds=(r.bed_inventory||[]).map(b=>b.id+':'+(b.outside?1:0)).join(',');
             const cap=r.isAdmit?this.bedCapacities.get(r.code):(this.options.zoneMode!==false?Math.min(50,Math.max(1,r.capacity)):50);
             return `${r.code}@${slot}:${r.isAdmit?1:0}:${cap}:${beds}`;
-        }).sort().join('|')+`#c${cols}`;
+        }).sort().join('|')+`#c${cols}:${compactLayout?1:0}`;
 
         const layoutChanged=layoutSignature!==this.layoutSignature;
 
