@@ -373,34 +373,7 @@
         line-height: 1;
     }
 
-    /* Pyramid card */
-    .pyramid-card {
-        background: #fff;
-        border-radius: 10px;
-        border: 1px solid #e2e8f0;
-        padding: 18px 20px;
-        margin-top: 12px;
-    }
-
-    .pyramid-card-title {
-        font-size: 13px;
-        font-weight: 600;
-        color: #1a202c;
-        margin-bottom: 4px;
-    }
-
-    .pyramid-card-meta {
-        font-size: 12px;
-        color: #6b7280;
-        margin-bottom: 10px;
-    }
-
-    #pyramidChart {
-        width: 100%;
-        height: 380px;
-    }
-
-    /* ===== LEFT COLUMN: Ward + Pyramid stacked ===== */
+    /* ===== LEFT COLUMN ===== */
     .ward-left-col {
         display: flex;
         flex-direction: column;
@@ -810,233 +783,16 @@
         }
     }
 
-    /* ===== CURRENT DEPARTMENT BLOCKS ===== */
-    .current-department-card {
-        margin-bottom: 12px;
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        overflow: hidden;
-    }
-
-    .current-department-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-        padding: 13px 18px;
-        border-bottom: 1px solid #e2e8f0;
-        background: #f8fbff;
-    }
-
-    .current-department-heading {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        min-width: 0;
-    }
-
-    .current-department-heading-icon {
-        width: 34px;
-        height: 34px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-        border-radius: 9px;
-        background: #dbeafe;
-        color: #1e4d8c;
-    }
-
-    .current-department-title {
-        margin: 0;
-        color: #1f2937;
-        font-size: 14px;
-        font-weight: 700;
-    }
-
-    .current-department-subtitle {
-        margin-top: 2px;
-        color: #6b7280;
-        font-size: 12px;
-    }
-
-    .current-department-total {
-        flex-shrink: 0;
-        text-align: right;
-    }
-
-    .current-department-total-label {
-        color: #6b7280;
-        font-size: 11px;
-    }
-
-    .current-department-total-value {
-        margin-top: 2px;
-        color: #1e4d8c;
-        font-size: 20px;
-        font-weight: 800;
-        line-height: 1;
-    }
-
-    .current-department-total-value span {
-        margin-left: 3px;
-        color: #64748b;
-        font-size: 12px;
-        font-weight: 600;
-    }
-
     /* The dashboard lives in a flex item beside the fixed sidebar. */
     #mainContent {min-width:0;}
     #mainContent>.content {min-width:0;max-width:100%;box-sizing:border-box;}
-    #currentDepartmentMap {width:100%;max-width:100%;min-width:0;box-sizing:border-box;}
-    #currentDepartmentMap .mf-toolbar,#currentDepartmentMap .mf-3d-controls,
-    #currentDepartmentMap .mf-3d-wrap,#currentDepartmentMap .mf-3d-stage,
-    #currentDepartmentMap .mf-room-directory,#currentDepartmentMap .mf-room-cards,
-    #currentDepartmentMap .mf-visit-tools {width:100%;max-width:100%;min-width:0;box-sizing:border-box;}
-    .mf-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 18px; border-bottom:1px solid #e2e8f0; }
-    .mf-toolbar-note {margin:0;color:#64748b;font-size:12px;}
-    .mf-toolbar-note strong {color:#1e4d8c;}
-    .mf-pause {flex:0 0 auto;min-height:44px;padding:8px 14px;border:1px solid #cbd5e1;border-radius:9px;background:white;color:#1e4d8c;font:inherit;font-size:12px;cursor:pointer;}
-    .mf-pause:hover {background:#eff6ff;}
-    .mf-pause:focus-visible, .mf-3d-controls select:focus-visible {outline:3px solid #2563eb;outline-offset:2px;}
-    #currentDepartmentMap [hidden] {display:none !important;}
-    .mf-3d-wrap {position:relative; background:#edf4f6;}
-    .mf-3d-stage {height:640px;min-width:0;overflow:hidden;}
     .mf-3d-stage canvas {display:block;width:100%;height:100%;touch-action:none;cursor:grab;}
     .mf-3d-stage canvas:active {cursor:grabbing;}
-    .mf-3d-controls {display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 18px;background:#f7fafb;border-bottom:1px solid #e2e8f0;}
-    .mf-3d-controls label {font-size:12px;color:#486581;}
-    .mf-3d-controls select {width:240px;max-width:100%;min-width:0;min-height:44px;padding:8px 10px;color:#244966;border:1px solid #cbd9e2;border-radius:8px;background:white;font:inherit;font-size:12px;}
-    .mf-3d-controls .mf-zoom {font-size:18px;width:44px;padding:5px;}
-    .mf-3d-controls .mf-controls-spacer {flex:1;}
-    .mf-3d-hint {position:absolute;bottom:12px;left:16px;right:16px;pointer-events:none;font-size:11px;color:#567082;text-align:center;}
-    .mf-3d-hint span {display:inline-block;background:#fffffff2;padding:7px 12px;border-radius:20px;border:1px solid #dce7ec;}
-    .mf-service-list {padding:12px 18px;color:#486581;font-size:12px;border-top:1px solid #dce6ed;}
-    .mf-service-list summary {cursor:pointer;min-height:32px;line-height:32px;font-weight:700;}
-    .current-department-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;padding:8px 0;}
-    .mf-room {padding:10px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;min-width:0;}
-    .mf-room-label {display:flex;justify-content:space-between;gap:10px;}
-    .mf-room-heading {min-width:0;}
-    .mf-room-code {font-size:10px;color:#69829b;}
-    .mf-room-name {font-size:13px;margin:3px 0;line-height:1.5;overflow-wrap:anywhere;}
-    .mf-room-count {display:flex;align-items:baseline;gap:4px;color:#1e4d8c;flex-shrink:0;}
-    .mf-room-count strong {font-size:20px;}
-    .mf-room-count span {font-size:10px;}
-    .mf-room-density {font-size:10px;color:#64748b;}
-    .mf-empty {grid-column:1/-1;padding:25px;text-align:center;color:#64748b;}
-    .mf-legend {display:flex;flex-wrap:wrap;gap:8px 18px;padding:12px 18px;border-top:1px solid #e2e8f0;color:#64748b;font-size:11px;}
-    .mf-legend span {display:inline-flex;gap:6px;align-items:center;}
-    .mf-legend i {width:7px;height:7px;background:var(--dot);border-radius:50%;}
-    #department3dError {margin:0;padding:14px 18px;color:#805c22;background:#fffbeb;font-size:12px;}
-    @media(max-width:768px) {
-        .mf-3d-stage {height:500px;}
-        .mf-3d-controls {padding:10px;gap:6px;}
-        .mf-3d-controls select {flex:1;min-width:130px;width:160px;}
-        .mf-3d-controls .mf-controls-spacer {display:none;}
-        .mf-3d-controls label {flex-basis:100%;}
-        .mf-toolbar {padding:10px 14px;}
-        .mf-toolbar-note {flex:1 1 190px;}
-        .current-department-grid {grid-template-columns:1fr;}
-    }
-    @media(prefers-reduced-motion:reduce) {#currentDepartmentMap .current-department-live-dot{animation:none;}}
-
-    .mf-3d-stage {position:relative;height:700px;}
     .mf-room-signs {position:absolute;inset:0;overflow:hidden;pointer-events:none;}
-    .mf-room-directory {padding:12px 18px;background:#f8fbfd;border-top:1px solid #dce7ed;min-width:0;}
-    .mf-room-directory>p {margin:0 0 8px;font-size:12px;color:#486581;}
-    .mf-room-cards {display:flex;gap:10px;overflow-x:auto;overscroll-behavior-x:contain;padding:3px 3px 10px;scroll-snap-type:x proximity;}
-    .mf-room-sign {position:relative;flex:0 0 170px;width:170px;scroll-snap-align:start;padding:8px 10px;border:1px solid #cbdce5;border-top:4px solid var(--room-accent);border-radius:10px;background:#fff;text-align:left;font:inherit;color:#244966;cursor:pointer;}
-    .mf-room-marker {position:absolute;top:0;left:0;pointer-events:auto;box-sizing:border-box;min-width:44px;max-width:160px;height:30px;padding:3px 6px;border:1px solid var(--room-accent);border-radius:6px;background:#fffffff2;color:#244966;font:700 13px Tahoma,sans-serif;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-    .mf-room-sign.is-selected,.mf-room-marker.is-selected {background:#eaf5ff;border-color:#2563eb;}
-    .mf-room-sign:focus-visible,.mf-room-marker:focus-visible {outline:3px solid #2563eb;outline-offset:1px;}
-    .mf-exit-sign {font-size:15px;font-weight:700;color:#087f78;text-align:center;}
-    .mf-sign-code {font-size:10px;color:#64748b;}
-    .mf-sign-name {display:block;font-size:14px;line-height:1.35;overflow-wrap:anywhere;}
-    .mf-sign-count {display:block;font-size:27px;font-weight:800;line-height:1.3;color:#1e4d8c;}
-    .mf-sign-wait {display:block;font-size:11px;line-height:1.4;}
-    .mf-visit-tools {padding:12px 18px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f8fbfd;border-top:1px solid #dce7ed;}
-    .mf-visit-tools input,.mf-visit-tools select {border:1px solid #cbd9e2;border-radius:8px;padding:10px;min-height:44px;max-width:100%;font:inherit;font-size:13px;background:white;color:#244966;}
-    .mf-visit-tools input {width:180px;}
-    .mf-visit-tools select {flex:1;min-width:180px;}
-    #visitMapCount {font-size:12px;color:#486581;}
-    #visitDetail {position:fixed;z-index:2000;top:90px;right:20px;width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 110px);overflow:auto;margin:0;padding:20px;border:1px solid #b9d8e5;border-radius:14px;background:#f8fcff;color:#234763;box-shadow:0 14px 50px #173c6533;}
-    .mf-detail-header {display:flex;justify-content:space-between;align-items:flex-start;gap:12px;}
-    #visitDetailTitle {margin:0;font-size:23px;color:#1e4d8c;}
-    #visitCurrentRoom {margin:4px 0;font-size:18px;}
-    #visitStatus {font-size:13px;color:#087f78;}
-    .mf-detail-stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:18px 0;}
-    .mf-detail-stats div {padding:12px;border:1px solid #e0eaf0;border-radius:10px;background:white;}
-    .mf-detail-stats dt {font-size:12px;color:#698295;}
-    .mf-detail-stats dd {margin:7px 0 0;font-size:18px;font-weight:700;}
-    #visitAverageSample,#visitDetailSnapshot {font-size:12px;color:#607f90;}
-    #visitTimeline {padding-left:22px;line-height:1.7;font-size:13px;}
-    #visitTimeline li {padding:6px 0;}
-    #visitTimeline span {display:block;color:#607f90;}
-    @media(max-width:768px){.mf-3d-stage{height:560px;}.mf-room-directory{padding:10px;}.mf-room-sign{flex-basis:160px;width:160px;}.mf-detail-stats{grid-template-columns:repeat(2,minmax(0,1fr));}.mf-visit-tools input{width:100%;}.mf-visit-tools select{width:100%;}#visitDetail{top:auto;bottom:10px;right:12px;max-height:70vh;padding:14px;}}
-
-    .current-department-footnote {
-        padding: 0 18px 14px;
-        color: #94a3b8;
-        font-size: 11px;
-        line-height: 1.5;
-    }
-
-
-    .current-department-live-status {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        margin-top: 6px;
-        color: #64748b;
-        font-size: 11px;
-        line-height: 1.4;
-    }
-
-    .current-department-live-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: #10b981;
-        box-shadow: 0 0 0 4px rgba(16, 185, 129, .12);
-    }
-
-    .current-department-live-status.is-loading .current-department-live-dot {
-        background: #f59e0b;
-        box-shadow: 0 0 0 4px rgba(245, 158, 11, .12);
-        animation: currentDepartmentPulse 1s infinite;
-    }
-
-    .current-department-live-status.is-error .current-department-live-dot {
-        background: #ef4444;
-        box-shadow: 0 0 0 4px rgba(239, 68, 68, .12);
-    }
-
-    @keyframes currentDepartmentPulse {
-        0% {
-            transform: scale(1);
-        }
-
-        50% {
-            transform: scale(1.35);
-        }
-
-        100% {
-            transform: scale(1);
-        }
-    }
-
-    @media (max-width: 768px) {
-        .current-department-header {
-            align-items: flex-start;
-            flex-direction: column;
-        }
-
-        .current-department-total {
-            text-align: left;
-        }
-
-    }
+    .mf-room-marker {position:absolute;top:0;left:0;pointer-events:auto;box-sizing:border-box;min-width:44px;max-width:220px;min-height:30px;padding:3px 7px;border:1px solid var(--room-accent);border-radius:8px;background:#fffffff2;color:#244966;font:700 12px Tahoma,sans-serif;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;}
+    .mf-room-marker.is-selected {background:#eaf5ff;border-color:#2563eb;}
+    .mf-room-marker:focus-visible {outline:3px solid #2563eb;outline-offset:1px;}
+    .mf-selected-patient {position:absolute;z-index:8;pointer-events:none;transform:translate(-50%,-100%);max-width:150px;white-space:nowrap;background:#056c85;color:white;border:2px solid white;border-radius:8px;padding:5px 9px;font:700 13px Tahoma,sans-serif;box-shadow:0 3px 12px #17466444;}
 
 
     /* Admit Today Card */
@@ -1178,7 +934,7 @@
     .top-stat {gap:12px;}
     .top-stat-icon {flex-shrink:0;}
     .page-header-name,.page-header-datetime,.refer-summary-title,.refer-summary-subtitle,
-    .current-department-title,.waiting-time-footer,.disease-card-title {overflow-wrap:anywhere;}
+    .waiting-time-footer,.disease-card-title {overflow-wrap:anywhere;}
     .dt-controls {flex-wrap:wrap;max-width:100%;}
     .dt-search-input {max-width:100%;min-width:0;}
     .disease-table {table-layout:fixed;}
@@ -1211,40 +967,18 @@
         .disease-table th,.disease-table td {padding:9px 7px;}
         .disease-table th:first-child {width:20%;}
         .disease-table th:last-child {width:25%;}
-        .mf-3d-stage {height:420px;height:clamp(320px,58svh,480px);}
-        .mf-3d-controls select {flex:1 1 100%;width:100%;font-size:16px;}
-        .mf-visit-tools input,.mf-visit-tools select {min-width:0;width:100%;flex-basis:100%;font-size:16px;}
-        .mf-3d-hint {left:8px;right:8px;bottom:8px;}
-        .mf-3d-hint span {border-radius:8px;padding:5px 8px;}
         .mf-room-marker {min-height:30px;}
-        .mf-room-cards {scroll-padding-inline:3px;}
-        #visitDetail {max-height:70svh;}
     }
     @media(max-width:380px) {
         .refer-summary-stats {padding:10px;gap:8px;}
-        .mf-toolbar,.mf-visit-tools {padding:10px;}
-        .mf-pause {padding-inline:10px;}
-        .mf-detail-stats {grid-template-columns:minmax(0,1fr);}
     }
-
-.mf-selected-patient{position:absolute;z-index:8;pointer-events:none;transform:translate(-50%,-100%);max-width:150px;white-space:nowrap;background:#056c85;color:white;border:2px solid white;border-radius:8px;padding:5px 9px;font:700 13px Tahoma,sans-serif;box-shadow:0 3px 12px #17466444}
-.mf-patient-meta{margin:10px 0;color:#385b72;font-size:15px}
-.mf-detail-section-title{margin:18px 0 8px;font-size:15px;color:#1e4d8c}
-.mf-detail-note{font-size:12px;color:#607080;line-height:1.6;margin:8px 0}
-.mf-visit-clocks{margin-top:12px}.mf-visit-clocks>div{background:#e5f5f6!important}
-.mf-visit-journey{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;counter-reset:stage}
-.mf-visit-journey li{min-width:0;border:1px solid #d5e1e8;border-radius:8px;padding:9px;background:#f0f4f7;color:#61798b;counter-increment:stage}
-.mf-visit-journey strong{display:block;font-size:13px}.mf-visit-journey strong::before{content:counter(stage) '. ';}
-.mf-visit-journey span{display:block;line-height:1.6;font-size:11px;margin-top:5px;overflow-wrap:anywhere}
-.mf-visit-journey .is-current{border:2px solid #087f94;background:#def6f8;color:#075e71;box-shadow:0 0 0 2px #0aa7b51c}
-.mf-visit-journey .is-done{background:#e4f4eb;color:#216043}.mf-visit-journey .is-recorded:not(.is-current){background:#ecf2ff;color:#365782}
-.mf-vital-grid>div{min-width:0}.mf-vital-grid dd{font-size:17px;overflow-wrap:anywhere}.mf-vital-grid span{font-size:12px;color:#426579}
-#visitDetail{overscroll-behavior:contain}#visitDetailClose{min-height:44px;flex-shrink:0}#visitDetail h4{overflow-wrap:anywhere}
-@media(max-width:768px){#visitDetail{max-height:60svh}.mf-visit-journey{grid-template-columns:repeat(2,minmax(0,1fr))}}
-
 </style>
-<link rel="stylesheet" href="{{ asset('css/hospital-flow.css') }}?v=home-ward-1">
-<link rel="stylesheet" href="{{ asset('css/dashboard-ward-summary.css') }}?v=occupancy-2">
+@php
+    $hfCssVer = @filemtime(public_path('css/hospital-flow.css')) ?: 1;
+    $dwsCssVer = @filemtime(public_path('css/dashboard-ward-summary.css')) ?: 1;
+@endphp
+<link rel="stylesheet" href="{{ asset('css/hospital-flow.css') }}?v={{ $hfCssVer }}">
+<link rel="stylesheet" href="{{ asset('css/dashboard-ward-summary.css') }}?v={{ $dwsCssVer }}">
 @endpush
 
 @section('content')
@@ -1278,7 +1012,7 @@
     <div class="top-stat">
         <div>
             <div class="top-stat-label">จำนวนผู้มารับบริการ ผู้ป่วยนอก วันนี้</div>
-            <div class="top-stat-value">OPD : {{ number_format($stats['opd_today'] ?? 181) }} คน</div>
+            <div class="top-stat-value">OPD : {{ number_format($stats['opd_today'] ?? 0) }} คน</div>
         </div>
         <div class="top-stat-icon bg-blue-soft">
             <i class="fas fa-user-friends"></i>
@@ -1287,7 +1021,7 @@
     <div class="top-stat">
         <div>
             <div class="top-stat-label">จำนวนผู้มารับบริการ ผู้ป่วย NCD วันนี้</div>
-            <div class="top-stat-value">NCD : {{ number_format($stats['ncd_today'] ?? 41) }} คน</div>
+            <div class="top-stat-value">NCD : {{ number_format($stats['ncd_today'] ?? 0) }} คน</div>
         </div>
         <div class="top-stat-icon bg-green-soft">
             <i class="fas fa-heartbeat"></i>
@@ -1296,7 +1030,7 @@
     <div class="top-stat">
         <div>
             <div class="top-stat-label">จำนวนผู้มารับบริการ ผู้ป่วยอุบัติเหตุฉุกเฉิน วันนี้</div>
-            <div class="top-stat-value">ER : {{ number_format($stats['er_today'] ?? 15) }} คน</div>
+            <div class="top-stat-value">ER : {{ number_format($stats['er_today'] ?? 0) }} คน</div>
         </div>
         <div class="top-stat-icon bg-orange-soft">
             <i class="fas fa-ambulance"></i>
@@ -1527,12 +1261,6 @@ $referBackMessage = $referSummary['back_message'] ?? null;
             </div>
         </div>
         @include('components.dashboard-ward-summary')
-        {{-- Population Pyramid --}}
-        <!-- <div class="pyramid-card">
-    <div class="pyramid-card-title">คนไข้ในเขตรับผิดชอบแม่วงก์</div>
-    <div class="pyramid-card-meta">รวมทั้งหมด : {{ number_format($totalPopulation ?? 0) }} คน</div>
-    <div id="pyramidChart"></div>
-</div> -->
         {{-- ===== DISEASE TABLES ===== --}}
         <div class="disease-section">
 
@@ -1627,9 +1355,14 @@ $referBackMessage = $referSummary['back_message'] ?? null;
         </div>{{-- end .disease-section --}}
 
 
-    <script src="{{ asset('js/mis-departments-3d.js') }}?v=flow-15"></script>
-    <script src="{{ asset('js/hospital-flow-core.js') }}?v=realtime-finance-2"></script>
-    <script src="{{ asset('js/hospital-flow.js') }}?v=realtime-finance-2"></script>
+    @php
+        $map3dVer = @filemtime(public_path('js/mis-departments-3d.js')) ?: 1;
+        $hfCoreVer = @filemtime(public_path('js/hospital-flow-core.js')) ?: 1;
+        $hfMainVer = @filemtime(public_path('js/hospital-flow.js')) ?: 1;
+    @endphp
+    <script src="{{ asset('js/mis-departments-3d.js') }}?v={{ $map3dVer }}"></script>
+    <script src="{{ asset('js/hospital-flow-core.js') }}?v={{ $hfCoreVer }}"></script>
+    <script src="{{ asset('js/hospital-flow.js') }}?v={{ $hfMainVer }}"></script>
     <script>
             const waitingTimeDataUrl = "{{ route('queue.data') }}";
             const waitingTimeRefreshInterval = 300000;
@@ -1764,6 +1497,18 @@ $referBackMessage = $referSummary['back_message'] ?? null;
             }
 
             function localDashboardDateString(date) {
+                try {
+                    const parts = new Intl.DateTimeFormat('en-CA', {
+                        timeZone: 'Asia/Bangkok',
+                        year: 'numeric',
+                        month: '2-digit',
+                        day: '2-digit'
+                    }).formatToParts(date);
+                    const y = parts.find(p => p.type === 'year')?.value;
+                    const m = parts.find(p => p.type === 'month')?.value;
+                    const d = parts.find(p => p.type === 'day')?.value;
+                    if (y && m && d) return `${y}-${m}-${d}`;
+                } catch (_) {}
                 const year = date.getFullYear();
                 const month = String(date.getMonth() + 1).padStart(2, '0');
                 const day = String(date.getDate()).padStart(2, '0');
@@ -1775,149 +1520,31 @@ $referBackMessage = $referSummary['back_message'] ?? null;
         @endsection
 
         @push('scripts')
-        <script src="https://code.highcharts.com/highcharts.js"></script>
         <script>
-            // ---- Live clock ----
-            // ✅ แสดง "วันที่" ครั้งเดียว
+            // ---- Live clock (Asia/Bangkok) ----
             (function showDate() {
                 const now = new Date();
-
-                const date = now.toLocaleDateString('th-TH', {
+                const el = document.getElementById('live-date');
+                if (!el) return;
+                el.textContent = now.toLocaleDateString('th-TH', {
                     weekday: 'long',
                     year: 'numeric',
                     month: 'long',
-                    day: 'numeric'
+                    day: 'numeric',
+                    timeZone: 'Asia/Bangkok'
                 });
-
-                document.getElementById('live-date').textContent = date;
             })();
 
-            // 🔁 อัปเดตเฉพาะ "เวลา"
             (function updateTime() {
                 const now = new Date();
-
-                const time = now.toLocaleTimeString('th-TH');
-
-                document.getElementById('live-time').textContent = time;
-
+                const el = document.getElementById('live-time');
+                if (el) {
+                    el.textContent = now.toLocaleTimeString('th-TH', {
+                        timeZone: 'Asia/Bangkok'
+                    });
+                }
                 setTimeout(updateTime, 1000);
             })();
-
-            // ---- Population Pyramid (Highcharts) ----
-            (function (ready) {
-                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, {once: true});
-                else window.setTimeout(ready, 0);
-            })(function() {
-                Highcharts.chart('pyramidChart', {
-                    chart: {
-                        type: 'bar',
-                        margin: [10, 10, 30, 10],
-
-                        /* บังคับพื้นหลังกราฟให้สว่าง */
-                        backgroundColor: '#ffffff',
-                        plotBackgroundColor: '#ffffff',
-                        plotBorderColor: '#e5e7eb',
-                        plotBorderWidth: 1
-                    },
-
-                    title: {
-                        text: null
-                    },
-                    credits: {
-                        enabled: false
-                    },
-
-                    legend: {
-                        enabled: true,
-                        align: 'center',
-                        verticalAlign: 'bottom',
-                        itemStyle: {
-                            color: '#374151',
-                            fontSize: '12px',
-                            fontFamily: 'Sarabun, sans-serif'
-                        },
-                        itemHoverStyle: {
-                            color: '#1e4d8c'
-                        }
-                    },
-
-                    xAxis: [{
-                        categories: @json($ageLabels ?? []),
-                        reversed: false,
-                        lineColor: '#cbd5e1',
-                        tickColor: '#cbd5e1',
-                        labels: {
-                            step: 1,
-                            style: {
-                                fontSize: '11px',
-                                color: '#374151',
-                                fontFamily: 'Sarabun, sans-serif'
-                            }
-                        }
-                    }, {
-                        opposite: true,
-                        reversed: false,
-                        categories: @json($ageLabels ?? []),
-                        linkedTo: 0,
-                        lineColor: '#cbd5e1',
-                        tickColor: '#cbd5e1',
-                        labels: {
-                            step: 1,
-                            style: {
-                                fontSize: '11px',
-                                color: '#374151',
-                                fontFamily: 'Sarabun, sans-serif'
-                            }
-                        }
-                    }],
-
-                    yAxis: {
-                        title: {
-                            text: null
-                        },
-                        gridLineColor: '#e5e7eb',
-                        lineColor: '#cbd5e1',
-                        labels: {
-                            formatter: function() {
-                                return Math.abs(this.value);
-                            },
-                            style: {
-                                fontSize: '11px',
-                                color: '#374151',
-                                fontFamily: 'Sarabun, sans-serif'
-                            }
-                        }
-                    },
-
-                    tooltip: {
-                        backgroundColor: '#ffffff',
-                        borderColor: '#cbd5e1',
-                        style: {
-                            color: '#1f2937',
-                            fontFamily: 'Sarabun, sans-serif'
-                        }
-                    },
-
-                    plotOptions: {
-                        series: {
-                            stacking: 'normal',
-                            pointPadding: 0,
-                            groupPadding: 0.1,
-                            borderWidth: 0
-                        }
-                    },
-
-                    series: [{
-                        name: 'ชาย',
-                        color: '#3b82f6',
-                        data: @json($male ?? [])
-                    }, {
-                        name: 'หญิง',
-                        color: '#ec4899',
-                        data: @json($female ?? [])
-                    }]
-                });
-            });
 
             // ---- Table search filter ----
             function filterTable(tbodyId, keyword) {

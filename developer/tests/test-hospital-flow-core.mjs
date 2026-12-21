@@ -1,0 +1,499 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const core = require('../../public/js/hospital-flow-core.js');
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+}
+
+// Helper: 2026-12-21 HH:MM:SS in Asia/Bangkok (+07:00)
+const ts = (hms) => Math.floor(new Date(`2026-12-21T${hms}+07:00`).getTime() / 1000);
+const AT_1639 = ts('16:39:00');
+
+const config = {
+  reviewed: true,
+  refresh_seconds: 30,
+  exit_departments: ['046', '999'],
+  admit_departments: ['045', '052'],
+  satellite_departments: ['053'],
+  backoffice_departments: ['039'],
+  home_delivery_rx_departments: ['034'],
+  targets: {
+    screening: 45,
+    doctor: 30,
+    pharmacy: 15,
+    lab: 60,
+    xray: 45,
+    finance: 15,
+    hospital: 90,
+  },
+  zones: {
+    registration: { name: 'เวชระเบียน', code: '006', capacity: 20, departments: ['006'], wing: 'top', group: 'opd', order: 1 },
+    screening: { name: 'ซักประวัติ', code: '031', capacity: 30, departments: ['031', '024', '026', '027', '038', '041', '042', '040', '043'], wing: 'top', group: 'opd', order: 2 },
+    doctor: { name: 'ห้องตรวจแพทย์', code: '009', capacity: 40, departments: ['009'], wing: 'top', group: 'opd', order: 3 },
+    lab: { name: 'ห้องแล็บ', code: '001', capacity: 20, departments: ['001'], wing: 'top', group: 'support', order: 4 },
+    xray: { name: 'ห้องรังสี (X-Ray)', code: '017', capacity: 15, departments: ['017'], wing: 'top', group: 'support', order: 5 },
+    finance: { name: 'ห้องการเงิน', code: '007', capacity: 40, departments: ['007'], wing: 'top', group: 'opd', order: 6 },
+    pharmacy: { name: 'ห้องยา', code: '010', capacity: 40, departments: ['010'], wing: 'top', group: 'opd', order: 7 },
+    er: { name: 'ห้องฉุกเฉิน', code: '030', capacity: 12, departments: ['030'], wing: 'bottom', group: 'er', order: 8 },
+    dental: { name: 'ห้องทันตกรรม', code: '011', capacity: 15, departments: ['011'], wing: 'bottom', group: 'onestop', order: 9 },
+    thai_med: { name: 'แพทย์แผนไทย', code: '005', capacity: 12, departments: ['005'], wing: 'bottom', group: 'onestop', order: 10 },
+    rehab: { name: 'กายภาพบำบัด', code: '016', capacity: 12, departments: ['016'], wing: 'bottom', group: 'onestop', order: 11 },
+    anc_pp: { name: 'ส่งเสริมฯ / ANC', code: '012', capacity: 15, departments: ['012', '029'], wing: 'bottom', group: 'onestop', order: 12 },
+  },
+};
+
+const emptyCompletion = () => ({
+  reg_done_at: null,
+  screen_done_at: null,
+  doctor_done_at: null,
+  rx_entry_at: null,
+  rx_check_at: null,
+  dispensed_at: null,
+  finance_done_at: null,
+  rcpt_at: null,
+  er_done_at: null,
+  dental_done_at: null,
+  thai_med_done_at: null,
+  rehab_done_at: null,
+  anc_pp_done_at: null,
+  xray_done_at: null,
+});
+
+const makeVisit = (overrides = {}) => ({
+  id: 'v-' + Math.random().toString(36).slice(2, 8),
+  main_dep: '009',
+  main_name: 'ห้องตรวจแพทย์',
+  cur_dep: '031',
+  cur_time: ts('16:00:00'),
+  opened: ts('16:00:00'),
+  queue_no: '10',
+  admitted: false,
+  er: false,
+  er_enter_at: null,
+  er_observe: false,
+  er_finish_at: null,
+  er_events: [],
+  has_rx: false,
+  home_delivery_rx: false,
+  backoffice_touched: false,
+  pttype_locked: false,
+  rights_locked: false,
+  locked_at: null,
+  lab_orders: [],
+  xray_orders: [],
+  dental_times: null,
+  service_time: { service1: null, service2: null, service3: null, service5: null, service6: null, service7: null, service9: null, service10: null },
+  times: { service1: null, service2: null, service3: null, service5: null, service6: null, service7: null, service9: null, service10: null },
+  service_spans: [],
+  completion: emptyCompletion(),
+  appearance: { sex: 'female', age_group: 'adult' },
+  service_events: [],
+  queues: [],
+  time_issues: {},
+  staff: null,
+  ...overrides,
+});
+
+// 1. 039 back-office ignored (does not put patient back in Finance)
+test('039 back-office cur_dep and span ignored completely', () => {
+  assert.equal(core.zoneFor('039', config), null);
+  const v = makeVisit({
+    id: 'v-039',
+    opened: ts('09:00:00'),
+    cur_dep: '039',
+    cur_time: ts('16:35:00'),
+    backoffice_touched: true,
+    has_rx: true,
+    completion: { ...emptyCompletion(), dispensed_at: ts('10:15:00') },
+    service_spans: [
+      { id: 1, dep: '039', zone: null, type_code: 'OPD-FINANCE', begin_at: ts('16:35:00'), end_at: null, effective_end_at: null, service_seconds: null, in_progress: true },
+    ],
+  });
+  const s = core.state(v, AT_1639, { config, snapshotAt: AT_1639, replay: false });
+  assert.equal(s.status, 'returned_home');
+  assert.equal(s.zone, 'home');
+  assert.equal(s.exit.time, ts('10:15:00'));
+});
+
+// 2. OPD-SCREEN in_progress vs completed -> doctor_wait with valid waitStart
+test('OPD-SCREEN in_progress is in_service, then done transitions to doctor_wait with valid wait_start', () => {
+  const v = makeVisit({
+    id: 'v-screen',
+    opened: ts('16:00:00'),
+    cur_dep: '031',
+    cur_time: ts('16:05:00'),
+    service_spans: [
+      { id: 10, dep: '031', zone: 'screening', type_code: 'OPD-SCREEN', begin_at: ts('16:05:00'), end_at: ts('16:10:00'), effective_end_at: ts('16:10:00'), service_seconds: 300, in_progress: false },
+    ],
+    completion: { ...emptyCompletion(), screen_done_at: ts('16:10:00') },
+  });
+
+  // During screening (16:07): in_service at screening
+  const during = core.state(v, ts('16:07:00'), { config, snapshotAt: AT_1639, replay: true });
+  assert.equal(during.zone, 'screening');
+  assert.equal(during.status, 'in_service');
+  assert.equal(during.wait, null);
+
+  // After screening done (16:25): waiting at doctor with wait_start=16:10 (15m)
+  const after = core.state(v, ts('16:25:00'), { config, snapshotAt: AT_1639, replay: false });
+  assert.equal(after.zone, 'doctor');
+  assert.equal(after.phase, 'doctor_wait');
+  assert.equal(after.status, 'waiting');
+  assert.equal(after.wait_start, ts('16:10:00'));
+  assert.equal(after.wait, 15);
+});
+
+// 3. OPD-NEW-VISIT not trapped 90m in registration
+test('OPD-NEW-VISIT moves out of registration promptly (not trapped 90m)', () => {
+  const vDone = makeVisit({
+    id: 'v-new-done',
+    opened: ts('16:00:00'),
+    cur_dep: '006',
+    cur_time: ts('16:00:00'),
+    service_spans: [
+      { id: 1, dep: '006', zone: 'registration', type_code: 'OPD-NEW-VISIT', begin_at: ts('16:00:00'), end_at: ts('16:02:00'), effective_end_at: ts('16:02:00'), service_seconds: 120, in_progress: false },
+    ],
+    completion: { ...emptyCompletion(), reg_done_at: ts('16:02:00') },
+  });
+  const s5 = core.state(vDone, ts('16:05:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(s5.zone, 'screening');
+  assert.equal(s5.phase, 'screen_wait');
+  assert.equal(s5.wait_start, ts('16:02:00'));
+
+  // Open/unclosed OPD-NEW-VISIT expires from registration after 15m cap
+  const vOpen = makeVisit({
+    id: 'v-new-open',
+    opened: ts('16:00:00'),
+    cur_dep: '006',
+    cur_time: ts('16:00:00'),
+    service_spans: [
+      { id: 2, dep: '006', zone: 'registration', type_code: 'OPD-NEW-VISIT', begin_at: ts('16:00:00'), end_at: null, effective_end_at: null, service_seconds: null, in_progress: true },
+    ],
+  });
+  const s10 = core.state(vOpen, ts('16:10:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(s10.zone, 'registration');
+  assert.equal(s10.status, 'in_service');
+  const s20 = core.state(vOpen, ts('16:20:00'), { config, snapshotAt: AT_1639 });
+  assert.notEqual(s20.zone, 'registration');
+});
+
+// 4. ER >20m stays in ER (including when has_rx=true for ER meds!)
+test('ER >20m stays in ER up to 180m/240m even with has_rx=true and never teleports to screening', () => {
+  const vEr = makeVisit({
+    id: 'v-er',
+    main_dep: '030',
+    cur_dep: '030',
+    cur_time: ts('15:00:00'),
+    opened: ts('15:00:00'),
+    er: true,
+    er_enter_at: ts('15:02:00'),
+    er_observe: true,
+    er_finish_at: null,
+    er_events: [{ at: ts('15:02:00'), finish_at: null, observe: true }],
+  });
+  // At 16:39 (99m later): MUST remain in ER
+  const s1 = core.state(vEr, AT_1639, { config, snapshotAt: AT_1639 });
+  assert.equal(s1.zone, 'er');
+  assert.equal(s1.status, 'in_service');
+  assert.equal(s1.wait, null);
+
+  // Active ER visit with ER meds ordered (has_rx=true, cur_dep not 030, er_finish_at=null) MUST STILL stay in ER!
+  const vErRx = makeVisit({
+    id: 'v-er-rx',
+    main_dep: '030',
+    cur_dep: '006',
+    cur_time: null,
+    opened: ts('15:30:00'),
+    er: true,
+    er_enter_at: ts('15:32:00'),
+    has_rx: true,
+    er_finish_at: null,
+  });
+  const s2 = core.state(vErRx, AT_1639, { config, snapshotAt: AT_1639 });
+  assert.equal(s2.zone, 'er');
+  assert.equal(s2.status, 'in_service');
+});
+
+// 5. 017 X-ray routed to xray (NOT lab)
+test('017 X-ray orders and department route to xray zone (not lab)', () => {
+  assert.equal(core.zoneFor('017', config), 'xray');
+  assert.equal(core.zoneFor('001', config), 'lab');
+
+  const vXrayWait = makeVisit({
+    id: 'v-xray-wait',
+    opened: ts('16:00:00'),
+    cur_dep: '017',
+    cur_time: ts('16:20:00'),
+    xray_orders: [{ order_at: ts('16:20:00'), begin_at: null, report_at: null }],
+  });
+  const sw = core.state(vXrayWait, ts('16:30:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(sw.zone, 'xray');
+  assert.equal(sw.phase, 'xray_wait');
+  assert.equal(sw.wait, 10);
+
+  const vXraySvc = makeVisit({
+    id: 'v-xray-svc',
+    opened: ts('16:00:00'),
+    cur_dep: '017',
+    cur_time: ts('16:20:00'),
+    xray_orders: [{ order_at: ts('16:20:00'), begin_at: ts('16:28:00'), report_at: null }],
+  });
+  const ss = core.state(vXraySvc, ts('16:35:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(ss.zone, 'xray');
+  assert.equal(ss.status, 'in_service');
+});
+
+// 6. One-Stop clinics (005 thai_med, 016 rehab, 012/029 anc_pp, 011 dental)
+test('One-Stop clinics 005/016/012/029/011 route to own zones and exit cleanly without leaking to doctor/finance', () => {
+  const cases = [
+    ['005', 'thai_med', 'thai_med_done_at', { service6: ts('16:10:00') }],
+    ['016', 'rehab', 'rehab_done_at', { service9: ts('16:10:00') }],
+    ['012', 'anc_pp', 'anc_pp_done_at', {}],
+    ['029', 'anc_pp', 'anc_pp_done_at', {}],
+    ['011', 'dental', 'dental_done_at', { service10: ts('16:10:00') }],
+  ];
+  for (const [dep, expectedZone, doneKey, extraTimes] of cases) {
+    // Active waiting in own zone
+    const vActive = makeVisit({
+      id: `v-os-${dep}`,
+      main_dep: dep,
+      cur_dep: dep,
+      cur_time: ts('16:25:00'),
+      opened: ts('16:20:00'),
+    });
+    const sa = core.state(vActive, ts('16:35:00'), { config, snapshotAt: AT_1639 });
+    assert.equal(sa.zone, expectedZone, `dep ${dep} routes to ${expectedZone}`);
+    assert.equal(sa.status, 'waiting');
+
+    // Completed One-Stop (with service6 on 005!) -> exits cleanly after 3m, NOT sent to finance_wait
+    const vDone = makeVisit({
+      id: `v-os-done-${dep}`,
+      main_dep: dep,
+      cur_dep: dep,
+      cur_time: ts('16:00:00'),
+      opened: ts('16:00:00'),
+      times: { ...makeVisit().times, ...extraTimes },
+      service_time: { ...makeVisit().service_time, ...extraTimes },
+      completion: { ...emptyCompletion(), [doneKey]: ts('16:10:00') },
+    });
+    const sd = core.state(vDone, ts('16:15:00'), { config, snapshotAt: AT_1639 });
+    assert.equal(sd.status, 'returned_home', `dep ${dep} exits after 3m`);
+    assert.equal(sd.exit.time, ts('16:10:00'));
+  }
+});
+
+// 7. service5=Rx Entry 010, service6=Finance 007, dispensed_at -> returned_home even with late Finance edit
+test('dispensed_at returns home even with late Finance edit; service5 routes to pharmacy_wait', () => {
+  const vPharmWait = makeVisit({
+    id: 'v-rx-wait',
+    opened: ts('16:00:00'),
+    cur_dep: '010',
+    cur_time: ts('16:20:00'),
+    has_rx: true,
+    times: { ...makeVisit().times, service5: ts('16:20:00'), service6: ts('16:18:00') },
+    service_time: { ...makeVisit().service_time, service5: ts('16:20:00'), service6: ts('16:18:00') },
+    completion: { ...emptyCompletion(), doctor_done_at: ts('16:15:00'), finance_done_at: ts('16:18:00'), rx_entry_at: ts('16:20:00') },
+  });
+  const spw = core.state(vPharmWait, ts('16:30:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(spw.zone, 'pharmacy');
+  assert.equal(spw.phase, 'pharmacy_wait');
+  assert.equal(spw.wait, 10);
+
+  // Dispensed at 10:00 + late Finance edit at 16:30 -> MUST still be returned_home at 10:00!
+  const vDisp = makeVisit({
+    id: 'v-disp-late-fin',
+    opened: ts('09:00:00'),
+    cur_dep: '007',
+    cur_time: ts('16:30:00'),
+    has_rx: true,
+    completion: { ...emptyCompletion(), dispensed_at: ts('10:00:00'), finance_done_at: ts('16:30:00') },
+  });
+  const sd = core.state(vDisp, AT_1639, { config, snapshotAt: AT_1639 });
+  assert.equal(sd.status, 'returned_home');
+  assert.equal(sd.exit.time, ts('10:00:00'));
+});
+
+// 8. finance_done_at with no Rx -> exiting during 0..179s, returned_home after 180s
+test('finance_done_at with no Rx transitions to exiting (0..179s) then returned_home (>=180s)', () => {
+  const vFin = makeVisit({
+    id: 'v-fin-norx',
+    opened: ts('16:00:00'),
+    cur_dep: '007',
+    cur_time: ts('16:25:00'),
+    has_rx: false,
+    completion: { ...emptyCompletion(), doctor_done_at: ts('16:20:00'), finance_done_at: ts('16:25:00') },
+  });
+  const grace = core.state(vFin, ts('16:27:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(grace.zone, 'finance');
+  assert.equal(grace.status, 'exiting');
+  assert.equal(grace.exit, null);
+
+  const gone = core.state(vFin, ts('16:28:00'), { config, snapshotAt: AT_1639 });
+  assert.equal(gone.status, 'returned_home');
+  assert.equal(gone.exit.time, ts('16:25:00'));
+});
+
+// 9. #hfReport returns non-zero real intervals from ovst_service_time / lab / xray / service5-7
+test('report() & intervals() compute real non-zero intervals and exclude ER/dental', () => {
+  const vFull = makeVisit({
+    id: 'v-full',
+    opened: ts('08:00:00'),
+    cur_dep: '046',
+    cur_time: ts('09:30:00'),
+    has_rx: true,
+    service_spans: [
+      { id: 1, dep: '006', zone: 'registration', type_code: 'OPD-NEW-VISIT', begin_at: ts('08:00:00'), end_at: ts('08:02:00'), effective_end_at: ts('08:02:00'), service_seconds: 120, in_progress: false },
+      { id: 2, dep: '031', zone: 'screening', type_code: 'OPD-SCREEN', begin_at: ts('08:12:00'), end_at: ts('08:17:00'), effective_end_at: ts('08:17:00'), service_seconds: 300, in_progress: false },
+      { id: 3, dep: '009', zone: 'doctor', type_code: 'OPD-DOCTOR', begin_at: ts('08:42:00'), end_at: ts('08:52:00'), effective_end_at: ts('08:52:00'), service_seconds: 600, in_progress: false },
+      { id: 4, dep: '007', zone: 'finance', type_code: 'OPD-FINANCE', begin_at: ts('08:57:00'), end_at: ts('09:00:00'), effective_end_at: ts('09:00:00'), service_seconds: 180, in_progress: false },
+      { id: 5, dep: '010', zone: 'pharmacy', type_code: 'OPD-RX-ENTRY', begin_at: ts('09:02:00'), end_at: ts('09:04:00'), effective_end_at: ts('09:04:00'), service_seconds: 120, in_progress: false },
+      { id: 6, dep: '010', zone: 'pharmacy', type_code: 'OPD-RX-DISPENSE', begin_at: ts('09:16:00'), end_at: ts('09:18:00'), effective_end_at: ts('09:18:00'), service_seconds: 120, in_progress: false },
+    ],
+    lab_orders: [{ order_at: ts('08:18:00'), receive_at: ts('08:28:00'), report_at: ts('08:40:00'), items: 4, pre_ordered: false }],
+    xray_orders: [{ order_at: ts('08:20:00'), begin_at: ts('08:30:00'), report_at: ts('08:38:00') }],
+    completion: {
+      ...emptyCompletion(),
+      reg_done_at: ts('08:02:00'),
+      screen_done_at: ts('08:17:00'),
+      doctor_done_at: ts('08:52:00'),
+      finance_done_at: ts('09:00:00'),
+      rx_entry_at: ts('09:04:00'),
+      dispensed_at: ts('09:18:00'),
+      xray_done_at: ts('08:38:00'),
+    },
+  });
+
+  const payload = {
+    visits: [vFull],
+    pcu: [],
+    satellite: [],
+    cohorts: { satellite_rphst: 0, admitted_today: 0, home_delivery_rx: 0 },
+    departments: { '009': 'ห้องตรวจแพทย์' },
+    snapshot_at: AT_1639,
+    date: '2026-12-21',
+    config,
+  };
+  const rep = core.report(payload);
+  assert.equal(rep.summary.visits, 1);
+  assert.equal(rep.summary.screening.median, 10); // 08:02 -> 08:12
+  assert.equal(rep.summary.doctor.median, 25);    // 08:17 -> 08:42
+  assert.equal(rep.summary.finance.median, 5);    // 08:52 -> 08:57
+  assert.equal(rep.summary.pharmacy.median, 14);  // 09:04 -> 09:18
+  assert.equal(rep.summary.lab.median, 10);       // 08:18 -> 08:28
+  assert.equal(rep.summary.xray.median, 10);      // 08:20 -> 08:30
+  assert.ok(rep.summary.total.median > 0);
+  assert.equal(rep.summary.hospital.median, 90);  // 08:00 -> 09:30 (confirmed cur_dep=046 exit)
+
+  // Without cur_dep=046, dispensed_at (09:18) is the confirmed exit -> 78 min
+  const vDispOnly = { ...vFull, id: 'v-disp-only', cur_dep: '010', cur_time: ts('09:18:00') };
+  const rep2 = core.report({ ...payload, visits: [vDispOnly] });
+  assert.equal(rep2.summary.hospital.median, 78);
+});
+
+// 10. Live vs Replay parity + satellite single-counting + bottleneck KPI + flows + active-only lab_pending
+test('Live vs Replay 100% parity, satellite single-count, bottleneck KPI, flows, and active-only lab_pending', () => {
+  const vActiveLab = makeVisit({
+    id: 'v-act-lab',
+    opened: ts('16:00:00'),
+    cur_dep: '031',
+    cur_time: ts('16:10:00'),
+    service_spans: [
+      { id: 1, dep: '006', zone: 'registration', type_code: 'OPD-NEW-VISIT', begin_at: ts('16:00:00'), end_at: ts('16:02:00'), effective_end_at: ts('16:02:00'), service_seconds: 120, in_progress: false },
+      { id: 2, dep: '031', zone: 'screening', type_code: 'OPD-SCREEN', begin_at: ts('16:05:00'), end_at: ts('16:10:00'), effective_end_at: ts('16:10:00'), service_seconds: 300, in_progress: false },
+    ],
+    completion: { ...emptyCompletion(), reg_done_at: ts('16:02:00'), screen_done_at: ts('16:10:00') },
+    lab_orders: [{ order_at: ts('16:12:00'), receive_at: null, report_at: null, items: 5, pre_ordered: false }],
+  });
+  const vReturnedLab = makeVisit({
+    id: 'v-ret-lab',
+    opened: ts('08:00:00'),
+    cur_dep: '046',
+    cur_time: ts('09:00:00'),
+    has_rx: true,
+    completion: { ...emptyCompletion(), dispensed_at: ts('09:00:00') },
+    // Unreported lab on a returned patient must NOT inflate active lab_pending!
+    lab_orders: [{ order_at: ts('08:15:00'), receive_at: null, report_at: null, items: 99, pre_ordered: false }],
+  });
+  const vLocked = makeVisit({
+    id: 'v-locked',
+    opened: ts('15:00:00'),
+    cur_dep: '009',
+    cur_time: ts('15:15:00'),
+    rights_locked: true,
+    pttype_locked: true,
+    locked_at: ts('15:40:00'),
+  });
+
+  const payload = {
+    visits: [vActiveLab, vReturnedLab, vLocked],
+    pcu: [{ opened: ts('09:00:00'), main_dep: '014' }],
+    satellite: [
+      { opened: ts('08:10:00'), main_dep: '053' },
+      { opened: ts('10:00:00'), main_dep: '031' },
+    ],
+    excluded_counts: { satellite_rphst: 2, pcu: 1, satellite_legacy: 0 },
+    cohorts: { satellite_rphst: 2, admitted_today: 0, home_delivery_rx: 0 },
+    departments: { '009': 'ห้องตรวจแพทย์' },
+    snapshot_at: AT_1639,
+    date: '2026-12-21',
+    config,
+  };
+
+  // Live vs Replay parity at identical timestamp (16:39)
+  const snapLive = core.snapshot(payload, AT_1639, {}, false);
+  const snapReplay = core.snapshot(payload, AT_1639, {}, true);
+  assert.equal(snapLive.active, snapReplay.active);
+  assert.equal(snapLive.returned, snapReplay.returned);
+  assert.equal(snapLive.median_wait, snapReplay.median_wait);
+  assert.equal(snapLive.satellite, snapReplay.satellite);
+  assert.deepEqual(
+    snapLive.states.map((s) => [s.id, s.zone, s.status, s.exit?.time ?? null]),
+    snapReplay.states.map((s) => [s.id, s.zone, s.status, s.exit?.time ?? null])
+  );
+
+  // Satellite MUST NOT double-count (2 visits in data.satellite + satellite_rphst=2 -> total 2, NOT 4!)
+  assert.equal(snapLive.satellite, 2, 'satellite count must be 2 (never double-counted to 4)');
+
+  // Early Replay at 09:00 must only see satellite visits opened <= 09:00 (1 visit, NOT 3!)
+  const snapEarly = core.snapshot(payload, ts('09:00:00'), {}, true);
+  assert.equal(snapEarly.satellite, 1, 'Replay at 09:00 sees only 1 satellite visit opened <= 09:00');
+
+  // Active-only lab_pending (only vActiveLab's 1 order / 5 items, NOT vReturnedLab's 99 items!)
+  const labZone = snapLive.zones.find((z) => z.id === 'lab');
+  assert.equal(labZone.lab_pending, 1);
+  assert.equal(labZone.lab_pending_items, 5);
+
+  // Bottleneck KPI identifies occupied zone and flows are computed
+  assert.ok(snapLive.bottleneck !== null);
+  assert.ok(snapLive.flows.some((f) => f.from === 'registration' && f.to === 'screening'));
+});
+
+// 11. Dynamic journey steps & truthful .complete
+test('journey() builds dynamic clinical steps matching patient actual path', () => {
+  const v = makeVisit({
+    id: 'v-journey',
+    opened: ts('16:00:00'),
+    cur_dep: '009',
+    cur_time: ts('16:15:00'),
+    has_rx: false,
+    service_spans: [
+      { id: 1, dep: '006', zone: 'registration', type_code: 'OPD-NEW-VISIT', begin_at: ts('16:00:00'), end_at: ts('16:02:00'), effective_end_at: ts('16:02:00'), service_seconds: 120, in_progress: false },
+      { id: 2, dep: '031', zone: 'screening', type_code: 'OPD-SCREEN', begin_at: ts('16:05:00'), end_at: ts('16:10:00'), effective_end_at: ts('16:10:00'), service_seconds: 300, in_progress: false },
+    ],
+    completion: { ...emptyCompletion(), reg_done_at: ts('16:02:00'), screen_done_at: ts('16:10:00') },
+  });
+  const st = core.state(v, ts('16:20:00'), { config, snapshotAt: AT_1639 });
+  const j = core.journey(v, ts('16:20:00'), config, st);
+  const stepZones = j.steps.map((s) => s.zone);
+  assert.deepEqual(stepZones, ['registration', 'screening', 'doctor', 'finance', 'home']);
+  assert.equal(j.steps.find((s) => s.zone === 'screening').complete, true);
+  assert.equal(j.steps.find((s) => s.zone === 'doctor').current, true);
+  assert.equal(j.steps.find((s) => s.zone === 'doctor').complete, false);
+});
+
+console.log(`PASS: All ${passed} HospitalFlowCore regression test suites passed.`);

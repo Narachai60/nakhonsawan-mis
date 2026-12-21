@@ -204,7 +204,7 @@ class DashboardController extends Controller
         // ================================================================
         // Ward / Admit Summary
         // ================================================================
-        $wardSnapshot = (new HospitalWardInventory())->read(
+        $wardSnapshot = (new HospitalWardInventory())->readCached(
             $today->toDateString(), Carbon::now('Asia/Bangkok')->toDateTimeImmutable(),
             (string) config('app.key'), config('hospital_flow')
         );
@@ -395,23 +395,30 @@ class DashboardController extends Controller
     public function currentDepartments()
     {
         try {
-            $summary = $this->getCurrentDepartmentSummary();
+            $now = Carbon::now('Asia/Bangkok');
+            $today = $now->toDateString();
+            $summary = Cache::remember(
+                'dashboard_current_departments_v2_' . $today,
+                15,
+                fn () => $this->getCurrentDepartmentSummary($today)
+            );
 
             return response()->json([
                 'ok' => true,
-                'updated_at' => Carbon::now('Asia/Bangkok')
-                    ->format('d/m/Y H:i:s'),
+                'updated_at' => $now->format('d/m/Y H:i:s'),
                 'total' => (int) ($summary['total'] ?? 0),
                 'listed_total' => (int) ($summary['listed_total'] ?? 0),
                 'items' => $summary['items'] ?? [],
-            ]);
+            ], 200, [], JSON_INVALID_UTF8_SUBSTITUTE)
+                ->header('Cache-Control', 'private, no-store');
         } catch (\Throwable $e) {
             report($e);
 
             return response()->json([
                 'ok' => false,
                 'message' => 'ไม่สามารถอัปเดตข้อมูลจุดบริการปัจจุบันได้',
-            ], 500);
+            ], 500, [], JSON_INVALID_UTF8_SUBSTITUTE)
+                ->header('Cache-Control', 'private, no-store');
         }
     }
 
@@ -885,19 +892,25 @@ SQL;
             ['code' => '029', 'name' => 'คลินิกฝากครรภ์'],
             ['code' => '030', 'name' => 'ห้องอุบัติเหตุฉุกเฉิน'],
             ['code' => '031', 'name' => 'แผนกผู้ป่วยนอก'],
+            ['code' => '034', 'name' => 'ส่งยากลับบ้าน'],
             ['code' => '038', 'name' => 'คลินิกเบาหวาน'],
             ['code' => '039', 'name' => 'งานประกัน'],
+            ['code' => '040', 'name' => 'วัดสัญญาณชีพ'],
             ['code' => '041', 'name' => 'คลินิกตับอักเสบ (รักษ์ตับ)'],
             ['code' => '042', 'name' => 'คลินิกแพทย์ทางไกล'],
+            ['code' => '043', 'name' => 'ผู้ป่วยนอกรายใหม่'],
             ['code' => '044', 'name' => 'โภชนาการ'],
             ['code' => '045', 'name' => 'หอผู้ป่วยใน'],
             ['code' => '046', 'name' => 'กลับบ้าน'],
             ['code' => '051', 'name' => 'Telemed'],
+            ['code' => '052', 'name' => 'Home Ward'],
+            ['code' => '053', 'name' => 'รพ.สต. / เครือข่าย'],
         ];
     }
 
-    private function getCurrentDepartmentSummary(): array
+    private function getCurrentDepartmentSummary(?string $today = null): array
     {
+        $today = $today ?: Carbon::now('Asia/Bangkok')->toDateString();
         $definitions = $this->currentDepartmentDefinitions();
         $departmentCodes = array_column($definitions, 'code');
 
@@ -907,7 +920,7 @@ SQL;
                 TRIM(cur_dep::text) AS department_code,
                 COUNT(DISTINCT vn) AS visit_count
             ")
-            ->whereRaw('vstdate = CURRENT_DATE')
+            ->where('vstdate', $today)
             ->whereIn('cur_dep', $departmentCodes)
             ->groupByRaw('TRIM(cur_dep::text)')
             ->get();
@@ -934,7 +947,7 @@ SQL;
         $total = (int) (
             DB::connection('pgsql')
                 ->table('ovst')
-                ->whereRaw('vstdate = CURRENT_DATE')
+                ->where('vstdate', $today)
                 ->selectRaw('COUNT(DISTINCT vn) AS total')
                 ->value('total') ?? 0
         );

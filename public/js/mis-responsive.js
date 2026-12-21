@@ -16,7 +16,7 @@
   scanPending=false;
   root.querySelectorAll('table').forEach(table=>{
    // The single-sheet report and compact Dashboard tables own their layout.
-   if(table.closest('.opr-app')||table.matches('.disease-table')||table.closest('.dataTables_scrollHead,.dataTables_scrollFoot'))return;
+   if(table.closest('.opr-app,.hf-table-scroll')||table.matches('.disease-table')||table.closest('.dataTables_scrollHead,.dataTables_scrollFoot'))return;
    if(!table.dataset.misWide) {
     const row=table.tHead?.rows[0]||table.rows[0];
     if(!row)return;

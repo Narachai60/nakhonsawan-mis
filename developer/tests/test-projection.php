@@ -24,7 +24,7 @@ function snapshot($b=null,$a=null,$s=null,$r=null){global $service,$beds,$admiss
 $data=snapshot();$ipd=$data['dashboard_summary']['inpatient'];$home=$data['home_ward'];
 check($ipd['patients']===5&&$ipd['regular_patients']===3&&$ipd['supplemental_patients']===2,'Current ipt census: regular + T only, unique AN');
 check($ipd['regular_beds']===30&&$ipd['supplemental_beds']===20,'Real catalogue capacity, not ward01 bedcount=52 or fixed 30');
-check($ipd['regular_occupied']===3&&$ipd['regular_free']===27&&$ipd['occupancy_percent']===10.0,'Regular occupancy ignores T/HOME WARD/holding');
+check($ipd['regular_occupied']===3&&$ipd['regular_free']===27&&$ipd['active_beds']===5&&$ipd['occupancy_percent']===16.7,'Active beds (regular + T) over 30 confirmed base beds = 16.7% (excludes HOME WARD/holding)');
 check($ipd['male']===2&&$ipd['female']===2&&$ipd['unknown_sex']===1,'Gender counts match eligible ipt cohort');
 check($ipd['new_today']===3&&$ipd['discharged_today']===1,'Today admissions include a same-day discharge; exclude HOME WARD/holding');
 check($home['patients']===3&&$home['male']===1&&$home['female']===2&&$home['capacity']===5,'HOME WARD uses ipt.ward=04 including no-bed patient, ward bedcount capacity');

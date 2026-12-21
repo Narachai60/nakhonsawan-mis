@@ -5,6 +5,24 @@
  const status=document.getElementById('dashboardLoadStatus');
  const retry=document.getElementById('dashboardLoadRetry');
  let running=false;
+ function loadStylesheet(original){
+  const href=original.getAttribute('href');
+  if(!href)return Promise.resolve();
+  const abs=new URL(href,location.href).href;
+  const existing=[...document.querySelectorAll('link[rel="stylesheet"]')].find(l=>l.href===abs);
+  if(existing&&existing.sheet)return Promise.resolve();
+  return new Promise(resolve=>{
+   const link=existing||document.createElement('link');
+   const done=()=>{clearTimeout(timer);resolve();};
+   const timer=setTimeout(done,6000);
+   link.addEventListener('load',done,{once:true});
+   link.addEventListener('error',done,{once:true});
+   if(!existing){
+    for(const attr of original.attributes)link.setAttribute(attr.name,attr.value);
+    document.head.appendChild(link);
+   }
+  });
+ }
  async function runScript(original){
   const script=document.createElement('script');
   for(const attr of original.attributes)script.setAttribute(attr.name,attr.value);
@@ -37,6 +55,10 @@
    const fragment=template.content.querySelector('[data-dashboard-fragment]');
    if(!fragment)throw new Error('invalid-response');
    clearTimeout(timeout);clearTimeout(slow);
+   // Preload external stylesheets before mounting fragment to avoid CSS FOUC and 3D stage height jump
+   const stylesheets=[...fragment.querySelectorAll('link[rel="stylesheet"]')];
+   stylesheets.forEach(link=>link.remove());
+   if(stylesheets.length)await Promise.all(stylesheets.map(loadStylesheet));
    const scripts=[...fragment.querySelectorAll('script')];scripts.forEach(s=>s.remove());
    host.replaceChildren(fragment);mounted=true;
    for(const script of scripts)await runScript(script);

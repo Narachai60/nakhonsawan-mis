@@ -122,5 +122,14 @@ export function makeHuman(identity, primitives, profile={}) {
         body.position.set(0,.72/scale,.9);
         arms.forEach(arm=>arm.rotation.x=-.08);
     }
-    return {root,pose,sit,lie,appearanceKey:key,walkSpeed,phasePerMetre,avatarHeight:1.95*scale};
+    function serve() {
+        pose(0,false);
+        body.rotation.x=.08;
+        body.position.set(0,0,0);
+        arms[0].rotation.x=-.45;
+        arms[1].rotation.x=-.35;
+        elbows[0].rotation.x=-.55;
+        elbows[1].rotation.x=-.45;
+    }
+    return {root,pose,sit,lie,serve,appearanceKey:key,walkSpeed,phasePerMetre,avatarHeight:1.95*scale};
 }

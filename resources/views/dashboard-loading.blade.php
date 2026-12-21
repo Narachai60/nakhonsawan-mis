@@ -40,5 +40,5 @@
 @endsection
 
 @push('scripts')
-<script src="{{ asset('js/mis-dashboard-loader.js') }}?v=1" defer></script>
+<script src="{{ asset('js/mis-dashboard-loader.js') }}?v={{ @filemtime(public_path('js/mis-dashboard-loader.js')) ?: 1 }}" defer></script>
 @endpush
