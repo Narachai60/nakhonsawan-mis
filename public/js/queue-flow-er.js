@@ -1146,13 +1146,20 @@
                 subLine = '—';
             }
 
-            var thirdLine = target !== null ? ('เป้า ≤ ' + fmtInt(target) + ' น.') : (cnt !== null ? fmtIntZero(cnt) + ' ราย' : '');
+            // Avoid duplicating the count text on line 3 for count-only nodes (arrival / home / admit / refer)
+            var thirdLine = target !== null
+                ? ('เป้า ≤ ' + fmtInt(target) + ' น.')
+                : (metricVal !== null && cnt !== null ? (fmtIntZero(cnt) + ' ราย') : '');
+
+            var yTitle = thirdLine ? (pos.h <= 66 ? 21 : 24) : Math.round(pos.h * 0.39);
+            var ySub = thirdLine ? (pos.h <= 66 ? 39 : 44) : Math.round(pos.h * 0.72);
+            var yThird = pos.h <= 66 ? 55 : 60;
 
             return '<g class="qfe-mm-node' + (isSelected ? ' is-selected' : '') + '" data-qfe-mm-node="' + escapeHtml(id) + '" transform="translate(' + pos.x + ',' + pos.y + ')" role="button" tabindex="0">' +
                 '<rect class="qfe-mm-rect" width="' + pos.w + '" height="' + pos.h + '" rx="12" ry="12" fill="' + info.fill + '" stroke="' + info.stroke + '" stroke-width="2"></rect>' +
-                '<text x="' + (pos.w / 2) + '" y="24" text-anchor="middle" font-family="Sarabun, sans-serif" font-size="12.5" font-weight="800" fill="#0f2a5f">' + escapeHtml(label) + '</text>' +
-                '<text x="' + (pos.w / 2) + '" y="44" text-anchor="middle" font-family="Sarabun, sans-serif" font-size="13" font-weight="800" fill="' + info.stroke + '">' + escapeHtml(subLine) + '</text>' +
-                (thirdLine ? '<text x="' + (pos.w / 2) + '" y="60" text-anchor="middle" font-family="Sarabun, sans-serif" font-size="10.5" font-weight="600" fill="#475569">' + escapeHtml(thirdLine) + '</text>' : '') +
+                '<text x="' + (pos.w / 2) + '" y="' + yTitle + '" text-anchor="middle" font-family="Sarabun, sans-serif" font-size="12.5" font-weight="800" fill="#0f2a5f">' + escapeHtml(label) + '</text>' +
+                '<text x="' + (pos.w / 2) + '" y="' + ySub + '" text-anchor="middle" font-family="Sarabun, sans-serif" font-size="13" font-weight="800" fill="' + info.stroke + '">' + escapeHtml(subLine) + '</text>' +
+                (thirdLine ? '<text x="' + (pos.w / 2) + '" y="' + yThird + '" text-anchor="middle" font-family="Sarabun, sans-serif" font-size="10.5" font-weight="600" fill="#475569">' + escapeHtml(thirdLine) + '</text>' : '') +
             '</g>';
         }).join('');
 

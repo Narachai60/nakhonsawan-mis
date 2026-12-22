@@ -263,8 +263,11 @@ class QueueFlowErService
         $ostCols = $this->getTableColumns('ovst_service_time');
         $labCols = $this->getTableColumns('lab_head');
         $xrayCols = $this->getTableColumns('xray_head');
+        $xrayReportCols = $this->getTableColumns('xray_report');
 
         $hasErCol = static fn (string $c): bool => in_array(strtolower($c), $erCols, true);
+        $hasXrCol = static fn (string $c): bool => in_array(strtolower($c), $xrayReportCols, true);
+        $hasXhCol = static fn (string $c): bool => in_array(strtolower($c), $xrayCols, true);
         $hasOst = in_array('vn', $ostCols, true)
             && in_array('ovst_service_time_type_code', $ostCols, true)
             && in_array('service_begin_datetime', $ostCols, true);
@@ -283,11 +286,22 @@ class QueueFlowErService
             && in_array('order_time', $labCols, true)
             && in_array('report_date', $labCols, true)
             && in_array('report_time', $labCols, true);
-        $hasXray = in_array('vn', $xrayCols, true)
-            && in_array('order_date', $xrayCols, true)
-            && in_array('order_time', $xrayCols, true)
-            && in_array('report_date', $xrayCols, true)
-            && in_array('report_time', $xrayCols, true);
+        $hasXrayReportStart = $hasXrCol('vn') && (
+            ($hasXrCol('request_date') && $hasXrCol('request_time'))
+            || $hasXrCol('order_datetime')
+        );
+        $hasXrayReportEnd = $hasXrCol('vn') && (
+            ($hasXrCol('confirm_radiology_date') && $hasXrCol('confirm_radiology_time'))
+            || ($hasXrCol('confirm_read_date') && $hasXrCol('confirm_read_time'))
+            || ($hasXrCol('report_date') && $hasXrCol('report_time'))
+            || ($hasXrCol('accept_date') && $hasXrCol('accept_time'))
+        );
+        $hasXrayReport = $hasXrayReportStart && $hasXrayReportEnd;
+        $hasXrayHead = $hasXhCol('vn')
+            && ($hasXhCol('order_date_time') || ($hasXhCol('order_date') && $hasXhCol('order_time')))
+            && $hasXhCol('report_date')
+            && $hasXhCol('report_time');
+        $hasXray = $hasXrayReport || $hasXrayHead;
 
         $ctes = [
             'params AS (SELECT CAST(:start_date AS date) AS start_date, CAST(:end_date AS date) AS end_date)',
@@ -325,11 +339,57 @@ class QueueFlowErService
             )";
         }
 
-        if ($hasXray) {
+        if ($hasXrayReport) {
+            $xrDateTimeExpr = static function (string $dCol, string $tCol): string {
+                return "CASE WHEN xr.{$dCol} IS NOT NULL AND substring(xr.{$tCol}::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL "
+                    . "THEN xr.{$dCol}::date + substring(xr.{$tCol}::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time END";
+            };
+            $xrStartParts = [];
+            if ($hasXrCol('request_date') && $hasXrCol('request_time')) {
+                $xrStartParts[] = $xrDateTimeExpr('request_date', 'request_time');
+            }
+            if ($hasXrCol('order_datetime')) {
+                $xrStartParts[] = 'xr.order_datetime::timestamp';
+            }
+            $xrEndParts = [];
+            if ($hasXrCol('confirm_radiology_date') && $hasXrCol('confirm_radiology_time')) {
+                $xrEndParts[] = $xrDateTimeExpr('confirm_radiology_date', 'confirm_radiology_time');
+            }
+            if ($hasXrCol('confirm_read_date') && $hasXrCol('confirm_read_time')) {
+                $xrEndParts[] = $xrDateTimeExpr('confirm_read_date', 'confirm_read_time');
+            }
+            if ($hasXrCol('report_date') && $hasXrCol('report_time')) {
+                $xrEndParts[] = $xrDateTimeExpr('report_date', 'report_time');
+            }
+            if ($hasXrCol('accept_date') && $hasXrCol('accept_time')) {
+                $xrEndParts[] = $xrDateTimeExpr('accept_date', 'accept_time');
+            }
+            $xrStartSql = count($xrStartParts) > 1 ? 'COALESCE(' . implode(', ', $xrStartParts) . ')' : $xrStartParts[0];
+            $xrEndSql = count($xrEndParts) > 1 ? 'COALESCE(' . implode(', ', $xrEndParts) . ')' : $xrEndParts[0];
+
+            $ctes[] = "xray_agg AS (
+                SELECT xr.vn,
+                       MIN({$xrStartSql}) AS xray_order_dt,
+                       MAX({$xrEndSql}) AS xray_report_dt
+                FROM xray_report xr
+                INNER JOIN ovst o_xr ON o_xr.vn = xr.vn
+                CROSS JOIN params pa
+                WHERE o_xr.vstdate::date BETWEEN pa.start_date AND pa.end_date
+                GROUP BY xr.vn
+            )";
+        } elseif ($hasXrayHead) {
+            $xhStartParts = [];
+            if ($hasXhCol('order_date_time')) {
+                $xhStartParts[] = 'xh.order_date_time::timestamp';
+            }
+            if ($hasXhCol('order_date') && $hasXhCol('order_time')) {
+                $xhStartParts[] = "CASE WHEN xh.order_date IS NOT NULL AND substring(xh.order_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL "
+                    . "THEN xh.order_date::date + substring(xh.order_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time END";
+            }
+            $xhStartSql = count($xhStartParts) > 1 ? 'COALESCE(' . implode(', ', $xhStartParts) . ')' : $xhStartParts[0];
             $ctes[] = "xray_agg AS (
                 SELECT xh.vn,
-                       MIN(CASE WHEN xh.order_date IS NOT NULL AND substring(xh.order_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
-                                THEN xh.order_date::date + substring(xh.order_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time END) AS xray_order_dt,
+                       MIN({$xhStartSql}) AS xray_order_dt,
                        MAX(CASE WHEN xh.report_date IS NOT NULL AND substring(xh.report_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
                                 THEN xh.report_date::date + substring(xh.report_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time END) AS xray_report_dt
                 FROM xray_head xh
@@ -433,6 +493,7 @@ class QueueFlowErService
                 'referout' => $hasRefer,
                 'lab_head' => $hasLab,
                 'xray_head' => $hasXray,
+                'xray_report' => $hasXrayReport,
                 'stroke_ct' => $hasErCol('brain_imaging_start_datetime'),
                 'stroke_needle' => $hasErCol('stroke_needle_datetime'),
                 'stemi_ekg' => $hasErCol('ecg_performed_datetime'),
@@ -2029,7 +2090,7 @@ class QueueFlowErService
             [
                 'id' => 'xray',
                 'label' => 'รังสี / CT (X-Ray)',
-                'sublabel' => 'Order → Report',
+                'sublabel' => 'Order → Confirm/Report',
                 'lane' => 'ancillary',
                 'order' => 4,
                 'target_min' => 45,
@@ -2042,7 +2103,7 @@ class QueueFlowErService
                 'pass_pct' => null,
                 'fallback_count' => 0,
                 'severity' => $xrayS['avg'] === null ? 'neutral' : ($xrayS['avg'] <= 30 ? 'ok' : ($xrayS['avg'] <= 45 ? 'warn' : 'critical')),
-                'source_note' => 'xray_head',
+                'source_note' => 'xray_report (confirm_radiology / confirm_read)',
             ],
             [
                 'id' => 'disposition',

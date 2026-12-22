@@ -46,26 +46,46 @@ lab_agg AS (
 ),
 xray_agg AS (
     SELECT
-        xh.vn,
+        xr.vn,
         MIN(
-            CASE
-                WHEN xh.order_date IS NOT NULL
-                     AND substring(xh.order_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
-                    THEN xh.order_date::date + substring(xh.order_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time
-            END
+            COALESCE(
+                CASE
+                    WHEN xr.request_date IS NOT NULL
+                         AND substring(xr.request_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
+                        THEN xr.request_date::date + substring(xr.request_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time
+                END,
+                xr.order_datetime::timestamp
+            )
         ) AS xray_order_dt,
         MAX(
-            CASE
-                WHEN xh.report_date IS NOT NULL
-                     AND substring(xh.report_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
-                    THEN xh.report_date::date + substring(xh.report_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time
-            END
+            COALESCE(
+                CASE
+                    WHEN xr.confirm_radiology_date IS NOT NULL
+                         AND substring(xr.confirm_radiology_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
+                        THEN xr.confirm_radiology_date::date + substring(xr.confirm_radiology_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time
+                END,
+                CASE
+                    WHEN xr.confirm_read_date IS NOT NULL
+                         AND substring(xr.confirm_read_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
+                        THEN xr.confirm_read_date::date + substring(xr.confirm_read_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time
+                END,
+                CASE
+                    WHEN xr.report_date IS NOT NULL
+                         AND substring(xr.report_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
+                        THEN xr.report_date::date + substring(xr.report_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time
+                END,
+                CASE
+                    WHEN xr.accept_date IS NOT NULL
+                         AND substring(xr.accept_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
+                        THEN xr.accept_date::date + substring(xr.accept_time::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time
+                END
+            )
         ) AS xray_report_dt
-    FROM xray_head xh
-    INNER JOIN ovst o_xr ON o_xr.vn = xh.vn
+    FROM xray_report xr
+    INNER JOIN ovst o_xr ON o_xr.vn = xr.vn
     CROSS JOIN params pa
     WHERE o_xr.vstdate::date BETWEEN pa.start_date AND pa.end_date
-    GROUP BY xh.vn
+    GROUP BY xr.vn
 )
 SELECT
     er.vn,

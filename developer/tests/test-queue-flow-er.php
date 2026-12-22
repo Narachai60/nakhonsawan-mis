@@ -737,4 +737,11 @@ check($mwPageMissing['missing_summary']['incomplete_visits'] === 3 && $mwPageMis
 $mwPageLeave = $service->buildVisitsPage($mwRows, ['start_date' => '2026-12-22', 'end_date' => '2026-12-22'], ['missing_field' => 'leave_status'], $now);
 check($mwPageLeave['pagination']['total'] === 1 && $mwPageLeave['rows'][0]['queue_no'] === '106', 'missing_field=leave_status returns only queue 106');
 
+// X-Ray uses xray_report (confirm_radiology_date/time -> confirm_read -> report -> accept) & ASCII-only
+check(stripos($sqlText, 'FROM xray_report xr') !== false, 'SQL template reads X-Ray from xray_report');
+check(stripos($sqlText, 'confirm_radiology_date') !== false && stripos($sqlText, 'request_date') !== false, 'SQL template uses request_date and confirm_radiology_date');
+check(stripos($serviceSrc, 'confirm_radiology_date') !== false && stripos($serviceSrc, 'order_date_time') !== false, 'Service supports xray_report confirm_radiology and xray_head order_date_time fallback');
+$jsSrc = (string) file_get_contents($root . '/public/js/queue-flow-er.js');
+check(strpos($jsSrc, 'metricVal !== null && cnt !== null') !== false, 'Mind-Map skips duplicate count on line 3 for count-only nodes');
+
 echo "PASS: All {$assertions} ER assertions passed.\n";
