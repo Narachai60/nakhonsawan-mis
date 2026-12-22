@@ -430,17 +430,34 @@
                     <input type="checkbox" id="qfeOnlyOver120">
                     <span>เฉพาะเกิน 120 น.</span>
                 </label>
+                <label class="qfe-drill-check is-missing-toggle" for="qfeMissingOnly">
+                    <input type="checkbox" id="qfeMissingOnly">
+                    <span>เฉพาะข้อมูลไม่ครบ</span>
+                </label>
+                <select id="qfeMissingField" class="qfe-select" style="width:auto;min-width:190px;" aria-label="กรองตามช่องข้อมูลที่ขาด">
+                    <option value="all">ทุกช่องที่ขาด (ทั้งหมด)</option>
+                    <option value="enter_er_time">ขาด: เวลาเข้า ER</option>
+                    <option value="triage">ขาด: คัดแยก Triage</option>
+                    <option value="doctor_tx_time">ขาด: เวลาพบแพทย์</option>
+                    <option value="decision_dt">ขาด: เวลาตัดสินใจ</option>
+                    <option value="finish_or_leave">ขาด: เวลาออก ER</option>
+                    <option value="esi">ขาด: ระดับ ESI</option>
+                    <option value="leave_status">ขาด: สถานะจำหน่าย</option>
+                </select>
                 <div style="display:flex;align-items:center;gap:6px;">
                     <label for="qfeMinWait" style="font-size:12px;font-weight:700;color:#475569;white-space:nowrap;">รอแพทย์ ≥</label>
                     <input type="number" min="0" max="720" id="qfeMinWait" class="qfe-input" style="width:86px;" placeholder="นาที">
                 </div>
-                <select id="qfeVisitsSort" class="qfe-select" style="width:auto;min-width:210px;">
+                <select id="qfeVisitsSort" class="qfe-select" style="width:auto;min-width:215px;">
                     <option value="total_desc">เรียง: เวลารวม ER LOS (มาก→น้อย)</option>
+                    <option value="missing_desc">เรียง: ข้อมูลที่ขาด (มาก→น้อย)</option>
                     <option value="doctor_wait_desc">เรียง: รอพบแพทย์ (มาก→น้อย)</option>
                     <option value="arrival_desc">เรียง: เวลามา ER (ใหม่→เก่า)</option>
                     <option value="arrival_asc">เรียง: เวลามา ER (เก่า→ใหม่)</option>
                 </select>
             </div>
+
+            <div class="qfe-missing-bar" id="qfeMissingBar" aria-label="สรุปช่องข้อมูลที่ขาดเพื่อให้พยาบาลติดตาม"></div>
 
             <div class="qfe-table-wrap">
                 <table class="qfe-table" id="qfeVisitsTable">
@@ -458,12 +475,13 @@
                             <th class="is-right">รักษา</th>
                             <th class="is-right">จำหน่าย</th>
                             <th class="is-right">รวม (น.)</th>
+                            <th>ข้อมูลที่ขาดใน HOSxP</th>
                             <th class="is-center">แหล่งเวลา</th>
                             <th class="is-center">ไทม์ไลน์</th>
                         </tr>
                     </thead>
                     <tbody id="qfeVisitsTableBody">
-                        <tr><td colspan="14" class="qfe-empty-row">เปิดแท็บ ER เพื่อโหลดรายการเคส...</td></tr>
+                        <tr><td colspan="15" class="qfe-empty-row">เปิดแท็บ ER เพื่อโหลดรายการเคส...</td></tr>
                     </tbody>
                 </table>
             </div>

@@ -281,6 +281,8 @@
         var base = collectFilters();
         var searchEl = byId('qfeVisitsSearch');
         var overEl = byId('qfeOnlyOver120');
+        var missingOnlyEl = byId('qfeMissingOnly');
+        var missingFieldEl = byId('qfeMissingField');
         var minWaitEl = byId('qfeMinWait');
         var sortEl = byId('qfeVisitsSort');
 
@@ -289,6 +291,8 @@
         base.sort = sortEl ? sortEl.value : 'total_desc';
         if (searchEl && searchEl.value.trim()) base.search = searchEl.value.trim();
         if (overEl && overEl.checked) base.over_120 = '1';
+        if (missingOnlyEl && missingOnlyEl.checked) base.missing_only = '1';
+        if (missingFieldEl && missingFieldEl.value && missingFieldEl.value !== 'all') base.missing_field = missingFieldEl.value;
         if (minWaitEl && minWaitEl.value.trim() !== '') base.min_wait = minWaitEl.value.trim();
         return base;
     }
@@ -1437,10 +1441,83 @@
 
     /* ================= PDPA-Safe Visits Drill-Down & Modal ================= */
 
+    function renderMissingBar(missingSummary) {
+        var bar = byId('qfeMissingBar');
+        if (!bar) return;
+        if (!missingSummary || typeof missingSummary !== 'object') {
+            bar.innerHTML = '';
+            return;
+        }
+        var total = toNum(missingSummary.scope_total) || 0;
+        var incomplete = toNum(missingSummary.incomplete_visits) || 0;
+        var fields = Array.isArray(missingSummary.fields) ? missingSummary.fields : [];
+        var activeField = (byId('qfeMissingField') && byId('qfeMissingField').value) || 'all';
+        var missingOnly = !!(byId('qfeMissingOnly') && byId('qfeMissingOnly').checked);
+
+        if (total === 0) {
+            bar.innerHTML = '';
+            return;
+        }
+
+        var parts = [
+            '<span class="qfe-missing-summary-title"><i class="fas fa-clipboard-list" style="color:#be123c;"></i> ข้อมูลไม่ครบ ' +
+                '<span class="qfe-num">' + escapeHtml(fmtIntZero(incomplete)) + '</span> / ' +
+                '<span class="qfe-num">' + escapeHtml(fmtIntZero(total)) + '</span> ราย:</span>'
+        ];
+
+        fields.forEach(function (f) {
+            var cnt = toNum(f.count) || 0;
+            var isActive = activeField === f.key;
+            var cls = 'qfe-miss-chip' + (isActive ? ' is-active' : (cnt === 0 ? ' is-zero' : ''));
+            parts.push(
+                '<button type="button" class="' + cls + '" data-qfe-miss-field="' + escapeHtml(f.key) + '">' +
+                escapeHtml(f.label) + ' <strong class="qfe-num">' + escapeHtml(fmtIntZero(cnt)) + '</strong></button>'
+            );
+        });
+
+        if (missingOnly || activeField !== 'all') {
+            parts.push('<button type="button" class="qfe-miss-chip is-clear" data-qfe-miss-field="reset"><i class="fas fa-times"></i> ล้างตัวกรอง</button>');
+        }
+
+        bar.innerHTML = parts.join('');
+        bar.querySelectorAll('[data-qfe-miss-field]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var key = btn.getAttribute('data-qfe-miss-field');
+                var selEl = byId('qfeMissingField');
+                var chkEl = byId('qfeMissingOnly');
+                if (key === 'reset') {
+                    if (selEl) selEl.value = 'all';
+                    if (chkEl) chkEl.checked = false;
+                } else {
+                    if (selEl) selEl.value = (selEl.value === key) ? 'all' : key;
+                    if (chkEl && selEl && selEl.value !== 'all') chkEl.checked = true;
+                }
+                loadVisits(1);
+            });
+        });
+    }
+
+    function renderMissingTagsHtml(missingFields, zeroPlaceholder) {
+        var list = Array.isArray(missingFields) ? missingFields : [];
+        if (list.length === 0) {
+            return '<span class="qfe-miss-ok"><i class="fas fa-check"></i> ครบถ้วน</span>';
+        }
+        var tags = list.map(function (mf) {
+            var label = typeof mf === 'string' ? mf : (mf.label || mf.key || '');
+            var title = (mf && mf.key === 'triage' && zeroPlaceholder)
+                ? ' title="พบ time_to_triage_second = 0 แต่ไม่มี triage_datetime จริง"'
+                : '';
+            return '<span class="qfe-miss-tag"' + title + '>' + escapeHtml(label) + '</span>';
+        });
+        return '<div class="qfe-miss-tags">' + tags.join('') + '</div>';
+    }
+
     function renderVisitsTable(payload) {
         var tbody = byId('qfeVisitsTableBody');
         var pg = payload.pagination || payload;
         var rows = Array.isArray(payload.rows) ? payload.rows : [];
+
+        renderMissingBar(payload.missing_summary);
 
         state.visits.page = toNum(pg.page) || 1;
         state.visits.perPage = toNum(pg.per_page) || 25;
@@ -1457,7 +1534,7 @@
 
         if (!tbody) return;
         if (rows.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="14" class="qfe-empty-row">ไม่พบรายการเคส ER ตามเงื่อนไขที่เลือก</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="15" class="qfe-empty-row">ไม่พบรายการเคส ER ตามเงื่อนไขที่เลือก</td></tr>';
             return;
         }
 
@@ -1471,6 +1548,7 @@
                 (totalLos !== null && totalLos > 240 && r.is_observe) ? ' style="color:#dc2626;font-weight:800;"' : '';
 
             var srcTag = sourceTagHtml(r.time_source || r.doctor_source || (r.used_fallback ? 'ovst_service_time' : 'er_regist'));
+            var missHtml = renderMissingTagsHtml(r.missing_fields, r.triage_zero_placeholder);
 
             return '<tr>' +
                 '<td class="qfe-num">' + escapeHtml(r.vstdate_th || r.vstdate || '—') + '</td>' +
@@ -1485,6 +1563,7 @@
                 '<td class="is-right qfe-num">' + escapeHtml(fmtMin(r.treatment_min)) + '</td>' +
                 '<td class="is-right qfe-num">' + escapeHtml(fmtMin(r.disposition_min)) + '</td>' +
                 '<td class="is-right qfe-num"' + losClass + '>' + escapeHtml(fmtMin(totalLos)) + '</td>' +
+                '<td>' + missHtml + '</td>' +
                 '<td class="is-center">' + srcTag + '</td>' +
                 '<td class="is-center">' +
                     (canOpen
@@ -1562,7 +1641,17 @@
             }
         }
 
+        var missBoxHtml = '';
+        if (Array.isArray(data.missing_fields) && data.missing_fields.length > 0) {
+            missBoxHtml = '<div class="qfe-tl-miss-box">' +
+                '<h4 class="qfe-tl-miss-title"><i class="fas fa-exclamation-triangle"></i> ช่องข้อมูลที่ยังขาดใน HOSxP (er_regist) — โปรดเติมให้ครบ</h4>' +
+                renderMissingTagsHtml(data.missing_fields, data.triage_zero_placeholder) +
+                (data.triage_zero_placeholder ? '<div style="margin-top:6px;font-size:11.5px;color:#9f1239;">หมายเหตุ: พบค่า <code>time_to_triage_second = 0</code> โดยไม่มี <code>triage_datetime</code> จริง ระบบจึงไม่นับว่าผ่านเกณฑ์ ≤ 4 น.</div>' : '') +
+            '</div>';
+        }
+
         body.innerHTML = '<div class="qfe-tl-summary">' + summaryChips + '</div>' +
+            missBoxHtml +
             '<div class="qfe-tl-list">' + stepsHtml + '</div>' + ftHtml;
     }
 
@@ -1690,7 +1779,7 @@
                 }, 320);
             });
         }
-        ['qfeOnlyOver120', 'qfeVisitsSort'].forEach(function (id) {
+        ['qfeOnlyOver120', 'qfeMissingOnly', 'qfeMissingField', 'qfeVisitsSort'].forEach(function (id) {
             var el = byId(id);
             if (el) el.addEventListener('change', function () { loadVisits(1); });
         });

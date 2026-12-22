@@ -83,7 +83,7 @@ SELECT
     eet.name::text AS er_emergency_type_name,
     er.observe::text AS observe_flag,
     er.er_leave_status_id::text AS er_leave_status_id,
-    els.name::text AS er_leave_status_name,
+    els.er_leave_status_name::text AS er_leave_status_name,
     er.brain_imaging_start_datetime::text AS brain_imaging_start_datetime,
     er.stroke_needle_datetime::text AS stroke_needle_datetime,
     er.ecg_performed_datetime::text AS ecg_performed_datetime,

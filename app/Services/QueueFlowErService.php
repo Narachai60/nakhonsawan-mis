@@ -270,9 +270,12 @@ class QueueFlowErService
             && in_array('service_begin_datetime', $ostCols, true);
         $hasOstEnd = $hasOst && in_array('service_end_datetime', $ostCols, true);
         $hasEet = in_array('er_emergency_type', $eetCols, true) && in_array('name', $eetCols, true);
+        $elsNameCol = in_array('er_leave_status_name', $elsCols, true)
+            ? 'er_leave_status_name'
+            : (in_array('name', $elsCols, true) ? 'name' : null);
         $hasEls = $hasErCol('er_leave_status_id')
             && in_array('er_leave_status_id', $elsCols, true)
-            && in_array('name', $elsCols, true);
+            && $elsNameCol !== null;
         $hasIpt = in_array('vn', $iptCols, true);
         $hasRefer = in_array('vn', $referCols, true);
         $hasLab = in_array('vn', $labCols, true)
@@ -362,7 +365,7 @@ class QueueFlowErService
             $hasEet ? 'eet.name::text AS er_emergency_type_name' : 'NULL AS er_emergency_type_name',
             $optEr('observe', 'observe_flag'),
             $optEr('er_leave_status_id', 'er_leave_status_id'),
-            $hasEls ? 'els.name::text AS er_leave_status_name' : 'NULL AS er_leave_status_name',
+            $hasEls ? "els.{$elsNameCol}::text AS er_leave_status_name" : 'NULL AS er_leave_status_name',
             $optEr('brain_imaging_start_datetime', 'brain_imaging_start_datetime'),
             $optEr('stroke_needle_datetime', 'stroke_needle_datetime'),
             $optEr('ecg_performed_datetime', 'ecg_performed_datetime'),
@@ -510,6 +513,10 @@ class QueueFlowErService
         $fallbackLeaveCount = 0;
         $fallbackVisits = 0;
         $observeTotal = 0;
+        $triageZeroPlaceholderCount = 0;
+        $incompleteVisits = 0;
+        $missingFieldDefs = self::missingFieldDefs();
+        $missingFieldCounts = array_fill_keys(array_keys($missingFieldDefs), 0);
 
         $dispCounts = ['home' => 0, 'admit' => 0, 'refer' => 0, 'other' => 0];
 
@@ -565,12 +572,24 @@ class QueueFlowErService
         $losBandCounts = array_fill_keys(array_column($losBandDefs, 'key'), 0);
 
         foreach ($normalized as $v) {
-            if ($v['arrival_ts'] !== null) {
+            if (!empty($v['has_enter_er_time'])) {
                 $arrivalRec++;
+            }
+            if (!empty($v['triage_zero_placeholder'])) {
+                $triageZeroPlaceholderCount++;
             }
             if ($v['triage_min'] !== null) {
                 $triageRec++;
                 $triageVals[] = $v['triage_min'];
+            }
+            if (!empty($v['missing_fields'])) {
+                $incompleteVisits++;
+                foreach ($v['missing_fields'] as $mf) {
+                    $mk = (string) ($mf['key'] ?? '');
+                    if (isset($missingFieldCounts[$mk])) {
+                        $missingFieldCounts[$mk]++;
+                    }
+                }
             }
             if ($v['doctor_ts'] !== null) {
                 $doctorRec++;
@@ -722,8 +741,20 @@ class QueueFlowErService
         $labSummary = $this->summarizeNullable($labVals);
         $xraySummary = $this->summarizeNullable($xrayVals);
 
+        $missingSummaryFields = [];
+        foreach ($missingFieldDefs as $mk => $mLabel) {
+            $missingSummaryFields[] = [
+                'key' => $mk,
+                'label' => $mLabel,
+                'count' => $missingFieldCounts[$mk],
+                'pct' => $totalVisits > 0 ? round(($missingFieldCounts[$mk] / $totalVisits) * 100, 1) : null,
+            ];
+        }
+        $completeVisits = max(0, $totalVisits - $incompleteVisits);
+        $completePct = $totalVisits > 0 ? round(($completeVisits / $totalVisits) * 100, 1) : null;
+
         $compFields = [
-            $this->completenessRow('arrival_at', 'เวลาเข้า ER', $arrivalRec, $totalVisits, 0),
+            $this->completenessRow('arrival_at', 'เวลาเข้า ER (er_regist)', $arrivalRec, $totalVisits, 0),
             $this->completenessRow('triage', 'เวลาคัดแยก Triage', $triageRec, $totalVisits, 0),
             $this->completenessRow('doctor_at', 'เวลาพบแพทย์', $doctorRec, $totalVisits, $fallbackDoctorCount),
             $this->completenessRow('decision_at', 'เวลาตัดสินใจจำหน่าย', $decisionRec, $totalVisits, 0),
@@ -933,6 +964,11 @@ class QueueFlowErService
                 'fallback_visits' => $fallbackVisits,
                 'fallback_doctor_count' => $fallbackDoctorCount,
                 'fallback_leave_count' => $fallbackLeaveCount,
+                'triage_zero_placeholder_count' => $triageZeroPlaceholderCount,
+                'incomplete_visits' => $incompleteVisits,
+                'complete_visits' => $completeVisits,
+                'complete_pct' => $completePct,
+                'missing_fields' => $missingSummaryFields,
                 'fields' => $compFields,
             ],
         ];
@@ -1047,11 +1083,17 @@ class QueueFlowErService
         $page = max(1, min(500, (int) ($options['page'] ?? 1)));
         $perPage = max(10, min(100, (int) ($options['per_page'] ?? 25)));
         $over120Only = $this->toBool($options['over_120'] ?? false);
+        $missingOnly = $this->toBool($options['missing_only'] ?? false);
+        $missingFieldDefs = self::missingFieldDefs();
+        $missingField = strtolower(trim((string) ($options['missing_field'] ?? 'all')));
+        if ($missingField !== 'all' && !isset($missingFieldDefs[$missingField])) {
+            $missingField = 'all';
+        }
         $minWait = isset($options['min_wait']) && $options['min_wait'] !== ''
             ? max(0, (float) $options['min_wait'])
             : null;
         $sort = strtolower(trim((string) ($options['sort'] ?? 'total_desc')));
-        if (!in_array($sort, ['total_desc', 'doctor_wait_desc', 'arrival_desc', 'arrival_asc'], true)) {
+        if (!in_array($sort, ['total_desc', 'doctor_wait_desc', 'arrival_desc', 'arrival_asc', 'missing_desc'], true)) {
             $sort = 'total_desc';
         }
 
@@ -1062,21 +1104,52 @@ class QueueFlowErService
         }
         $searchLower = mb_strtolower($search);
 
+        $scopeTotal = 0;
+        $scopeIncomplete = 0;
+        $missingCounts = array_fill_keys(array_keys($missingFieldDefs), 0);
+
         $filtered = [];
         foreach ($rawRows as $row) {
             $item = $this->normalizeVisitRow((array) $row, $useFallback);
             if (!$this->matchesFilters($item, $normFilters)) {
                 continue;
             }
+            $scopeTotal++;
+            $itemMissing = $item['missing_fields'] ?? [];
+            if (!empty($itemMissing)) {
+                $scopeIncomplete++;
+                foreach ($itemMissing as $mf) {
+                    $mk = (string) ($mf['key'] ?? '');
+                    if (isset($missingCounts[$mk])) {
+                        $missingCounts[$mk]++;
+                    }
+                }
+            }
             if ($over120Only && ($item['total_los_min'] === null || $item['total_los_min'] <= 120.0)) {
                 continue;
+            }
+            if ($missingOnly && empty($itemMissing)) {
+                continue;
+            }
+            if ($missingField !== 'all') {
+                $hasKey = false;
+                foreach ($itemMissing as $mf) {
+                    if (($mf['key'] ?? '') === $missingField) {
+                        $hasKey = true;
+                        break;
+                    }
+                }
+                if (!$hasKey) {
+                    continue;
+                }
             }
             if ($minWait !== null && ($item['door_to_doctor_min'] === null || $item['door_to_doctor_min'] < $minWait)) {
                 continue;
             }
             if ($searchLower !== '') {
+                $missingLabels = implode(' ', array_column($itemMissing, 'label'));
                 $haystack = mb_strtolower(
-                    $item['visit_ref'] . ' ' . $item['queue_no'] . ' ' . $item['_search_tail'] . ' ' . $item['esi_label']
+                    $item['visit_ref'] . ' ' . $item['queue_no'] . ' ' . $item['_search_tail'] . ' ' . $item['esi_label'] . ' ' . $missingLabels
                 );
                 if (mb_strpos($haystack, $searchLower) === false) {
                     continue;
@@ -1087,6 +1160,9 @@ class QueueFlowErService
 
         usort($filtered, static function (array $a, array $b) use ($sort): int {
             switch ($sort) {
+                case 'missing_desc':
+                    $cmp = count($b['missing_fields'] ?? []) <=> count($a['missing_fields'] ?? []);
+                    return $cmp !== 0 ? $cmp : (($b['arrival_ts'] ?? 0) <=> ($a['arrival_ts'] ?? 0));
                 case 'doctor_wait_desc':
                     return ($b['door_to_doctor_min'] ?? -1.0) <=> ($a['door_to_doctor_min'] ?? -1.0);
                 case 'arrival_asc':
@@ -1142,6 +1218,19 @@ class QueueFlowErService
                 'time_source_label' => $v['used_fallback'] ? 'fallback: ovst_service_time' : 'er_regist',
                 'doctor_source' => $v['doctor_source'],
                 'leave_source' => $v['leave_source'],
+                'missing_fields' => $v['missing_fields'],
+                'missing_count' => count($v['missing_fields']),
+                'triage_zero_placeholder' => $v['triage_zero_placeholder'],
+            ];
+        }
+
+        $missingSummaryFields = [];
+        foreach ($missingFieldDefs as $mk => $mLabel) {
+            $missingSummaryFields[] = [
+                'key' => $mk,
+                'label' => $mLabel,
+                'count' => $missingCounts[$mk],
+                'pct' => $scopeTotal > 0 ? round(($missingCounts[$mk] / $scopeTotal) * 100, 1) : null,
             ];
         }
 
@@ -1152,6 +1241,13 @@ class QueueFlowErService
                 'per_page' => $perPage,
                 'total' => $total,
                 'total_pages' => $totalPages,
+            ],
+            'missing_summary' => [
+                'scope_total' => $scopeTotal,
+                'incomplete_visits' => $scopeIncomplete,
+                'complete_visits' => max(0, $scopeTotal - $scopeIncomplete),
+                'complete_pct' => $scopeTotal > 0 ? round((max(0, $scopeTotal - $scopeIncomplete) / $scopeTotal) * 100, 1) : null,
+                'fields' => $missingSummaryFields,
             ],
             'rows' => $rowsOut,
         ];
@@ -1291,6 +1387,9 @@ class QueueFlowErService
             'target_wait_min' => $v['target_wait_min'],
             'steps' => $steps,
             'fast_track' => $fastTrack,
+            'missing_fields' => $v['missing_fields'] ?? [],
+            'missing_count' => count($v['missing_fields'] ?? []),
+            'triage_zero_placeholder' => (bool) ($v['triage_zero_placeholder'] ?? false),
         ];
     }
 
@@ -1319,8 +1418,9 @@ class QueueFlowErService
         }
 
         // Arrival timestamp: er_regist.enter_er_time else ovst.vstdate + vsttime
-        $arrivalTs = $this->resolveDateTime($row['enter_er_time'] ?? null, $vstdate);
-        $arrivalSource = $arrivalTs !== null ? 'er_regist' : null;
+        $enterErTs = $this->resolveDateTime($row['enter_er_time'] ?? null, $vstdate);
+        $arrivalTs = $enterErTs;
+        $arrivalSource = $enterErTs !== null ? 'er_regist' : null;
         if ($arrivalTs === null) {
             $arrivalTs = $this->resolveDateTime($row['vsttime'] ?? null, $vstdate);
             if ($arrivalTs !== null) {
@@ -1329,14 +1429,23 @@ class QueueFlowErService
         }
 
         // Triage timestamp & duration
+        // HOSxP XE v4 writes time_to_triage_second = 0 as a placeholder when triage_datetime is NULL.
+        // Never treat placeholder 0s as a valid 0-minute triage passing <= 4m.
         $triageTs = $this->resolveDateTime($row['triage_datetime'] ?? null, $vstdate, $arrivalTs);
         $triageMin = null;
         $triageSource = null;
-        if (isset($row['time_to_triage_second']) && $row['time_to_triage_second'] !== null && $row['time_to_triage_second'] !== '') {
-            $mins = ((float) $row['time_to_triage_second']) / 60.0;
-            if ($mins >= 0.0 && $mins <= (float) $this->maxTriageMinutes) {
-                $triageMin = round($mins, 2);
-                $triageSource = 'er_regist.time_to_triage_second';
+        $triageZeroPlaceholder = false;
+        $hasRawTriageSec = isset($row['time_to_triage_second']) && $row['time_to_triage_second'] !== null && $row['time_to_triage_second'] !== '';
+        if ($hasRawTriageSec) {
+            $rawTriageSec = (float) $row['time_to_triage_second'];
+            if ($rawTriageSec <= 0.0 && $triageTs === null) {
+                $triageZeroPlaceholder = true;
+            } else {
+                $mins = $rawTriageSec / 60.0;
+                if ($mins >= 0.0 && $mins <= (float) $this->maxTriageMinutes) {
+                    $triageMin = round($mins, 2);
+                    $triageSource = 'er_regist.time_to_triage_second';
+                }
             }
         }
         if ($triageMin === null && $triageTs !== null && $arrivalTs !== null) {
@@ -1347,8 +1456,10 @@ class QueueFlowErService
             }
         }
 
+        // Raw doctor timestamp (for strict missing-field tracking independent of fallback toggle)
+        $rawDoctorErTs = $this->resolveDateTime($row['doctor_tx_time'] ?? null, $vstdate, $arrivalTs);
         // Doctor seen timestamp: er_regist.doctor_tx_time else fallback ovst_service_time (OPD-ER)
-        $doctorTs = $this->resolveDateTime($row['doctor_tx_time'] ?? null, $vstdate, $arrivalTs);
+        $doctorTs = $rawDoctorErTs;
         $doctorSource = $doctorTs !== null ? 'er_regist' : null;
         if ($doctorTs === null && $useFallback) {
             $doctorTs = $this->resolveDateTime($row['ost_er_begin_dt'] ?? null, $vstdate, $arrivalTs);
@@ -1403,12 +1514,43 @@ class QueueFlowErService
         $esiMeta = $esiLevel > 0 ? ($esiTargets[$esiLevel] ?? null) : null;
         $targetWaitMin = $esiMeta !== null ? (int) $esiMeta['wait_min'] : null;
 
-        // Observe flag
+        // Observe flag: er_regist.observe OR er_leave_status_id = 5 / name contains 'observe'
         $obsRaw = strtolower(trim((string) ($row['observe_flag'] ?? $row['observe'] ?? '')));
-        $isObserve = in_array($obsRaw, ['1', 'y', 'yes', 'true', 't'], true);
+        $elsNameLower = mb_strtolower(trim((string) ($row['er_leave_status_name'] ?? '')));
+        $elsIdTrim = trim((string) ($row['er_leave_status_id'] ?? ''));
+        $isObserve = in_array($obsRaw, ['1', 'y', 'yes', 'true', 't'], true)
+            || ($elsIdTrim === '5' && ($elsNameLower === '' || mb_strpos($elsNameLower, 'observe') !== false))
+            || mb_strpos($elsNameLower, 'observe') !== false;
 
         // Disposition classification
         [$dispCode, $dispLabel] = $this->classifyDisposition($row);
+
+        // Strict missing-fields checklist based on real er_regist columns (for nurse follow-up in HOSxP)
+        $hasAdmit = ((int) ($row['admit_flag'] ?? 0)) === 1;
+        $hasRefer = ((int) ($row['refer_flag'] ?? 0)) === 1;
+        $missingFieldDefs = self::missingFieldDefs();
+        $missingFields = [];
+        if ($enterErTs === null) {
+            $missingFields[] = ['key' => 'enter_er_time', 'label' => $missingFieldDefs['enter_er_time']];
+        }
+        if ($triageTs === null && ($triageMin === null || $triageZeroPlaceholder)) {
+            $missingFields[] = ['key' => 'triage', 'label' => $missingFieldDefs['triage']];
+        }
+        if ($rawDoctorErTs === null) {
+            $missingFields[] = ['key' => 'doctor_tx_time', 'label' => $missingFieldDefs['doctor_tx_time']];
+        }
+        if ($explicitDecisionTs === null) {
+            $missingFields[] = ['key' => 'decision_dt', 'label' => $missingFieldDefs['decision_dt']];
+        }
+        if ($finishTs === null && $leaveErTs === null) {
+            $missingFields[] = ['key' => 'finish_or_leave', 'label' => $missingFieldDefs['finish_or_leave']];
+        }
+        if ($esiLevel < 1 || $esiLevel > 5) {
+            $missingFields[] = ['key' => 'esi', 'label' => $missingFieldDefs['esi']];
+        }
+        if ($elsIdTrim === '' && !$hasAdmit && !$hasRefer) {
+            $missingFields[] = ['key' => 'leave_status', 'label' => $missingFieldDefs['leave_status']];
+        }
 
         // Shift classification from arrival hour
         $arrivalHour = $arrivalTs !== null
@@ -1462,11 +1604,13 @@ class QueueFlowErService
             'queue_no' => $queueNo,
             'vstdate' => $vstdate,
             'arrival_ts' => $arrivalTs,
+            'has_enter_er_time' => $enterErTs !== null,
             'arrival_hour' => $arrivalHour,
             'arrival_source' => $arrivalSource,
             'triage_ts' => $triageTs,
             'triage_min' => $triageMin,
             'triage_source' => $triageSource,
+            'triage_zero_placeholder' => $triageZeroPlaceholder,
             'doctor_ts' => $doctorTs,
             'doctor_source' => $doctorSource,
             'decision_ts' => $decisionTs,
@@ -1493,6 +1637,7 @@ class QueueFlowErService
             'xray_min' => $xrayMin,
             'fast_track' => $fastTrack,
             'used_fallback' => $usedFallback,
+            'missing_fields' => $missingFields,
             'pass_triage_4' => $triageMin !== null ? ($triageMin <= (float) $triageTarget) : null,
             'pass_esi_wait' => ($doorToDoctorMin !== null && $targetWaitMin !== null)
                 ? ($doorToDoctorMin <= (float) $targetWaitMin)
@@ -1607,6 +1752,24 @@ class QueueFlowErService
     }
 
     /**
+     * Nurse-fillable HOSxP ER fields checklist definitions.
+     *
+     * @return array<string, string>
+     */
+    public static function missingFieldDefs(): array
+    {
+        return [
+            'enter_er_time' => 'เวลาเข้า ER',
+            'triage' => 'คัดแยก Triage',
+            'doctor_tx_time' => 'เวลาพบแพทย์',
+            'decision_dt' => 'เวลาตัดสินใจ',
+            'finish_or_leave' => 'เวลาออก ER',
+            'esi' => 'ระดับ ESI',
+            'leave_status' => 'สถานะจำหน่าย',
+        ];
+    }
+
+    /**
      * @param array<string, mixed> $row
      * @return array{0: string, 1: string}
      */
@@ -1618,23 +1781,47 @@ class QueueFlowErService
         $statusLower = mb_strtolower($statusName);
         $statusId = trim((string) ($row['er_leave_status_id'] ?? ''));
 
-        if ($admit || mb_strpos($statusLower, 'admit') !== false || mb_strpos($statusLower, 'รับไว้') !== false || mb_strpos($statusLower, 'นอนรพ') !== false || mb_strpos($statusLower, 'ผู้ป่วยใน') !== false) {
-            return ['admit', $statusName !== '' ? $statusName : 'Admit (รับไว้รักษาใน รพ.)'];
-        }
-        if ($refer || mb_strpos($statusLower, 'refer') !== false || mb_strpos($statusLower, 'ส่งต่อ') !== false) {
-            return ['refer', $statusName !== '' ? $statusName : 'Refer (ส่งต่อรักษา)'];
-        }
-        if ($statusName !== '' && (mb_strpos($statusLower, 'รอจำหน่าย') !== false || mb_strpos($statusLower, 'รอ') === 0 || mb_strpos($statusLower, 'ไม่จำหน่าย') !== false)) {
-            return ['other', $statusName];
-        }
-        if (mb_strpos($statusLower, 'home') !== false || mb_strpos($statusLower, 'กลับบ้าน') !== false || mb_strpos($statusLower, 'ทุเลา') !== false || mb_strpos($statusLower, 'จำหน่าย') !== false || ($statusId === '1' && $statusName === '')) {
-            return ['home', $statusName !== '' ? $statusName : 'กลับบ้าน'];
-        }
+        // Explicit label checks first (handles hospitals with differing lookup IDs)
         if ($statusName !== '') {
+            if ($admit || mb_strpos($statusLower, 'admit') !== false || mb_strpos($statusLower, 'รับไว้') !== false || mb_strpos($statusLower, 'นอนรพ') !== false || mb_strpos($statusLower, 'ผู้ป่วยใน') !== false) {
+                return ['admit', $statusName];
+            }
+            if ($refer || mb_strpos($statusLower, 'refer') !== false || mb_strpos($statusLower, 'ส่งต่อ') !== false) {
+                return ['refer', $statusName];
+            }
+            if (mb_strpos($statusLower, 'รอจำหน่าย') !== false || mb_strpos($statusLower, 'รอ') === 0 || mb_strpos($statusLower, 'ไม่จำหน่าย') !== false || mb_strpos($statusLower, 'เสียชีวิต') !== false || mb_strpos($statusLower, 'ตาย') !== false || mb_strpos($statusLower, 'observe') !== false) {
+                return ['other', $statusName];
+            }
+            if (mb_strpos($statusLower, 'home') !== false || mb_strpos($statusLower, 'กลับบ้าน') !== false || mb_strpos($statusLower, 'รับยา') !== false || mb_strpos($statusLower, 'ทุเลา') !== false || mb_strpos($statusLower, 'จำหน่าย') !== false) {
+                return ['home', $statusName];
+            }
+
             return ['other', $statusName];
         }
 
-        return ['home', 'กลับบ้าน (ไม่ระบุสถานะ)'];
+        // Fallback when lookup label is empty: verified against Maewong HOSxP XE v4 er_leave_status table
+        // 1=Admit, 2=Refer ทางกาย, 3=Refer ทางจิต, 4=รับยา, 5=Observe, 6=กลับบ้าน, 7=เสียชีวิต
+        if ($admit || $statusId === '1') {
+            return ['admit', 'Admit (รับไว้รักษาใน รพ.)'];
+        }
+        if ($refer || $statusId === '2' || $statusId === '3') {
+            return ['refer', $statusId === '3' ? 'Refer ทางจิต' : 'Refer (ส่งต่อรักษา)'];
+        }
+        if ($statusId === '4') {
+            return ['home', 'รับยา'];
+        }
+        if ($statusId === '5') {
+            return ['other', 'Observe (สังเกตอาการ)'];
+        }
+        if ($statusId === '6') {
+            return ['home', 'กลับบ้าน'];
+        }
+        if ($statusId === '7') {
+            return ['other', 'เสียชีวิต'];
+        }
+
+        // Never fake 'home' when er_leave_status_id is blank and no admit/refer exists
+        return ['other', 'ยังไม่ระบุสถานะจำหน่าย'];
     }
 
     /**
@@ -2059,6 +2246,18 @@ class QueueFlowErService
                 'metric' => "เฉลี่ย {$kpi['disposition']['avg_min']} น. (ผ่าน {$kpi['disposition']['pass_pct']}%)",
                 'detail' => "อัตรา Admit อยู่ที่ {$kpi['dispositions']['admit_pct']}% และ Refer อยู่ที่ {$kpi['dispositions']['refer_pct']}%",
                 'recommendation' => 'ประสานงานศูนย์บริหารเตียง (Bed Management) และลดขั้นตอนส่งมอบผู้ป่วยระหว่าง ER กับหอผู้ป่วยใน',
+            ];
+        }
+
+        if (!empty($kpi['data_completeness']['triage_zero_placeholder_count'])) {
+            $zCount = (int) $kpi['data_completeness']['triage_zero_placeholder_count'];
+            $insights[] = [
+                'key' => 'triage_zero_placeholder',
+                'severity' => 'warn',
+                'title' => "พบค่าคัดแยก 0 วินาทีโดยไม่มีเวลาคัดแยกจริง (time_to_triage_second = 0) จำนวน {$zCount} ราย",
+                'metric' => "ตัดออกจาก KPI Triage ≤ 4 น. แล้ว",
+                'detail' => 'ระบบไม่นำค่าเริ่มต้น 0 วินาทีที่ไม่มี triage_datetime มานับเป็น “ผ่านเกณฑ์” เพื่อไม่ให้ตัวเลข Triage สูงเกินจริง',
+                'recommendation' => 'ตรวจสอบในตารางเจาะดูรายเคสโดยกรอง “ขาด: คัดแยก Triage” เพื่อให้พยาบาลบันทึกเวลาคัดแยกจริงใน HOSxP',
             ];
         }
 

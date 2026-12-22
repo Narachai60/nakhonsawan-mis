@@ -557,4 +557,184 @@ $wbH8 = findRowByKey($wbHours, 8, 'hour');
 check($wbH8 !== null && $wbH8['visit_count'] === 1 && $wbH8['esi_1_3_count'] === 1, 'Workbook Density hour 08 has 1 visit, 1 urgent');
 check($wbH8['avg_los_min'] !== null && abs((float) $wbH8['avg_los_min'] - 70.0) <= 0.1, 'Workbook Density hour 08 avg_los_min=70.0');
 
+/* ============================================================================
+ * 8. Maewong HOSxP XE v4 Real-Schema Regression Tests & Missing-Field Tracker
+ * ============================================================================ */
+check(stripos($sqlText, 'er_leave_status_name') !== false, 'SQL template selects els.er_leave_status_name');
+check(stripos($serviceSrc, 'er_leave_status_name') !== false, 'QueueFlowErService inspects er_leave_status_name');
+
+$mwRows = [
+    // Real Maewong Refer ทางกาย (id=2, empty label fallback) + triage_sec=0 placeholder (triage_datetime=null)
+    [
+        'vn' => '691222110101',
+        'patient_bucket' => 101,
+        'oqueue' => '101',
+        'vstdate' => '2026-12-22',
+        'vsttime' => '09:00:00',
+        'enter_er_time' => '2026-12-22 09:00:00',
+        'triage_datetime' => null,
+        'time_to_triage_second' => 0,
+        'doctor_tx_time' => null,
+        'disposition_decision_datetime' => null,
+        'finish_time' => '2026-12-22 09:45:00',
+        'leave_datetime' => '2026-12-22 09:45:05',
+        'er_emergency_type' => '2',
+        'er_emergency_type_name' => 'Emergency (ชมพู)',
+        'observe_flag' => '0',
+        'er_leave_status_id' => '2',
+        'er_leave_status_name' => '',
+        'admit_flag' => 0,
+        'refer_flag' => 0,
+    ],
+    // Real Maewong Refer ทางจิต (id=3, label='Refer ทางจิต')
+    [
+        'vn' => '691222110102',
+        'patient_bucket' => 102,
+        'oqueue' => '102',
+        'vstdate' => '2026-12-22',
+        'vsttime' => '10:00:00',
+        'enter_er_time' => null, // missing enter_er_time -> falls back to ovst.vsttime but flagged missing!
+        'triage_datetime' => '2026-12-22 10:03:00',
+        'time_to_triage_second' => 180,
+        'doctor_tx_time' => '2026-12-22 10:08:00',
+        'disposition_decision_datetime' => '2026-12-22 10:30:00',
+        'finish_time' => '2026-12-22 10:35:00',
+        'leave_datetime' => '2026-12-22 10:35:10',
+        'er_emergency_type' => '3',
+        'er_emergency_type_name' => 'Urgency (เหลือง)',
+        'observe_flag' => '0',
+        'er_leave_status_id' => '3',
+        'er_leave_status_name' => 'Refer ทางจิต',
+        'admit_flag' => 0,
+        'refer_flag' => 0,
+    ],
+    // Real Maewong Observe via er_leave_status_id=5 even though observe_flag='0'
+    [
+        'vn' => '691222110103',
+        'patient_bucket' => 103,
+        'oqueue' => '103',
+        'vstdate' => '2026-12-22',
+        'vsttime' => '11:00:00',
+        'enter_er_time' => '2026-12-22 11:00:00',
+        'triage_datetime' => '2026-12-22 11:02:00',
+        'time_to_triage_second' => 120,
+        'doctor_tx_time' => '2026-12-22 11:10:00',
+        'disposition_decision_datetime' => '2026-12-22 12:00:00',
+        'finish_time' => '2026-12-22 12:05:00',
+        'leave_datetime' => '2026-12-22 12:05:10',
+        'er_emergency_type' => '3',
+        'er_emergency_type_name' => 'Urgency (เหลือง)',
+        'observe_flag' => '0',
+        'er_leave_status_id' => '5',
+        'er_leave_status_name' => 'Observe',
+        'admit_flag' => 0,
+        'refer_flag' => 0,
+    ],
+    // Real Maewong เสียชีวิต (id=7) must be 'other', NOT 'home'
+    [
+        'vn' => '691222110104',
+        'patient_bucket' => 104,
+        'oqueue' => '104',
+        'vstdate' => '2026-12-22',
+        'vsttime' => '12:00:00',
+        'enter_er_time' => '2026-12-22 12:00:00',
+        'triage_datetime' => '2026-12-22 12:01:00',
+        'time_to_triage_second' => 60,
+        'doctor_tx_time' => '2026-12-22 12:01:00',
+        'disposition_decision_datetime' => '2026-12-22 12:30:00',
+        'finish_time' => '2026-12-22 12:35:00',
+        'leave_datetime' => '2026-12-22 12:35:05',
+        'er_emergency_type' => '1',
+        'er_emergency_type_name' => 'Resuscitate (แดง)',
+        'observe_flag' => '0',
+        'er_leave_status_id' => '7',
+        'er_leave_status_name' => 'เสียชีวิต',
+        'admit_flag' => 0,
+        'refer_flag' => 0,
+    ],
+    // Real Maewong รับยา (id=4) -> 'home'
+    [
+        'vn' => '691222110105',
+        'patient_bucket' => 105,
+        'oqueue' => '105',
+        'vstdate' => '2026-12-22',
+        'vsttime' => '13:00:00',
+        'enter_er_time' => '2026-12-22 13:00:00',
+        'triage_datetime' => '2026-12-22 13:02:00',
+        'time_to_triage_second' => 120,
+        'doctor_tx_time' => '2026-12-22 13:05:00',
+        'disposition_decision_datetime' => '2026-12-22 13:20:00',
+        'finish_time' => '2026-12-22 13:25:00',
+        'leave_datetime' => '2026-12-22 13:25:05',
+        'er_emergency_type' => '4',
+        'er_emergency_type_name' => 'Semi Urgency (เขียว)',
+        'observe_flag' => '0',
+        'er_leave_status_id' => '4',
+        'er_leave_status_name' => 'รับยา',
+        'admit_flag' => 0,
+        'refer_flag' => 0,
+    ],
+    // Real Maewong blank er_leave_status_id (no admit/refer) -> must be 'other' (NOT fake 'home') + missing leave_status
+    [
+        'vn' => '691222110106',
+        'patient_bucket' => 106,
+        'oqueue' => '106',
+        'vstdate' => '2026-12-22',
+        'vsttime' => '13:30:00',
+        'enter_er_time' => '2026-12-22 13:30:00',
+        'triage_datetime' => '2026-12-22 13:32:00',
+        'time_to_triage_second' => 120,
+        'doctor_tx_time' => '2026-12-22 13:35:00',
+        'disposition_decision_datetime' => '2026-12-22 13:50:00',
+        'finish_time' => '2026-12-22 13:55:00',
+        'leave_datetime' => '2026-12-22 13:55:05',
+        'er_emergency_type' => '5',
+        'er_emergency_type_name' => 'Non Urgency (ขาว)',
+        'observe_flag' => '0',
+        'er_leave_status_id' => '',
+        'er_leave_status_name' => '',
+        'admit_flag' => 0,
+        'refer_flag' => 0,
+    ],
+];
+
+$mw1 = $service->normalizeVisitRow($mwRows[0], true);
+check($mw1['disposition_code'] === 'refer', 'MW row1 id=2 (empty label) maps to refer');
+check($mw1['triage_zero_placeholder'] === true && $mw1['triage_min'] === null && $mw1['pass_triage_4'] === null, 'MW row1 triage_sec=0 with null triage_datetime ignored (no fake 0m pass)');
+$mw1Keys = array_column($mw1['missing_fields'], 'key');
+check(in_array('triage', $mw1Keys, true) && in_array('doctor_tx_time', $mw1Keys, true) && in_array('decision_dt', $mw1Keys, true), 'MW row1 flags triage, doctor_tx_time, decision_dt missing');
+
+$mw2 = $service->normalizeVisitRow($mwRows[1], true);
+check($mw2['disposition_code'] === 'refer', 'MW row2 Refer ทางจิต maps to refer');
+check($mw2['has_enter_er_time'] === false && in_array('enter_er_time', array_column($mw2['missing_fields'], 'key'), true), 'MW row2 flags missing enter_er_time even when ovst.vsttime exists');
+
+$mw3 = $service->normalizeVisitRow($mwRows[2], true);
+check($mw3['is_observe'] === true && $mw3['disposition_code'] === 'other', 'MW row3 id=5 Observe sets is_observe=true & disp=other');
+
+$mw4 = $service->normalizeVisitRow($mwRows[3], true);
+check($mw4['disposition_code'] === 'other' && $mw4['disposition_label'] === 'เสียชีวิต', 'MW row4 เสียชีวิต is other (NOT home)');
+
+$mw5 = $service->normalizeVisitRow($mwRows[4], true);
+check($mw5['disposition_code'] === 'home' && empty($mw5['missing_fields']), 'MW row5 รับยา maps to home with 0 missing fields');
+
+$mw6 = $service->normalizeVisitRow($mwRows[5], true);
+check($mw6['disposition_code'] === 'other' && in_array('leave_status', array_column($mw6['missing_fields'], 'key'), true), 'MW row6 blank leave_status is other (NOT fake home) and flagged missing');
+
+$mwReport = $service->buildReport($mwRows, ['start_date' => '2026-12-22', 'end_date' => '2026-12-22', 'use_fallback' => true], $schemaInfo, $now);
+check($mwReport['kpi']['dispositions']['refer_count'] === 2, 'MW report refer_count=2 (both id=2 and id=3)');
+check($mwReport['kpi']['dispositions']['home_count'] === 1, 'MW report home_count=1 (only รับยา; blank/เสียชีวิต/Observe excluded)');
+check($mwReport['kpi']['dispositions']['other_count'] === 3, 'MW report other_count=3 (Observe, เสียชีวิต, blank)');
+check($mwReport['kpi']['data_completeness']['triage_zero_placeholder_count'] === 1, 'MW report flags triage_zero_placeholder_count=1');
+check($mwReport['kpi']['data_completeness']['incomplete_visits'] === 3, 'MW report incomplete_visits=3 (rows 1,2,6)');
+check($mwReport['kpi']['data_completeness']['complete_visits'] === 3, 'MW report complete_visits=3 (rows 3,4,5)');
+check(findRowByKey($mwReport['rule_insights'], 'triage_zero_placeholder') !== null, 'MW report emits triage_zero_placeholder rule insight');
+
+$mwPageMissing = $service->buildVisitsPage($mwRows, ['start_date' => '2026-12-22', 'end_date' => '2026-12-22'], ['missing_only' => '1', 'sort' => 'missing_desc'], $now);
+check($mwPageMissing['pagination']['total'] === 3, 'missing_only returns 3 incomplete visits');
+check($mwPageMissing['rows'][0]['queue_no'] === '101' && $mwPageMissing['rows'][0]['missing_count'] === 3, 'missing_desc sorts row 101 (3 missing) first');
+check($mwPageMissing['missing_summary']['incomplete_visits'] === 3 && $mwPageMissing['missing_summary']['complete_visits'] === 3, 'missing_summary totals match');
+
+$mwPageLeave = $service->buildVisitsPage($mwRows, ['start_date' => '2026-12-22', 'end_date' => '2026-12-22'], ['missing_field' => 'leave_status'], $now);
+check($mwPageLeave['pagination']['total'] === 1 && $mwPageLeave['rows'][0]['queue_no'] === '106', 'missing_field=leave_status returns only queue 106');
+
 echo "PASS: All {$assertions} ER assertions passed.\n";
