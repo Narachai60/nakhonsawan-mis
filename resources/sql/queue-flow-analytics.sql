@@ -239,6 +239,56 @@ raw_ost AS MATERIALIZED (
           )
       )
 ),
+service_time_finance_fallback AS (
+    SELECT DISTINCT ON (v.vn)
+        -2::bigint AS event_id,
+        v.vn,
+        v.open_ts,
+        '007'::text AS depcode,
+        'OPD-FINANCE'::text AS type_code,
+        'service_time'::text AS source,
+        (st.vstdate::date + substring(st.service6::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time) AS begin_ts,
+        (st.vstdate::date + substring(st.service6::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time) AS effective_end_ts,
+        0::numeric AS raw_service_min
+    FROM filtered_visits v
+    JOIN service_time st ON st.vn = v.vn
+    WHERE st.vstdate IS NOT NULL
+      AND st.service6 IS NOT NULL
+      AND substring(st.service6::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
+      AND lpad(btrim(COALESCE(st.service6_dep::text, '')), 3, '0') = '007'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM raw_ost ro
+          WHERE ro.vn = v.vn
+            AND (ro.type_code = 'OPD-FINANCE' OR ro.depcode IN ('007', '039'))
+      )
+    ORDER BY v.vn, st.service6
+),
+service_time_rx_fallback AS (
+    SELECT DISTINCT ON (v.vn)
+        -1::bigint AS event_id,
+        v.vn,
+        v.open_ts,
+        '010'::text AS depcode,
+        'OPD-RX-DISPENSE'::text AS type_code,
+        'service_time'::text AS source,
+        (st.vstdate::date + substring(st.service7::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time) AS begin_ts,
+        (st.vstdate::date + substring(st.service7::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})')::time) AS effective_end_ts,
+        0::numeric AS raw_service_min
+    FROM filtered_visits v
+    JOIN service_time st ON st.vn = v.vn
+    WHERE st.vstdate IS NOT NULL
+      AND st.service7 IS NOT NULL
+      AND substring(st.service7::text FROM '([0-9]{1,2}:[0-9]{2}:[0-9]{2})') IS NOT NULL
+      AND lpad(btrim(COALESCE(st.service7_dep::text, '')), 3, '0') = '010'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM raw_ost ro
+          WHERE ro.vn = v.vn
+            AND (ro.type_code IN ('OPD-RX-ENTRY', 'OPD-RX-CHECK', 'OPD-RX-DISPENSE') OR ro.depcode IN ('010', '034'))
+      )
+    ORDER BY v.vn, st.service7
+),
 rcpt_fallback AS (
     SELECT DISTINCT ON (v.vn)
         0::bigint AS event_id,
@@ -274,10 +324,19 @@ rcpt_fallback AS (
           WHERE ro.vn = v.vn
             AND (ro.type_code = 'OPD-FINANCE' OR ro.depcode IN ('007', '039'))
       )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM service_time_finance_fallback stf
+          WHERE stf.vn = v.vn
+      )
     ORDER BY v.vn, rp_ts.bill_ts
 ),
 all_events_raw AS MATERIALIZED (
     SELECT * FROM raw_ost
+    UNION ALL
+    SELECT * FROM service_time_finance_fallback
+    UNION ALL
+    SELECT * FROM service_time_rx_fallback
     UNION ALL
     SELECT * FROM rcpt_fallback
 ),
