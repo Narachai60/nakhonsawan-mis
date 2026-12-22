@@ -29,7 +29,7 @@
 .hf-load-status.is-error{color:#a55032;background:#fff1e6}
 .hf-workspace{display:grid;grid-template-columns:minmax(0,1fr) 268px;align-items:stretch;background:#f7fbfa;border-top:1px solid var(--hf-line)}
 .hf-viewport{position:relative;min-width:0}
-.hf-shell .mf-3d-stage{height:640px;height:clamp(480px,66vh,780px);min-height:0;position:relative;overflow:hidden;touch-action:none;background:#edf4f6}
+.hf-shell .mf-3d-stage{height:640px;height:clamp(480px,66vh,780px);min-height:0;position:relative;overflow:hidden;touch-action:none;background:#e4edf0}
 .hf-shell .mf-room-directory{display:none}
 .hf-map-controls{position:absolute;top:14px;left:12px;display:flex;flex-direction:column;border:1px solid var(--hf-line);border-radius:12px;overflow:hidden;box-shadow:0 5px 20px #25554614;background:#fff;z-index:4}
 .hf-map-controls button{border:0;border-radius:0;min-width:42px;min-height:40px;font-size:18px;padding:6px 10px}
@@ -129,15 +129,24 @@
 .hf-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
 
 /* 3D Room Markers — crisp, auto-sized (never truncated), outside room walls so chairs/beds stay clear */
-.hf-shell .mf-room-marker{width:max-content;max-width:none;min-height:24px;padding:3px 8px;font:700 11.5px Tahoma,sans-serif;line-height:1.3;border-radius:8px;border:1.5px solid var(--room-accent,#279b89);border-left:4px solid var(--room-accent,#279b89);background:#fffffff2;color:#1b3b38;box-shadow:0 2px 7px rgba(24,62,58,.13);white-space:nowrap;overflow:visible;text-overflow:clip;text-align:center;transition:transform .12s ease,box-shadow .12s ease}
+.hf-shell .mf-room-marker{width:max-content;max-width:none;min-height:24px;padding:3px 8px;font:700 11.5px Tahoma,sans-serif;line-height:1.3;border-radius:8px;border:1.5px solid var(--room-accent,#279b89);border-left:4px solid var(--room-accent,#279b89);background:#fffffff5;color:#1b3b38;box-shadow:0 2px 8px rgba(24,62,58,.15);white-space:nowrap;overflow:visible;text-overflow:clip;text-align:center;z-index:3;transition:transform .12s ease,box-shadow .12s ease}
+.hf-shell .mf-room-marker:hover{box-shadow:0 4px 12px rgba(24,62,58,.24);z-index:5}
 .hf-shell .mf-room-marker .mf-marker-main{display:block;font-size:11.5px;font-weight:700;line-height:1.25}
 .hf-shell .mf-room-marker .mf-marker-sub{display:block;font-size:10px;font-weight:500;line-height:1.2;color:#55726d;margin-top:1px}
-.hf-shell .mf-room-marker.is-idle-room{background:#fffffff0;box-shadow:0 1px 4px rgba(24,62,58,.09)}
-.hf-shell .mf-room-marker.is-active-room{background:#ffffff;box-shadow:0 3px 10px rgba(24,62,58,.2)}
-.hf-shell .mf-room-marker.is-selected{background:#eaf9f5;box-shadow:0 0 0 2.5px var(--room-accent,#279b89)}
-.hf-shell .mf-exit-marker{background:#e7f7f2;border-color:#289789;border-left-width:1.5px;color:#155e55;font-weight:700;padding:4px 10px}
-.hf-shell .mf-building-tag{position:absolute;top:0;left:0;pointer-events:none;width:max-content;padding:2px 8px;border-radius:999px;border:1.5px solid #289789;background:#ffffffeb;font:700 10.5px Tahoma,sans-serif;line-height:1.35;white-space:nowrap;box-shadow:0 2px 6px rgba(24,62,58,.12);z-index:2}
-.hf-shell .mf-bed-marker{font-size:10px;min-height:22px;padding:2px 5px;border-radius:5px;background:#ffffffed;border:1px solid var(--room-accent,#649fc9);border-left-width:1px}
+.hf-shell .mf-room-marker.is-idle-room{background:#fffffff2;box-shadow:0 1px 5px rgba(24,62,58,.1)}
+.hf-shell .mf-room-marker.is-active-room{background:#ffffff;box-shadow:0 3px 11px rgba(24,62,58,.22)}
+.hf-shell .mf-room-marker.is-selected{background:#eaf9f5;box-shadow:0 0 0 2.5px var(--room-accent,#279b89);z-index:5}
+.hf-shell .mf-exit-marker{background:#e7f7f2;border-color:#289789;border-left-width:1.5px;color:#155e55;font-weight:700;padding:4px 10px;z-index:4}
+.hf-shell .mf-building-tag{position:absolute;top:0;left:0;pointer-events:none;width:max-content;padding:2.5px 9px;border-radius:999px;border:1.5px solid #289789;background:#ffffffee;font:700 10.5px Tahoma,sans-serif;line-height:1.3;white-space:nowrap;box-shadow:0 2px 7px rgba(24,62,58,.14);letter-spacing:.01em;z-index:2}
+.hf-shell .mf-gate-tag{position:absolute;top:0;left:0;pointer-events:none;width:max-content;padding:2px 7px;border-radius:999px;border:1px solid #1e8a7a;background:#e8f8f4f0;color:#155e55;font:700 9.5px Tahoma,sans-serif;line-height:1.3;white-space:nowrap;box-shadow:0 1px 5px rgba(20,58,54,.14);z-index:2}
+.hf-shell .mf-gate-tag.is-entry{border-color:#1e8a7a;background:#e6f7f2f2;color:#135c51}
+.hf-shell .mf-gate-tag.is-exit{border-color:#b8743c;background:#fff4e6f2;color:#82491b}
+.hf-shell button.mf-exit-marker,.hf-shell .mf-exit-marker.mf-gate-tag{pointer-events:auto;cursor:pointer;z-index:4;padding:4px 10px;font-size:11.5px;border-width:1.5px;border-left-width:1.5px;font-weight:700;min-height:24px;box-shadow:0 2px 8px rgba(24,62,58,.16)}
+.hf-shell .mf-exit-marker.mf-gate-tag:hover{z-index:5}
+.hf-shell .mf-landmark-tag{position:absolute;top:0;left:0;pointer-events:none;width:max-content;padding:1.5px 6px;border-radius:6px;border:1px solid rgba(114,138,136,.32);background:rgba(241,246,245,.86);color:#526966;font:600 9.5px Tahoma,sans-serif;line-height:1.25;white-space:nowrap;box-shadow:0 1px 3px rgba(24,62,58,.08);z-index:1;opacity:.88}
+.hf-shell .mf-landmark-tag.is-road{background:rgba(104,119,115,.82);border-color:rgba(255,255,255,.35);color:#f3f7f5;font-weight:700}
+.hf-shell .mf-landmark-tag.is-water{background:rgba(232,246,249,.88);border-color:rgba(61,136,156,.35);color:#2d6d7d}
+.hf-shell .mf-bed-marker{font-size:10px;min-height:22px;padding:2px 5px;border-radius:5px;background:#ffffffed;border:1px solid var(--room-accent,#649fc9);border-left-width:1px;z-index:3}
 
 .hf-avatar-legend{margin:0;padding:9px 14px;background:#f2f8f6;border-top:1px solid var(--hf-line);font-size:11px;line-height:1.7;color:#5c7772}
 .hf-patient .hf-avatar-badge{display:inline-block;margin-top:5px;padding:3px 8px;border-radius:7px;background:#edf4f2;color:#385f57;font-size:12px}

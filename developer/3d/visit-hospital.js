@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {HospitalMap} from './hospital.js';
 import {makeHuman,appearanceKey} from './human.js';
+import {buildCampusEnvironment,createCampusMarkerHelper} from './campus-environment.js';
 
 const colours={
     low:['#ddf2ea','#279b89'],
@@ -200,6 +201,8 @@ export class VisitHospitalMap extends HospitalMap {
         this.roomCatalog=new Map();this.roomSlots=new Map();this.bedCapacities=new Map();
         this.htmlSigns=[];this.roomMarkers=new Map();this.exitMarkers=[];
         this.flowMaterials=[];this.bedBlanketMeshes=[];this.latestFlows=[];
+        this.campusEnv=null;this.campusEnvGroup=null;this.walkwayGraph=null;this.buildingRects={};
+        this.campusMarkerHelper=createCampusMarkerHelper();
         this.hasInitialized=false;this.replaySpeed=1;this.returnedCount=0;
         this.labelMeasure=document.createElement('canvas').getContext('2d');
         this.overlay=document.createElement('div');this.overlay.className='mf-room-signs';host.append(this.overlay);
@@ -365,8 +368,8 @@ export class VisitHospitalMap extends HospitalMap {
 
     updateExitMarkers() {
         const n=Number(this.returnedCount||0);
-        const text=n>0?`ออก → ${n.toLocaleString('th-TH')}`:'ออก →';
-        const title=n>0?`ทางออก · กลับบ้านแล้ววันนี้ ${n.toLocaleString('th-TH')} ราย`:'ทางออก · กลับบ้าน';
+        const text=n>0?`← ทางออก · ${n.toLocaleString('th-TH')}`:'← ทางออก';
+        const title=n>0?`ประตูทางออกหลัก (ถนน 3504) · กลับบ้านแล้ววันนี้ ${n.toLocaleString('th-TH')} ราย`:'ประตูทางออกหลัก (ถนน 3504) · กลับบ้าน';
         for(const sign of this.exitMarkers) {
             sign.element.textContent=text;
             sign.element.title=title;
@@ -385,12 +388,31 @@ export class VisitHospitalMap extends HospitalMap {
         this.boxAt(g,'#dfe9ed',x-w/2,.55,z,.12,1.1,d);
         this.boxAt(g,'#dfe9ed',x+w/2,.55,z,.12,1.1,d);
         this.boxAt(g,'#f5fafb',x,.58,z+side*d/2,w,1.16,.12);
-        for(const dir of [-1,1])this.boxAt(g,'#e5eef0',x+dir*4.18,.35,z-side*d/2,5.82,.7,.12);
-        room.accentMesh=this.boxAt(g,room.accent,x,.11,z-side*d/2,2.8,.06,.28);
+        const doorZ=z-side*d/2;
+        for(const dir of [-1,1]){
+            this.boxAt(g,'#e5eef0',x+dir*4.18,.35,doorZ,5.82,.7,.12);
+            // Crisp doorway jamb pillars framing the 2.54m room entrance
+            this.boxAt(g,'#d4e3e6',x+dir*1.32,.62,doorZ,.16,1.24,.22);
+        }
+        // Overhead slim lintel accent bar + interior doorway threshold strip (above floor slab)
+        room.lintelMesh=this.boxAt(g,room.accent,x,1.22,doorZ,2.82,.1,.18);
+        room.accentMesh=this.boxAt(g,room.accent,x,.098,doorZ+side*.34,2.52,.016,.58);
+        // Interior central aisle runner connecting doorway straight to chairs & desk/beds
         const back=z+side*(d/2-1.15);
-        this.boxAt(g,'#dac29d',x,.59,back,2.6,.12,.85);
-        this.boxAt(g,'#e8d8bc',x,.3,back,2.3,.6,.6);
-        this.boxAt(g,'#34566f',x,.92,back,.6,.5,.07);
+        const aisleLen=Math.max(1.8,d-2.1);
+        const aisleWidth=room.isAdmit?1.08:1.42;
+        this.boxAt(g,'#f4f9f8',x,.094,z-side*.42,aisleWidth,.012,aisleLen);
+        // Service desk (wider for OPD to match 4-across service slots; nurse station for wards)
+        const deskW=room.isAdmit?2.8:5.1;
+        this.boxAt(g,'#dac29d',x,.59,back,deskW,.12,.88);
+        this.boxAt(g,'#e8d8bc',x,.3,back,deskW-.3,.6,.62);
+        if(room.isAdmit){
+            this.boxAt(g,'#34566f',x,.92,back,.6,.5,.07);
+        } else {
+            for(const mx of [-1.25,1.25]){
+                this.boxAt(g,'#34566f',x+mx,.92,back,.62,.48,.07);
+            }
+        }
         room.seats=[];room.beds=[];room.serviceSlots=[];
         if(room.isAdmit){this.sign(room);this.buildBeds(room);return;}
         // Dedicated in-service slots in front of the service desk (distinct from waiting chairs)
@@ -518,25 +540,13 @@ export class VisitHospitalMap extends HospitalMap {
             const color=toExit?'#10b981':(isOut?'#0e9aa7':'#3b82f6');
             const mat=new THREE.MeshBasicMaterial({color,transparent:true,opacity,depthWrite:false,side:THREE.DoubleSide});
             this.flowMaterials.push(mat);
-            const targetX=toExit?this.buildingWidth/2-.8:toRoom.x;
-            const targetWingZ=toExit?fromRoom.wingZ:toRoom.wingZ;
-            const dirX=targetX>=fromRoom.x?1:-1;
-            const laneShift=dirX>0?-.55:.55;
-            const stagger=((idx%3)-1)*.26;
-            const laneZ=fromRoom.wingZ+laneShift+stagger;
+            const laneShift=(isOut?-.48:.48)+((idx%3)-1)*.24;
             const y=.085+(idx%4)*.003;
-            const pts=[
-                new THREE.Vector3(fromRoom.x,y,fromRoom.wingZ+fromRoom.side*(this.corridorHalf*.62)),
-                new THREE.Vector3(fromRoom.x,y,laneZ)
-            ];
-            if(targetWingZ!==fromRoom.wingZ){
-                pts.push(new THREE.Vector3(this.spineX,y,laneZ),new THREE.Vector3(this.spineX,y,targetWingZ+laneShift+stagger));
-            }
-            const endLaneZ=targetWingZ+laneShift+stagger;
-            pts.push(new THREE.Vector3(targetX,y,endLaneZ));
-            if(!toExit){
-                pts.push(new THREE.Vector3(toRoom.x,y,toRoom.wingZ+toRoom.side*(this.corridorHalf*.62)));
-            }
+            const startPt=new THREE.Vector3(fromRoom.x,y,fromRoom.wingZ+fromRoom.side*(this.corridorHalf*.62));
+            const routePts=toExit
+                ?this.routeOutside(startPt,laneShift)
+                :this.routeToSlot(startPt,toRoom,new THREE.Vector3(toRoom.x,y,toRoom.wingZ+toRoom.side*(this.corridorHalf*.62)),laneShift);
+            const pts=routePts.map(p=>new THREE.Vector3(p.x,y,p.z));
             for(let i=0;i<pts.length-1;i++){
                 const a=pts[i],b=pts[i+1];
                 const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
@@ -753,27 +763,31 @@ export class VisitHospitalMap extends HospitalMap {
         const occupiedSeats=new Map(this.rooms.map(r=>[r.code,new Set()]));
         const occupiedService=new Map(this.rooms.map(r=>[r.code,new Set()]));
 
-        // Keep existing seats/service slots stable across refreshes
+        // Keep existing seats/service slots/beds stable across refreshes & layout shifts
         visits.forEach(v=>{
             const old=prior.get(v.id);
             if(!old||old.exiting||old.gone||isHome(v))return;
-            const room=this.findRoom(v.department_code)||this.findRoom(v.zone);
+            const room=v.status==='admitted'
+                ?(this.findRoom(v.department_code)||this.findRoom('IPD')||this.findRoom('ward_IPD'))
+                :(this.findRoom(v.department_code)||this.findRoom(v.zone));
             if(!room||room.kind==='ward')return;
             if(old.room?.code!==room.code)return;
-            const wantService=v.status==='in_service';
-            if(wantService&&old.slotType==='service'&&old.slot<room.serviceSlots.length){
+            const wantService=!room.isAdmit&&v.status==='in_service';
+            if(room.isAdmit){
+                if(old.slot>=0&&old.slot<room.beds.length)occupiedSeats.get(room.code)?.add(old.slot);
+            } else if(wantService&&old.slotType==='service'&&old.slot<room.serviceSlots.length){
                 occupiedService.get(room.code)?.add(old.slot);
-            } else if(!wantService&&old.slotType==='seat'){
+            } else if(old.slotType==='seat'&&old.slot>=0){
                 occupiedSeats.get(room.code)?.add(old.slot);
             }
         });
 
-        // Count exits already in progress (expire immediately if hidden/paused!)
+        // Count exits already in progress (expire immediately if hidden/paused/layout rebuilt!)
         let activeExits=0;
         let newExitBatchIdx=0;
         for(const [,actor] of prior){
             if(actor.exiting&&!actor.gone){
-                if(!canAnimateExits){actor.gone=true;}
+                if(!canAnimateExits||layoutChanged){actor.gone=true;}
                 else activeExits++;
             }
         }
@@ -786,12 +800,19 @@ export class VisitHospitalMap extends HospitalMap {
                 if(!old||old.gone)return;
                 old.visit=visit;
                 if(!canAnimateExits){old.gone=true;return;}
-                if(old.exiting){this.actors.set(visit.id,old);return;}
+                if(old.exiting){
+                    if(layoutChanged){old.gone=true;return;}
+                    this.actors.set(visit.id,old);return;
+                }
                 if(activeExits>=MAX_CONCURRENT_EXITS){old.gone=true;return;}
+                const curRoom=layoutChanged&&old.room?this.findRoom(old.room.code):null;
+                if(layoutChanged&&(!curRoom||(old.slotType==='bed'&&old.slot>=curRoom.beds.length))){old.gone=true;return;}
                 old.exiting=true;
+                if(curRoom)old.room=curRoom;
                 const laneOffset=((newExitBatchIdx%5)-2)*.3; // ±0.6m Z-lane spread
                 old.startDelay=newExitBatchIdx*.35; // small stagger so avatars never clump at doorway
-                this.startPath(old,this.routeOutside(old.root.position.clone(),laneOffset));
+                const exitStart=curRoom?this.slotPosition(curRoom,old.slot,old.slotType):old.root.position.clone();
+                this.startPath(old,this.routeOutside(exitStart,laneOffset));
                 activeExits++;newExitBatchIdx++;
                 this.actors.set(visit.id,old);
                 return;
@@ -848,11 +869,12 @@ export class VisitHospitalMap extends HospitalMap {
                 target=this.slotPosition(room,slot,slotType);
             } else {
                 const reservedSeat=occupiedSeats.get(room.code);
-                const keepSeat=sameRoom&&old.slotType==='seat';
+                const keepSeat=sameRoom&&old.slotType==='seat'&&old.slot>=0;
                 slot=keepSeat?old.slot:0;
                 if(!keepSeat){while(reservedSeat.has(slot))slot++;reservedSeat.add(slot);}
-                // Offer vacant seats to standing overflow
-                if(slot>=room.seats.length){
+                else reservedSeat.add(slot);
+                // Offer vacant seats to standing overflow (skip during layout rebuild to prevent churn)
+                if(!layoutChanged&&slot>=room.seats.length){
                     for(let s=0;s<room.seats.length;s++){
                         if(!reservedSeat.has(s)){reservedSeat.delete(slot);reservedSeat.add(s);slot=s;break;}
                     }
@@ -874,21 +896,24 @@ export class VisitHospitalMap extends HospitalMap {
             actor.visit=visit;actor.slot=slot;actor.slotType=slotType;actor.target=target;actor.room=room;
             actor.exiting=false;actor.gone=false;actor.startDelay=0;
 
-            const placeDirectly=(!old&&(isFirstLoad||visit.isInitial===true||room.isAdmit))||this.paused;
+            const placeDirectly=(!old&&(isFirstLoad||visit.isInitial===true||room.isAdmit))
+                ||(sameRoom&&(layoutChanged||visit.isInitial===true||(room.isAdmit&&targetChanged)))
+                ||(movedRoom&&layoutChanged&&visit.isInitial===true)
+                ||this.paused;
             if(placeDirectly){
                 actor.root.position.copy(target);
                 actor.path=null;actor.segment=0;actor.progress=0;
                 this.rest(actor);
             } else if(!old||movedRoom||oldSlot!==slot||oldSlotType!==slotType||targetChanged||(actor.root.position.distanceTo(target)>.05&&!actor.path)){
-                const start=old?actor.root.position.clone():new THREE.Vector3(room.x,.1,room.wingZ+((index%3)-1)*.6);
+                const start=(old&&!layoutChanged)?actor.root.position.clone():new THREE.Vector3(room.x,.1,room.wingZ+((index%3)-1)*.6);
                 this.startPath(actor,this.routeToSlot(start,room,target));
             }
             actor.path?actor.pose(actor.phase,true):this.rest(actor);
             this.actors.set(visit.id,actor);
         });
 
-        // Keep already-departing visible actors walking out even if omitted from next snapshot
-        if(canAnimateExits){
+        // Keep already-departing visible actors walking out even if omitted from next snapshot (skip stale coords on rebuild)
+        if(canAnimateExits&&!layoutChanged){
             for(const [id,actor] of prior){
                 if(actor.exiting&&!actor.gone&&!this.actors.has(id))this.actors.set(id,actor);
             }
@@ -898,7 +923,19 @@ export class VisitHospitalMap extends HospitalMap {
         this.rebuildPeople();
         this.updateServiceRings();
         this.updateFlows(flows);
-        if(layoutChanged||!this.fitted){this.fit();this.fitted=true;}
+        if(!this.fitted||this.viewMode==='overview'){
+            if(layoutChanged||!this.fitted){this.fit();this.fitted=true;}
+        } else if(layoutChanged&&this.viewMode==='room'&&this.focusCode){
+            if(isExitCode(this.focusCode)){
+                const gOut=this.walkwayGraph?.gateOut;
+                this.target.set(gOut?gOut.x+1.5:this.buildingWidth/2,.5,gOut?gOut.z:(this.exitWings||[0])[0]||0);
+            } else {
+                const fRoom=this.findRoom(this.focusCode);
+                if(fRoom)this.target.set(fRoom.x,.5,fRoom.z-fRoom.side*(fRoom.kind==='ward'?(this.corridorHalf-1)/2:1.2));
+                else this.fit();
+            }
+            this.resize();
+        }
         this.followSelected=wasFollowing;
         this.publishCounts();
         this.draw();
@@ -914,13 +951,55 @@ export class VisitHospitalMap extends HospitalMap {
         this.overlay.append(el);
         this.htmlSigns.push({
             element:el,
-            position:new THREE.Vector3(x,1.6,z),
-            width:0,height:22,placement:'above',priority:0,
+            position:new THREE.Vector3(x,2.35,z),
+            width:0,height:22,placement:'above',priority:3,
             isBuildingTag:true,code:'bldg:'+text,zoneKey:''
         });
     }
 
+    addTag(text, x, y, z, cssClass='mf-landmark-tag', accent='#5d767c', title='') {
+        const cls=String(cssClass||'mf-landmark-tag');
+        // Turn the Highway 3504 main exit gate pill into the single interactive '046' exit marker
+        if(cls.includes('mf-gate-tag')&&cls.includes('is-exit')){
+            const exitSign=this.marker('046',text,title||text,new THREE.Vector3(x,y+1.4,z),accent,'above',0,'exit');
+            exitSign.isExit=true;
+            exitSign.isGateTag=true;
+            exitSign.element.className=`mf-room-marker ${cls} mf-exit-marker`;
+            this.exitMarkers.push(exitSign);
+            return exitSign;
+        }
+        const el=document.createElement('div');
+        el.className=cls;
+        el.textContent=text;
+        if(title)el.title=title;
+        if(accent){
+            el.style.borderColor=accent;
+            if(!cls.includes('is-entry')&&!cls.includes('is-exit'))el.style.color=accent;
+        }
+        this.overlay.append(el);
+        const isGateTag=cls.includes('mf-gate-tag');
+        const isBuildingTag=cls.includes('mf-building-tag');
+        const isLandmarkTag=!isGateTag&&!isBuildingTag;
+        const tagY=isGateTag&&cls.includes('is-entry')?Math.min(y,.9):y;
+        const sign={
+            element:el,
+            position:new THREE.Vector3(x,tagY,z),
+            width:0,height:20,placement:isGateTag&&cls.includes('is-entry')?'below':'above',
+            priority:isBuildingTag?3:isGateTag?4:5,
+            isGateTag,isBuildingTag,isLandmarkTag,
+            code:(isGateTag?'gate:':isBuildingTag?'bldg:':'lm:')+text,
+            zoneKey:''
+        };
+        this.htmlSigns.push(sign);
+        return sign;
+    }
+
     rebuildStaticScene(items,plan) {
+        this.campusEnv?.dispose();
+        this.campusEnv=null;
+        this.campusEnvGroup=null;
+        this.walkwayGraph=null;
+        this.buildingRects={};
         this.furniture.forEach(m=>m.dispose());
         this.furniture=[];
         this.floorMeshes=[];
@@ -953,8 +1032,23 @@ export class VisitHospitalMap extends HospitalMap {
             allMaxZ=Math.max(allMaxZ,maxZ);
         };
 
-        // Helper to build a single-bank building at (cx, wingZ)
-        const buildBlock=({name,bItems,bCols,bSlots,cx,wingZ,plinth,slab,corridorLine,doorColor,singleSide=null,withExit=false,withLeftDoor=false})=>{
+        const addCorridorDoorFrame=(x,z,side,doorColor)=>{
+            const horiz=side==='west'||side==='east';
+            const sign=side==='west'||side==='north'?-1:1;
+            const fx=horiz?x-sign*.35:x;
+            const fz=horiz?z:z-sign*.35;
+            for(const offset of [-1.55,1.55]){
+                if(horiz)this.boxAt(g,doorColor,fx,1.15,fz+offset,.16,2.3,.16);
+                else this.boxAt(g,doorColor,fx+offset,1.15,fz,.16,2.3,.16);
+            }
+            if(horiz)this.boxAt(g,doorColor,fx,2.3,fz,.18,.22,3.26);
+            else this.boxAt(g,doorColor,fx,2.3,fz,3.26,.22,.18);
+            // Interior welcome threshold strip on corridor slab
+            this.boxAt(g,doorColor,x-(horiz?sign*.72:0),.062,z-(horiz?0:sign*.72),horiz?.85:2.7, .016, horiz?2.7:.85);
+        };
+
+        // Helper to build a single-bank or double-bank building at (cx, wingZ)
+        const buildBlock=({name,bKey,bItems,bCols,bSlots,cx,wingZ,plinth,slab,corridorLine,doorColor,singleSide=null,withRightDoor=false,withLeftDoor=false})=>{
             if(!bItems.length)return null;
             const bw=Math.max(1,bCols)*14.2+4;
             const extents=bItems.map(item=>{
@@ -971,42 +1065,32 @@ export class VisitHospitalMap extends HospitalMap {
             const cz=(minZ+maxZ)/2, bd=maxZ-minZ;
             registerBounds(cx-bw/2,cx+bw/2,minZ,maxZ);
 
-            // Foundation plinth, floor slab, central corridor
+            // Foundation plinth, floor slab, central corridor + crisp lane edges
             this.boxAt(g,plinth,cx,-.23,cz,bw,.45,bd);
             this.boxAt(g,slab,cx,0,cz,bw-.12,.04,bd-.12);
             this.boxAt(g,'#fbfdfd',cx,.035,wingZ,bw-.2,.035,this.corridorHalf*2);
-            this.boxAt(g,corridorLine,cx,.06,wingZ,bw-.2,.012,.07);
+            this.boxAt(g,corridorLine,cx,.058,wingZ,bw-.2,.012,.08);
+            this.boxAt(g,'#e1eceb',cx,.054,wingZ-this.corridorHalf+.18,bw-.4,.01,.16);
+            this.boxAt(g,'#e1eceb',cx,.054,wingZ+this.corridorHalf-.18,bw-.4,.01,.16);
 
-            // Left entrance frame
-            if(withLeftDoor){
-                for(const offset of [-1.5,1.5])this.boxAt(g,doorColor,cx-bw/2+.35,1.15,wingZ+offset,.16,2.3,.16);
-                this.boxAt(g,doorColor,cx-bw/2+.35,2.3,wingZ,.18,.22,3.16);
-            }
-            // Right doorway / exit gate
-            if(withExit){
-                for(const offset of [-1.65,1.65])this.boxAt(g,doorColor,cx+bw/2-.4,1.15,wingZ+offset,.16,2.3,.16);
-                this.boxAt(g,doorColor,cx+bw/2-.4,2.3,wingZ,.18,.22,3.46);
-                const exitSign=this.marker('046','ออก →','ทางออก · กลับบ้าน',new THREE.Vector3(cx+bw/2+.6,2.2,wingZ),doorColor,'above',3,'exit');
-                exitSign.isExit=true;
-                exitSign.element.classList.add('mf-exit-marker');
-                this.exitMarkers.push(exitSign);
-            }
+            // Building-level doorway frames
+            if(withLeftDoor)addCorridorDoorFrame(cx-bw/2,wingZ,'west',doorColor);
+            if(withRightDoor)addCorridorDoorFrame(cx+bw/2,wingZ,'east',doorColor);
 
-            // Building nameplate positioned cleanly on the left corridor entrance (never overlaps room markers!)
-            this.addBuildingTag(name,cx-bw/2+1.2,wingZ,doorColor);
+            // Building nameplate positioned cleanly on the left corridor entrance
+            this.addBuildingTag(name,cx-bw/2+2.0,wingZ,doorColor);
 
             bItems.forEach(item=>{
                 const idx=bSlots.get(item.code)??0;
                 const side=singleSide!==null?singleSide:(idx<bCols?-1:1);
                 const col=singleSide!==null?idx:(idx%bCols);
-                const rowCols=singleSide!==null?bItems.length:(side<0?Math.min(bCols,bItems.length):Math.max(1,bItems.length-bCols));
                 const depth=depthFor(item);
                 const capacity=item.isAdmit?this.bedCapacities.get(item.code):(this.options.zoneMode!==false?Math.min(50,Math.max(1,item.capacity)):50);
                 const x=cx+(col-(bCols-1)/2)*14.2;
-                builtRooms.push({...item,depth,capacity,x,z:wingZ+side*(this.corridorHalf+depth/2),side,wingZ});
+                builtRooms.push({...item,buildingKey:bKey,depth,capacity,x,z:wingZ+side*(this.corridorHalf+depth/2),side,wingZ});
             });
 
-            return {cx,bw,minX:cx-bw/2,maxX:cx+bw/2,minZ,maxZ,cz,wingZ};
+            return {cx,bw,minX:cx-bw/2,maxX:cx+bw/2,minZ,maxZ,cz,wingZ,bd};
         };
 
         // --- 1. MIDDLE-LEFT: ตึกอำนวยการ (OPD / ER / ANC / LAB / X-Ray / การเงิน / เภสัช / ทันตกรรม / TB) ---
@@ -1014,6 +1098,7 @@ export class VisitHospitalMap extends HospitalMap {
         const adminW=hasAdmin?Math.max(1,adminCols)*14.2+4:0;
         const adminRect=hasAdmin?buildBlock({
             name:'ตึกอำนวยการ',
+            bKey:'admin',
             bItems:groups.admin,
             bCols:adminCols,
             bSlots:buildingSlots.admin,
@@ -1023,12 +1108,11 @@ export class VisitHospitalMap extends HospitalMap {
             slab:'#ecf3f4',
             corridorLine:'#b9d5d3',
             doorColor:'#289789',
-            withExit:true,
+            withRightDoor:true,
             withLeftDoor:true,
         }):null;
         this.buildingWidth=adminW||20;
         this.spineX=hasAdmin?-adminW/2+1.1:0;
-        this.exitX=hasAdmin?adminRect.maxX+5.4:20;
         if(hasAdmin)this.exitWings.push(0);
 
         // --- 2. MIDDLE-RIGHT: ตึกผู้ป่วยใน (IPD: 1-24, ห้องพิเศษ P, ควบคุมโรค C, เตียงแทรก T, HOME WARD 001-010) ---
@@ -1037,6 +1121,7 @@ export class VisitHospitalMap extends HospitalMap {
         const ipdCx=groups.ipd.length?(adminRect?adminRect.maxX+courtyardGap+ipdW/2:0):0;
         const ipdRect=groups.ipd.length?buildBlock({
             name:'ตึกผู้ป่วยใน',
+            bKey:'ipd',
             bItems:groups.ipd,
             bCols:ipdCols,
             bSlots:buildingSlots.ipd,
@@ -1047,29 +1132,11 @@ export class VisitHospitalMap extends HospitalMap {
             corridorLine:'#9fc2db',
             doorColor:'#4b84ad',
             withLeftDoor:true,
+            withRightDoor:true,
         }):null;
         if(!this.exitWings.length&&ipdRect)this.exitWings.push(0);
 
-        // Courtyard & connecting covered walkway between ตึกอำนวยการ and ตึกผู้ป่วยใน (matches reference.png!)
-        if(adminRect&&ipdRect){
-            const lawnCx=(adminRect.maxX+ipdRect.minX)/2;
-            const lawnMinZ=Math.min(adminRect.minZ,ipdRect.minZ);
-            const lawnMaxZ=Math.max(adminRect.maxZ,ipdRect.maxZ);
-            this.boxAt(g,'#d5e8d9',lawnCx,-.04,(lawnMinZ+lawnMaxZ)/2,courtyardGap,.08,lawnMaxZ-lawnMinZ);
-            this.boxAt(g,'#f6faf7',lawnCx,.035,0,courtyardGap-.2,.035,3.4);
-            this.makePlant(adminRect.maxX+3.0,3.6,g);
-            this.makePlant(adminRect.maxX+3.0,-3.6,g);
-            this.makePlant(ipdRect.minX-2.8,3.6,g);
-            this.makePlant(ipdRect.minX-2.8,-3.6,g);
-        } else if(adminRect){
-            this.boxAt(g,'#d5e8d9',adminRect.maxX+3.8,-.04,adminRect.cz,7.6,.08,adminRect.maxZ-adminRect.minZ);
-            this.boxAt(g,'#f6faf7',adminRect.maxX+3.3,.035,0,6.8,.035,3.2);
-            this.makePlant(adminRect.maxX+3,3.2,g);
-            worldMaxX=Math.max(worldMaxX,adminRect.maxX+7.6);
-        }
-
         // --- 3. TOP ROW (NORTH of main road): ตึกแผนไทย (top-left) & ตึกกายภาพ (top-middle, right of แผนไทย) ---
-        const hasNorth=groups.thai.length>0||groups.rehab.length>0;
         const midMinZ=Math.min(adminRect?adminRect.minZ:0,ipdRect?ipdRect.minZ:0);
         const roadGapNorth=11.5;
         const northWingZ=(adminRect||ipdRect)?(midMinZ-roadGapNorth-this.corridorHalf-1):0;
@@ -1080,6 +1147,7 @@ export class VisitHospitalMap extends HospitalMap {
             const tw=Math.max(1,thaiCols)*14.2+4;
             thaiRect=buildBlock({
                 name:'ตึกแผนไทย',
+                bKey:'thai',
                 bItems:groups.thai,
                 bCols:thaiCols,
                 bSlots:buildingSlots.thai,
@@ -1090,8 +1158,9 @@ export class VisitHospitalMap extends HospitalMap {
                 corridorLine:'#cfa186',
                 doorColor:'#b56845',
                 singleSide:-1,
-                withExit:!hasAdmin&&!groups.rehab.length&&!groups.anniversary.length,
+                withRightDoor:groups.rehab.length>0,
             });
+            if(thaiRect)addCorridorDoorFrame(thaiRect.cx,thaiRect.maxZ,'south','#b56845');
             if(!this.exitWings.length)this.exitWings.push(northWingZ);
         }
         if(groups.rehab.length){
@@ -1099,6 +1168,7 @@ export class VisitHospitalMap extends HospitalMap {
             const rCx=thaiRect?(thaiRect.maxX+6.5+rw/2):(northStartX+rw/2);
             rehabRect=buildBlock({
                 name:'ตึกกายภาพ',
+                bKey:'rehab',
                 bItems:groups.rehab,
                 bCols:rehabCols,
                 bSlots:buildingSlots.rehab,
@@ -1109,26 +1179,13 @@ export class VisitHospitalMap extends HospitalMap {
                 corridorLine:'#d6ac86',
                 doorColor:'#c07b42',
                 singleSide:-1,
-                withExit:!hasAdmin&&!groups.anniversary.length,
+                withLeftDoor:Boolean(thaiRect),
             });
+            if(rehabRect)addCorridorDoorFrame(rehabRect.cx,rehabRect.maxZ,'south','#c07b42');
             if(!this.exitWings.length)this.exitWings.push(northWingZ);
         }
 
-        // Hospital access road & trees between north buildings (แผนไทย/กายภาพ) and central campus (ตึกอำนวยการ/ตึกผู้ป่วยใน)
-        if(hasNorth&&(adminRect||ipdRect)){
-            const roadMinX=Math.min(northStartX,thaiRect?thaiRect.minX:Infinity,rehabRect?rehabRect.minX:Infinity);
-            const roadMaxX=Math.max(adminRect?adminRect.maxX:-Infinity,ipdRect?ipdRect.maxX:-Infinity,rehabRect?rehabRect.maxX:-Infinity,thaiRect?thaiRect.maxX:-Infinity);
-            const roadZ=midMinZ-roadGapNorth/2;
-            this.boxAt(g,'#d4deda',(roadMinX+roadMaxX)/2,-.03,roadZ,roadMaxX-roadMinX,.06,5.0);
-            this.boxAt(g,'#eef3f1',(roadMinX+roadMaxX)/2,.01,roadZ,roadMaxX-roadMinX-.4,.012,.12);
-            if(thaiRect&&rehabRect){
-                this.makePlant((thaiRect.maxX+rehabRect.minX)/2,northWingZ-3,g);
-            }
-            this.makePlant(roadMinX+2.5,roadZ-3.6,g);
-            this.makePlant((roadMinX+roadMaxX)/2,roadZ-3.6,g);
-        }
-
-        // --- 4. BOTTOM ROW (SOUTH of ตึกอำนวยการ): ตึกแอมพาส 40ปี (ส่งเสริม + จิตเวช) + สระน้ำด้านล่างขวา ---
+        // --- 4. BOTTOM ROW (SOUTH of ตึกอำนวยการ): ตึกแอมพาส 40ปี (ส่งเสริม + จิตเวช) ---
         const midMaxZ=Math.max(adminRect?adminRect.maxZ:0,ipdRect?ipdRect.maxZ:0);
         const southGap=11.5;
         const southWingZ=(adminRect||ipdRect)?(midMaxZ+southGap+this.corridorHalf+1):0;
@@ -1139,6 +1196,7 @@ export class VisitHospitalMap extends HospitalMap {
             const aCx=adminRect?(adminRect.minX+aw/2):(ipdRect?ipdRect.minX+aw/2:0);
             annivRect=buildBlock({
                 name:'ตึกแอมพาส 40ปี',
+                bKey:'anniversary',
                 bItems:groups.anniversary,
                 bCols:annivCols,
                 bSlots:buildingSlots.anniversary,
@@ -1149,39 +1207,74 @@ export class VisitHospitalMap extends HospitalMap {
                 corridorLine:'#9cc49f',
                 doorColor:'#4b8f62',
                 singleSide:1,
-                withExit:!hasAdmin,
+                withLeftDoor:true,
             });
-            if(!this.exitWings.length)this.exitWings.push(southWingZ);
-            // South walkway connecting ตึกอำนวยการ -> ตึกแอมพาส 40ปี
-            if(adminRect){
-                const walkZ=(adminRect.maxZ+annivRect.minZ)/2;
-                this.boxAt(g,'#f4f8f5',aCx,.025,walkZ,4.2,.035,Math.max(2,annivRect.minZ-adminRect.maxZ));
-                this.makePlant(aCx-4.2,walkZ,g);
-                this.makePlant(aCx+4.2,walkZ,g);
+            if(annivRect){
+                const linkX=adminRect?Math.max(adminRect.minX+3,Math.min(adminRect.maxX-3,annivRect.cx)):annivRect.cx;
+                addCorridorDoorFrame(linkX,annivRect.minZ,'north','#4b8f62');
             }
-        }
-
-        // Scenic hospital pond at bottom-right (below ตึกผู้ป่วยใน, right of ตึกแอมพาส 40ปี — matches reference.png!)
-        if(ipdRect&&(adminRect||annivRect)){
-            const pondW=Math.min(26,Math.max(16,ipdRect.bw-.8));
-            const pondD=9.5;
-            const pondCx=ipdRect.cx;
-            const pondZ=annivRect?annivRect.cz:(ipdRect.maxZ+southGap+pondD/2);
-            this.boxAt(g,'#c6dec7',pondCx,-.05,pondZ,pondW+3.2,.08,pondD+3.0);
-            this.boxAt(g,'#7bb7c4',pondCx,.01,pondZ,pondW,.06,pondD);
-            this.makePlant(pondCx-pondW/2-1.0,pondZ-pondD/2+.5,g);
-            this.makePlant(pondCx+pondW/2+1.0,pondZ+pondD/2-.5,g);
-            if(annivRect)allMaxZ=Math.max(allMaxZ,pondZ+pondD/2+2);
+            if(!this.exitWings.length)this.exitWings.push(southWingZ);
         }
 
         if(!Number.isFinite(allMinZ)){allMinZ=-10;allMaxZ=10;}
         if(!Number.isFinite(worldMinX)){worldMinX=-15;worldMaxX=15;}
-        this.centerX=(worldMinX+worldMaxX)/2;
-        this.width=(worldMaxX-worldMinX)+8;
-        this.centerZ=(allMinZ+allMaxZ)/2;
-        this.depth=allMaxZ-allMinZ;
 
         this.rooms=builtRooms;
+        this.buildingRects={admin:adminRect,thai:thaiRect,rehab:rehabRect,anniversary:annivRect,ipd:ipdRect};
+
+        // --- 5. Full Maewong Hospital Campus Environment (Highway 3504, Gate, Guardhouse, Parking, Walkways, Pond, Support Buildings) ---
+        this.campusEnvGroup=new THREE.Group();
+        this.staticGroup.add(this.campusEnvGroup);
+        const env=buildCampusEnvironment({
+            group:this.campusEnvGroup,
+            boxAt:this.boxAt.bind(this),
+            mesh:this.mesh.bind(this),
+            box:this.box,
+            sphere:this.sphere,
+            capsule:this.capsule,
+            makePlant:this.makePlant.bind(this),
+            addTag:this.addTag.bind(this),
+            rects:this.buildingRects,
+            rooms:builtRooms,
+            bounds:{
+                minX:worldMinX,maxX:worldMaxX,
+                minZ:allMinZ,maxZ:allMaxZ,
+                centerX:(worldMinX+worldMaxX)/2,
+                centerZ:(allMinZ+allMaxZ)/2,
+            },
+            corridorHalf:this.corridorHalf,
+            campusPad:6,
+        });
+        this.campusEnv=env;
+        this.walkwayGraph=env.walkwayGraph;
+        this.exitX=env.walkwayGraph?.gateOut?.x!=null?env.walkwayGraph.gateOut.x-1.6:(adminRect?adminRect.maxX+5.4:20);
+        // Ensure a clickable '046' exit portal always exists even in sparse layouts
+        if(!this.exitMarkers.length){
+            const gOut=env.walkwayGraph?.gateOut||{x:this.exitX,z:0};
+            const exitSign=this.marker('046','← ทางออก','ประตูทางออกหลัก (ถนน 3504) · กลับบ้าน',new THREE.Vector3(gOut.x,1.9,gOut.z),'#b06b2e','above',0,'exit');
+            exitSign.isExit=true;exitSign.isGateTag=true;
+            exitSign.element.className='mf-room-marker mf-gate-tag is-exit mf-exit-marker';
+            this.exitMarkers.push(exitSign);
+        }
+
+        // Tight shadow frustum around fenced campus + front road
+        this.updateShadowBounds?.({
+            minX:env.fenceMinX-12,
+            maxX:env.fenceMaxX+8,
+            minZ:env.fenceMinZ-8,
+            maxZ:env.fenceMaxZ+8,
+        });
+
+        // Frame overview around the 5 clinical buildings + left gate glimpse so buildings stay large & readable
+        const pondMaxZ=env.walkwayGraph?.pondBounds?.maxZ??env.campusMaxZ;
+        const frameMinX=Math.min(env.campusMinX-14,env.fenceMinX-2);
+        const frameMaxX=env.campusMaxX+6;
+        const frameMinZ=Math.min(allMinZ,env.campusMinZ)-2;
+        const frameMaxZ=Math.max(allMaxZ,env.campusMaxZ,pondMaxZ+3)+2;
+        this.centerX=(frameMinX+frameMaxX)/2;
+        this.width=(frameMaxX-frameMinX)+4;
+        this.centerZ=(frameMinZ+frameMaxZ)/2;
+        this.depth=frameMaxZ-frameMinZ;
 
         this.roomLookup.clear();this.zoneLookup.clear();
         for(const room of this.rooms){
@@ -1221,6 +1314,7 @@ export class VisitHospitalMap extends HospitalMap {
             room.bed_inventory=next.bed_inventory;
             if(room.floorMesh)room.floorMesh.material=this.material(room.floor);
             if(room.accentMesh)room.accentMesh.material=this.material(room.accent);
+            if(room.lintelMesh)room.lintelMesh.material=this.material(room.accent);
             const markerSign=this.roomMarkers.get(room.code);
             if(markerSign)this.applyRoomMarkerContent(markerSign,room);
         }
@@ -1257,8 +1351,19 @@ export class VisitHospitalMap extends HospitalMap {
         return new THREE.Vector3(room.x+5.25+col*.64,.1,room.wingZ+room.side*(this.corridorHalf+1.2+row*.78));
     }
 
+    buildingKeyAt(point) {
+        const room=(this.rooms||[]).find(r=>Math.abs(point.x-r.x)<7.1&&(point.z-r.wingZ)*r.side>(r.kind==='ward'?1:this.corridorHalf)&&(point.z-r.wingZ)*r.side<this.corridorHalf+r.depth);
+        if(room)return room.buildingKey||buildingOf(room);
+        const rects=this.buildingRects||{};
+        for(const key of ['admin','ipd','thai','rehab','anniversary']){
+            const rc=rects[key];
+            if(rc&&point.x>=rc.minX-1.5&&point.x<=rc.maxX+1.5&&point.z>=rc.minZ-1.5&&point.z<=rc.maxZ+1.5)return key;
+        }
+        return null;
+    }
+
     toCorridor(start, laneOffset=0) {
-        const points=[start];
+        const points=[start.clone()];
         const room=(this.rooms||[]).find(r=>Math.abs(start.x-r.x)<7.1&&(start.z-r.wingZ)*r.side>(r.kind==='ward'?1:this.corridorHalf)&&(start.z-r.wingZ)*r.side<this.corridorHalf+r.depth);
         if(room){
             if(Math.abs(start.x-room.x)>.8){
@@ -1268,26 +1373,119 @@ export class VisitHospitalMap extends HospitalMap {
             }
             points.push(new THREE.Vector3(room.x,.1,room.wingZ+laneOffset));
         } else {
-            const wing=(this.exitWings||[0]).reduce((best,z)=>Math.abs(z-start.z)<Math.abs(best-start.z)?z:best,(this.exitWings||[0])[0]||0);
-            if(Math.abs(start.x-this.spineX)<1.1)points.push(new THREE.Vector3(this.spineX,.1,wing+laneOffset));
-            else points.push(new THREE.Vector3(start.x,.1,wing+laneOffset));
+            const bKey=this.buildingKeyAt(start);
+            const rc=bKey?this.buildingRects?.[bKey]:null;
+            if(rc){
+                points.push(new THREE.Vector3(start.x,.1,rc.wingZ+laneOffset));
+            } else {
+                const wing=(this.exitWings||[0]).reduce((best,z)=>Math.abs(z-start.z)<Math.abs(best-start.z)?z:best,(this.exitWings||[0])[0]||0);
+                points.push(new THREE.Vector3(start.x,.1,wing+laneOffset));
+            }
         }
         return points;
     }
 
-    routeToSlot(start,room,target) {
-        const points=this.toCorridor(start),corridor=points[points.length-1];
-        if(Math.abs(corridor.z-room.wingZ)>.8)points.push(new THREE.Vector3(this.spineX,.1,corridor.z),new THREE.Vector3(this.spineX,.1,room.wingZ));
+    routeBetweenBuildings(fromKey, toKey, laneOffset=0) {
+        const clamped=THREE.MathUtils.clamp(laneOffset,-.65,.65);
+        const r=this.buildingRects||{};
+        const wg=this.walkwayGraph;
+        if(!fromKey||!toKey||fromKey===toKey||!wg)return [];
+        const frontX=(wg.frontLaneX??(r.admin?r.admin.minX-8.2:0))+clamped*.6;
+        const northZ=(wg.northRoadZ??-22)+clamped*.6;
+        const eastX=(wg.eastLaneX??(r.ipd?r.ipd.maxX+5.2:60))+clamped*.6;
+        const pt=(x,z)=>new THREE.Vector3(x,.1,z);
+        const pts=[];
+        const viaFrontToNorth=(src)=>{
+            if(src==='admin'&&r.admin){pts.push(pt(r.admin.minX,r.admin.wingZ+clamped),pt(frontX,r.admin.wingZ+clamped),pt(frontX,northZ));}
+            else if(src==='ipd'&&r.ipd&&r.admin){pts.push(pt(r.ipd.minX,r.ipd.wingZ+clamped),pt(r.admin.minX,r.admin.wingZ+clamped),pt(frontX,r.admin.wingZ+clamped),pt(frontX,northZ));}
+            else if(src==='ipd'&&r.ipd){pts.push(pt(r.ipd.maxX,r.ipd.wingZ+clamped),pt(eastX,r.ipd.wingZ+clamped),pt(eastX,northZ));}
+            else if(src==='thai'&&r.thai){pts.push(pt(r.thai.cx+clamped*.5,r.thai.wingZ+clamped),pt(r.thai.cx+clamped*.5,northZ));}
+            else if(src==='rehab'&&r.rehab){pts.push(pt(r.rehab.cx+clamped*.5,r.rehab.wingZ+clamped),pt(r.rehab.cx+clamped*.5,northZ));}
+            else if(src==='anniversary'&&r.anniversary){pts.push(pt(r.anniversary.minX,r.anniversary.wingZ+clamped),pt(frontX,r.anniversary.wingZ+clamped),pt(frontX,northZ));}
+        };
+        const northToDest=(dst)=>{
+            if(dst==='thai'&&r.thai){pts.push(pt(r.thai.cx+clamped*.5,northZ),pt(r.thai.cx+clamped*.5,r.thai.wingZ+clamped));}
+            else if(dst==='rehab'&&r.rehab){pts.push(pt(r.rehab.cx+clamped*.5,northZ),pt(r.rehab.cx+clamped*.5,r.rehab.wingZ+clamped));}
+            else if(dst==='admin'&&r.admin){pts.push(pt(frontX,northZ),pt(frontX,r.admin.wingZ+clamped),pt(r.admin.minX,r.admin.wingZ+clamped));}
+            else if(dst==='ipd'&&r.ipd){pts.push(pt(eastX,northZ),pt(eastX,r.ipd.wingZ+clamped),pt(r.ipd.maxX,r.ipd.wingZ+clamped));}
+            else if(dst==='anniversary'&&r.anniversary){pts.push(pt(frontX,northZ),pt(frontX,r.anniversary.wingZ+clamped),pt(r.anniversary.minX,r.anniversary.wingZ+clamped));}
+        };
+        // Fast direct covered bridges for adjacent building pairs
+        if((fromKey==='admin'&&toKey==='ipd')||(fromKey==='ipd'&&toKey==='admin')){
+            if(r.admin&&r.ipd)pts.push(pt(fromKey==='admin'?r.admin.maxX:r.ipd.minX,r.admin.wingZ+clamped),pt(toKey==='ipd'?r.ipd.minX:r.admin.maxX,r.ipd.wingZ+clamped));
+            return pts;
+        }
+        if((fromKey==='thai'&&toKey==='rehab')||(fromKey==='rehab'&&toKey==='thai')){
+            if(r.thai&&r.rehab)pts.push(pt(fromKey==='thai'?r.thai.maxX:r.rehab.minX,r.thai.wingZ+clamped),pt(toKey==='rehab'?r.rehab.minX:r.thai.maxX,r.rehab.wingZ+clamped));
+            return pts;
+        }
+        if((fromKey==='admin'&&toKey==='anniversary')||(fromKey==='anniversary'&&toKey==='admin')){
+            if(r.admin&&r.anniversary){
+                const a=fromKey==='admin'?r.admin:r.anniversary;
+                const b=toKey==='anniversary'?r.anniversary:r.admin;
+                pts.push(pt(a.minX,a.wingZ+clamped),pt(frontX,a.wingZ+clamped),pt(frontX,b.wingZ+clamped),pt(b.minX,b.wingZ+clamped));
+                return pts;
+            }
+        }
+        if((fromKey==='ipd'&&toKey==='anniversary')||(fromKey==='anniversary'&&toKey==='ipd')){
+            if(r.ipd&&r.admin&&r.anniversary){
+                if(fromKey==='ipd')pts.push(pt(r.ipd.minX,r.ipd.wingZ+clamped),pt(r.admin.minX,r.admin.wingZ+clamped),pt(frontX,r.admin.wingZ+clamped),pt(frontX,r.anniversary.wingZ+clamped),pt(r.anniversary.minX,r.anniversary.wingZ+clamped));
+                else pts.push(pt(r.anniversary.minX,r.anniversary.wingZ+clamped),pt(frontX,r.anniversary.wingZ+clamped),pt(frontX,r.admin.wingZ+clamped),pt(r.admin.minX,r.admin.wingZ+clamped),pt(r.ipd.minX,r.ipd.wingZ+clamped));
+                return pts;
+            }
+        }
+        // General route via north internal road & crosswalks (zero diagonal cuts across walls/pond!)
+        viaFrontToNorth(fromKey);
+        northToDest(toKey);
+        return pts;
+    }
+
+    routeToSlot(start,room,target,laneOffset=0) {
+        const clamped=THREE.MathUtils.clamp(laneOffset,-.65,.65);
+        const startKey=this.buildingKeyAt(start);
+        const targetKey=room.buildingKey||buildingOf(room);
+        const points=this.toCorridor(start,clamped);
+        if(startKey&&targetKey&&startKey!==targetKey){
+            points.push(...this.routeBetweenBuildings(startKey,targetKey,clamped));
+        } else if(Math.abs(points[points.length-1].z-room.wingZ)>.8){
+            const frontX=(this.walkwayGraph?.frontLaneX??this.spineX)+clamped*.6;
+            points.push(new THREE.Vector3(frontX,.1,points[points.length-1].z),new THREE.Vector3(frontX,.1,room.wingZ+clamped));
+        }
         const nearDesk=!room.isAdmit&&Math.abs(target.z-room.wingZ)>this.corridorHalf+room.depth-3.5;
         const approachZ=target.z+room.side*(room.isAdmit?-1.45:nearDesk?-.55:.65);
-        points.push(new THREE.Vector3(room.x,.1,room.wingZ),new THREE.Vector3(room.x,.1,approachZ),new THREE.Vector3(target.x,.1,approachZ),target.clone());
+        points.push(new THREE.Vector3(room.x,.1,room.wingZ+clamped),new THREE.Vector3(room.x,.1,approachZ),new THREE.Vector3(target.x,.1,approachZ),target.clone());
         return points.filter((p,i)=>i===0||p.distanceTo(points[i-1])>.01);
     }
 
     routeOutside(start, laneOffset=0) {
         const clampedLane=THREE.MathUtils.clamp(laneOffset,-.6,.6);
-        const points=this.toCorridor(start,clampedLane),wingZ=points[points.length-1].z;
-        points.push(new THREE.Vector3(this.buildingWidth/2,.1,wingZ),new THREE.Vector3(this.exitX,.1,wingZ));
+        const bKey=this.buildingKeyAt(start);
+        const r=this.buildingRects||{};
+        const wg=this.walkwayGraph;
+        const points=this.toCorridor(start,clampedLane);
+        if(wg?.gateOut){
+            const frontX=(wg.frontLaneX??(r.admin?r.admin.minX-8.2:start.x))+clampedLane*.45;
+            const northZ=(wg.northRoadZ??wg.gateOut.z+1.8)+clampedLane*.35;
+            const outZ=wg.gateOut.z+clampedLane*.32;
+            const outX=wg.gateOut.x-1.6;
+            if(bKey==='ipd'&&r.ipd&&r.admin){
+                points.push(new THREE.Vector3(r.ipd.minX,.1,r.ipd.wingZ+clampedLane),new THREE.Vector3(r.admin.minX,.1,r.admin.wingZ+clampedLane),new THREE.Vector3(frontX,.1,r.admin.wingZ+clampedLane),new THREE.Vector3(frontX,.1,northZ));
+            } else if(bKey==='admin'&&r.admin){
+                points.push(new THREE.Vector3(r.admin.minX,.1,r.admin.wingZ+clampedLane),new THREE.Vector3(frontX,.1,r.admin.wingZ+clampedLane),new THREE.Vector3(frontX,.1,northZ));
+            } else if(bKey==='thai'&&r.thai){
+                points.push(new THREE.Vector3(r.thai.cx+clampedLane*.4,.1,r.thai.wingZ+clampedLane),new THREE.Vector3(r.thai.cx+clampedLane*.4,.1,northZ));
+            } else if(bKey==='rehab'&&r.rehab){
+                points.push(new THREE.Vector3(r.rehab.cx+clampedLane*.4,.1,r.rehab.wingZ+clampedLane),new THREE.Vector3(r.rehab.cx+clampedLane*.4,.1,northZ));
+            } else if(bKey==='anniversary'&&r.anniversary){
+                points.push(new THREE.Vector3(r.anniversary.minX,.1,r.anniversary.wingZ+clampedLane),new THREE.Vector3(frontX,.1,r.anniversary.wingZ+clampedLane),new THREE.Vector3(frontX,.1,northZ));
+            } else {
+                points.push(new THREE.Vector3(frontX,.1,points[points.length-1].z),new THREE.Vector3(frontX,.1,northZ));
+            }
+            points.push(new THREE.Vector3(frontX,.1,northZ),new THREE.Vector3(frontX,.1,outZ),new THREE.Vector3(outX,.1,outZ));
+        } else {
+            const wingZ=points[points.length-1].z;
+            points.push(new THREE.Vector3(this.buildingWidth/2,.1,wingZ),new THREE.Vector3(this.exitX,.1,wingZ));
+        }
         return points.filter((p,i)=>i===0||p.distanceTo(points[i-1])>.01);
     }
 
@@ -1364,7 +1562,8 @@ export class VisitHospitalMap extends HospitalMap {
         this.followSelected=false;
         if(isExitCode(codeOrZone)){
             this.viewMode='room';this.focusCode='046';
-            this.target.set(this.buildingWidth/2,.5,(this.exitWings||[0])[0]||0);
+            const gOut=this.walkwayGraph?.gateOut;
+            this.target.set(gOut?gOut.x+2.0:this.buildingWidth/2,.5,gOut?gOut.z:(this.exitWings||[0])[0]||0);
             this.resize();this.options.onFocus?.('046');return;
         }
         const room=this.findRoom(codeOrZone);if(!room)return;
@@ -1409,10 +1608,12 @@ export class VisitHospitalMap extends HospitalMap {
         if(!this.overlay)return;
         const w=this.host.clientWidth,h=this.host.clientHeight;
         const occupied=[];
-        // Prioritize room markers (1) over IPD bed markers (2) over exit portal marker (3)
-        const orderedSigns=(this.htmlSigns||[]).slice().sort((a,b)=>(a.priority||1)-(b.priority||1));
+        const mh=this.campusMarkerHelper;
+        const zoom=this.camera.zoom||1;
+        // Priority: exit (0) -> clinical rooms (1) -> beds (2) -> building tags (3) -> gate tags (4) -> landmarks (5)
+        const orderedSigns=(this.htmlSigns||[]).slice().sort((a,b)=>(mh?mh.classify(a).priority:(a.priority||1))-(mh?mh.classify(b).priority:(b.priority||1)));
         for(const sign of orderedSigns){
-            if(sign.bed&&this.camera.zoom<BED_ZOOM_THRESHOLD){sign.element.hidden=true;continue;}
+            if(mh?!mh.shouldShow(sign,zoom):(sign.bed&&zoom<BED_ZOOM_THRESHOLD)){sign.element.hidden=true;continue;}
             const p=sign.position.clone().project(this.camera),x=(p.x+1)*w/2,y=(1-p.y)*h/2;
             const offScreen=p.z<-1||p.z>1||x<-40||x>w+40||y<-30||y>h+30;
             if(offScreen){sign.element.hidden=true;continue;}
@@ -1423,8 +1624,9 @@ export class VisitHospitalMap extends HospitalMap {
             const clampedX=Math.max(elW/2+4,Math.min(w-elW/2-4,x));
             const clampedTop=Math.max(4,Math.min(h-elH-4,top));
             const rect={left:clampedX-elW/2-2,right:clampedX+elW/2+2,top:clampedTop-1,bottom:clampedTop+elH+1};
-            // NEVER hide primary room labels or the exit portal; only suppress overlapping bed numbers
-            if(sign.bed&&occupied.some(r=>rect.left<r.right&&rect.right>r.left&&rect.top<r.bottom&&rect.bottom>r.top)){
+            // NEVER hide primary clinical room markers, exit portal, building tags, or gate tags; suppress colliding beds/landmarks
+            const canHide=mh?mh.canHideOnCollision(sign):Boolean(sign.bed||sign.isLandmarkTag);
+            if(canHide&&occupied.some(r=>rect.left<r.right&&rect.right>r.left&&rect.top<r.bottom&&rect.bottom>r.top)){
                 sign.element.hidden=true;
                 continue;
             }
@@ -1434,6 +1636,7 @@ export class VisitHospitalMap extends HospitalMap {
         if(this.lastSelection!==this.focusCode){
             this.lastSelection=this.focusCode;
             [...this.overlay.children].forEach(el=>{
+                if(el.tagName!=='BUTTON')return;
                 const isSel=el.dataset.code===this.focusCode;
                 el.classList.toggle('is-selected',isSel);
                 el.setAttribute('aria-pressed',String(isSel));
@@ -1491,6 +1694,11 @@ export class VisitHospitalMap extends HospitalMap {
     }
 
     destroy() {
+        this.campusEnv?.dispose();
+        this.campusEnv=null;
+        this.campusEnvGroup=null;
+        this.walkwayGraph=null;
+        this.buildingRects={};
         this.selectionLabel?.remove();
         this.selectionRingGeometry?.dispose();
         this.selectionPinGeometry?.dispose();

@@ -43,6 +43,7 @@
  let paused = false;
  let activeOnly = true;
  let lastAt = null;
+ let lastLoadedAtMs = 0;
  let isInitialRender = true;
  let clinicalRequest = null;
  let clinicalId = null;
@@ -194,10 +195,35 @@
    if (!payload.config.zones) payload.config.zones = zonesObj;
 
    const newDay = data && data.date !== payload.date;
+   const staleLive =
+    mode === 'live' &&
+    data &&
+    !newDay &&
+    Number.isFinite(payload.snapshot_at) &&
+    Number.isFinite(data.snapshot_at) &&
+    payload.snapshot_at < data.snapshot_at;
+   if (staleLive) {
+    lastLoadedAtMs = Date.now();
+    $('hfStatus').parentElement.classList.remove('is-error');
+    const refreshSec = Math.round(refreshIntervalMs() / 1000);
+    set(
+     'hfStatus',
+     'ข้อมูล ณ ' +
+      time(data.snapshot_at) +
+      ' · อัปเดตทุก ' +
+      refreshSec +
+      ' วินาที' +
+      (data.warnings?.length ? ' · ' + data.warnings.join(' · ') : '') +
+      (data.invalid_visit_count ? ' · ไม่มีเวลาเปิด Visit ' + data.invalid_visit_count + ' ราย' : '')
+    );
+    return;
+   }
    data = payload;
+   lastLoadedAtMs = Date.now();
    if (newDay) {
     selected = null;
     selectedZone = null;
+    lastAt = null;
     clearMapActors();
    }
    options();
@@ -471,6 +497,13 @@
 
  function render(at) {
   if (!data) return;
+  // Only clear actors on backward scrub in Replay (never on live poll clock/cache skew),
+  // and do it BEFORE building `visits` so rebuilt actors receive `isInitial: true`.
+  if (mode === 'replay' && lastAt !== null && at < lastAt) {
+   clearMapActors();
+  }
+  lastAt = mode === 'live' && lastAt !== null ? Math.max(lastAt, at) : at;
+
   current = core.snapshot(data, at, filters(), mode === 'replay');
 
   set('hfActive', number(current.active));
@@ -675,11 +708,8 @@
    );
   }
 
-  // NEVER destroy WebGL context on backward scrub — use clearActors()!
-  if (lastAt !== null && at < lastAt) {
-   clearMapActors();
-  }
-  lastAt = at;
+  // Deterministic order avoids slot/phase churn from unordered PostgreSQL rows
+  visits.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   // Filter 3D rooms to ONLY active/occupied points when activeOnly is ON
   let mapItems = items;
@@ -1144,6 +1174,7 @@
   closeZoneDetail();
   clearMapActors();
   lastAt = null;
+  lastLoadedAtMs = 0;
   data = null;
   current = null;
   for (const id of ['hfActive', 'hfWait', 'hfDensity', 'hfReturned', 'hfPCU', 'hfSatellite', 'hfInpatients', 'hfHomeWard']) {
@@ -1253,7 +1284,15 @@
    stopPoll();
    stopPlay();
   } else if (mode === 'live') {
-   load();
+   if (request) return;
+   const elapsed = lastLoadedAtMs ? Date.now() - lastLoadedAtMs : Infinity;
+   const interval = refreshIntervalMs();
+   if (elapsed >= interval) {
+    load();
+   } else {
+    stopPoll();
+    poll = setTimeout(load, Math.max(1000, interval - elapsed));
+   }
   }
  });
  window.addEventListener('pagehide', () => {

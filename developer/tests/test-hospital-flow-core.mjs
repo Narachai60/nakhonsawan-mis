@@ -608,4 +608,23 @@ test('Live mode matches ovst.ovstost + ovst.cur_dep 1-to-1 (only ovstost=00 stay
   assert.equal(docState.wait, 20, 'Wait time in cur_dep = 18:24 - 18:04 = 20 min');
 });
 
+// 14. Repeated 30s live polls keep zone/status stable (no flicker -> no unnecessary avatar re-walk)
+test('Repeated 30s live polls with identical ovstost + cur_dep produce zero zone/status flicker', () => {
+  const baseVisits = [
+    makeVisit({ id: 'poll-er', opened: ts('14:00:00'), main_dep: '030', cur_dep: '030', cur_time: ts('14:05:00'), ovstost: '00', er: true }),
+    makeVisit({ id: 'poll-doc', opened: ts('17:40:00'), main_dep: '031', cur_dep: '009', cur_time: ts('18:04:00'), ovstost: '00' }),
+    makeVisit({ id: 'poll-rx', opened: ts('17:10:00'), main_dep: '031', cur_dep: '010', cur_time: ts('18:10:00'), ovstost: '00', has_rx: true }),
+    makeVisit({ id: 'poll-done', opened: ts('16:00:00'), main_dep: '031', cur_dep: '046', cur_time: ts('16:40:00'), ovstost: '99' }),
+  ];
+  const snap1 = core.snapshot({ config, snapshot_at: ts('18:24:00'), visits: baseVisits, pcu: [], satellite: [] }, ts('18:24:00'), {}, false);
+  const snap2 = core.snapshot({ config, snapshot_at: ts('18:24:30'), visits: baseVisits.slice().reverse(), pcu: [], satellite: [] }, ts('18:24:30'), {}, false);
+  const mapOf = (s) => new Map(s.states.map((st) => [st.id, `${st.zone}:${st.status}:${st.exit?.kind ?? ''}`]));
+  const m1 = mapOf(snap1);
+  const m2 = mapOf(snap2);
+  assert.equal(m1.size, m2.size);
+  for (const [id, key] of m1) {
+    assert.equal(m2.get(id), key, `Visit ${id} flickered across 30s poll: ${key} -> ${m2.get(id)}`);
+  }
+});
+
 console.log(`PASS: All ${passed} HospitalFlowCore regression test suites passed.`);

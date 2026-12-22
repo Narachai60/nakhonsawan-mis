@@ -22,23 +22,27 @@ export class HospitalMap {
         this.sphere=new THREE.SphereGeometry(1,12,10);
         this.capsule=new THREE.CapsuleGeometry(1,1,4,8);
         this.plane=new THREE.PlaneGeometry(1,1);
-        this.scene=new THREE.Scene(); this.scene.background=new THREE.Color('#edf4f6');
+        this.scene=new THREE.Scene(); this.scene.background=new THREE.Color('#e4edf0');
         this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));
         this.renderer.shadowMap.enabled=true; this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
         this.renderer.outputColorSpace=THREE.SRGBColorSpace;
         this.renderer.domElement.setAttribute('aria-label','ผังห้องบริการสามมิติ คลิกห้องหรือผู้รับบริการ ลากเพื่อเลื่อน เลื่อนลูกกลิ้งเพื่อซูม');
         this.renderer.domElement.setAttribute('role','img');
         host.appendChild(this.renderer.domElement);
-        this.camera=new THREE.OrthographicCamera(-20,20,12,-12,.1,200);
-        this.target=new THREE.Vector3(); this.offset=new THREE.Vector3(0,26,25);
-        this.scene.add(new THREE.HemisphereLight('#ffffff','#a6bbc2',1.8));
-        this.sun=new THREE.DirectionalLight('#fff5e5',1.65);
-        this.sun.position.set(-15,30,15); this.sun.castShadow=true;
-        this.sun.shadow.mapSize.set(1024,1024); this.sun.shadow.bias=-.0005;
-        this.sun.shadow.camera.left=-135; this.sun.shadow.camera.right=135;
-        this.sun.shadow.camera.top=95; this.sun.shadow.camera.bottom=-95;
-        this.sun.shadow.camera.far=230;
+        this.camera=new THREE.OrthographicCamera(-20,20,12,-12,1,480);
+        this.target=new THREE.Vector3(); this.offset=new THREE.Vector3(0,104,100);
+        this.hemiLight=new THREE.HemisphereLight('#f5fafc','#b5c6bc',1.48);
+        this.scene.add(this.hemiLight);
+        this.sun=new THREE.DirectionalLight('#fff4e0',1.55);
+        this.sun.position.set(-40,76,42); this.sun.castShadow=true;
+        this.sun.shadow.mapSize.set(2048,2048); this.sun.shadow.bias=-.0003; this.sun.shadow.normalBias=.04;
+        this.sun.shadow.camera.left=-145; this.sun.shadow.camera.right=145;
+        this.sun.shadow.camera.top=105; this.sun.shadow.camera.bottom=-105;
+        this.sun.shadow.camera.near=5; this.sun.shadow.camera.far=320;
         this.scene.add(this.sun); this.scene.add(this.sun.target);
+        this.fillLight=new THREE.DirectionalLight('#dcecf4',.42);
+        this.fillLight.position.set(55,32,-45); this.fillLight.castShadow=false;
+        this.scene.add(this.fillLight);
         this.world=new THREE.Group(); this.scene.add(this.world);
         this.onContextLost=e=>{e.preventDefault(); this.stop(); options.onError?.();};
         this.renderer.domElement.addEventListener('webglcontextlost',this.onContextLost);
@@ -56,6 +60,26 @@ export class HospitalMap {
         this.onMotionChange=e=>this.setPaused(e.matches);
         this.motionMedia?.addEventListener?.('change',this.onMotionChange);
         this.resize();
+    }
+    updateShadowBounds(bounds) {
+        if(!bounds||!this.sun)return;
+        const minX=Number.isFinite(bounds.minX)?bounds.minX:-120;
+        const maxX=Number.isFinite(bounds.maxX)?bounds.maxX:120;
+        const minZ=Number.isFinite(bounds.minZ)?bounds.minZ:-85;
+        const maxZ=Number.isFinite(bounds.maxZ)?bounds.maxZ:85;
+        const cx=(minX+maxX)/2, cz=(minZ+maxZ)/2;
+        const halfW=Math.max(55,(maxX-minX)*.62+18);
+        const halfD=Math.max(45,(maxZ-minZ)*.68+18);
+        this.sun.target.position.set(cx,0,cz);
+        this.sun.target.updateMatrixWorld();
+        this.sun.position.set(cx-45,Math.max(72,Math.max(halfW,halfD)*.72),cz+48);
+        this.sun.shadow.camera.left=-halfW;
+        this.sun.shadow.camera.right=halfW;
+        this.sun.shadow.camera.top=halfD;
+        this.sun.shadow.camera.bottom=-halfD;
+        this.sun.shadow.camera.near=5;
+        this.sun.shadow.camera.far=Math.max(260,Math.hypot(halfW,halfD)*3.2+120);
+        this.sun.shadow.camera.updateProjectionMatrix();
     }
     material(color) {
         if(!this.materials.has(color)) this.materials.set(color,new THREE.MeshLambertMaterial({color}));
@@ -230,8 +254,10 @@ export class HospitalMap {
         const right=new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld,0);
         const up=new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld,1);up.y=0;up.normalize();
         this.target.addScaledVector(right,-dx*unit).addScaledVector(up,dy*unit);
-        this.target.x=THREE.MathUtils.clamp(this.target.x,-(this.width||60),(this.width||60));
-        this.target.z=THREE.MathUtils.clamp(this.target.z,-(this.depth||40),(this.depth||40));this.focusCode=null;this.draw();
+        const cx=this.centerX||0, cz=this.centerZ||0;
+        const rx=Math.max(60,this.width||60), rz=Math.max(40,this.depth||40);
+        this.target.x=THREE.MathUtils.clamp(this.target.x,cx-rx,cx+rx);
+        this.target.z=THREE.MathUtils.clamp(this.target.z,cz-rz,cz+rz);this.focusCode=null;this.draw();
     }
     setupInput() {
         const canvas=this.renderer.domElement, pointers=new Map();
@@ -292,7 +318,10 @@ export class HospitalMap {
             if(this.onWheel)this.renderer.domElement.removeEventListener('wheel',this.onWheel);
         }
         this.textures.forEach(t=>t.dispose());this.signMaterials.forEach(m=>m.dispose());this.materials.forEach(m=>m.dispose());
+        this.materials.clear();this.textures=[];this.signMaterials=[];this.labels=[];
+        this.sun?.shadow?.map?.dispose?.();
         [this.box,this.sphere,this.capsule,this.plane].forEach(g=>g?.dispose());
+        this.world?.clear();this.scene?.clear();
         if(this.renderer){
             try{this.renderer.forceContextLoss?.();}catch(_){}
             this.renderer.dispose();this.renderer.domElement?.remove();this.renderer=null;
