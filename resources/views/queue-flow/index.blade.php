@@ -13,9 +13,13 @@
     $qfCssVer = file_exists(public_path('css/queue-flow.css')) ? filemtime(public_path('css/queue-flow.css')) : time();
     $qfMmVer = file_exists(public_path('js/queue-flow-mindmap.js')) ? filemtime(public_path('js/queue-flow-mindmap.js')) : time();
     $qfJsVer = file_exists(public_path('js/queue-flow-dashboard.js')) ? filemtime(public_path('js/queue-flow-dashboard.js')) : time();
+    $qfeCssVer = file_exists(public_path('css/queue-flow-er.css')) ? filemtime(public_path('css/queue-flow-er.css')) : time();
+    $qfeJsVer = file_exists(public_path('js/queue-flow-er.js')) ? filemtime(public_path('js/queue-flow-er.js')) : time();
+    $qfeActiveTab = request()->query('tab') === 'er' ? 'er' : 'opd';
 @endphp
 
 <link rel="stylesheet" href="{{ asset('css/queue-flow.css') }}?v={{ $qfCssVer }}">
+<link rel="stylesheet" href="{{ asset('css/queue-flow-er.css') }}?v={{ $qfeCssVer }}">
 
 <div class="qf-page" id="qfPageRoot">
     {{-- ===== Header ===== --}}
@@ -41,6 +45,33 @@
         </div>
     </div>
 
+    {{-- ===== Top Tab Switcher (OPD vs ER) ===== --}}
+    <div class="qfe-tabbar" role="tablist" aria-label="เลือกมุมมองวิเคราะห์ระยะเวลารอคอย">
+        <button type="button"
+                role="tab"
+                class="qfe-tab-btn{{ $qfeActiveTab === 'opd' ? ' is-active' : '' }}"
+                data-qf-tab="opd"
+                aria-selected="{{ $qfeActiveTab === 'opd' ? 'true' : 'false' }}"
+                aria-controls="qfOpdPane">
+            <i class="fas fa-user-injured"></i>
+            <span>ผู้ป่วยนอก (OPD ≤ 2 ชม.)</span>
+        </button>
+        <button type="button"
+                role="tab"
+                class="qfe-tab-btn{{ $qfeActiveTab === 'er' ? ' is-active' : '' }}"
+                data-qf-tab="er"
+                aria-selected="{{ $qfeActiveTab === 'er' ? 'true' : 'false' }}"
+                aria-controls="qfErPane">
+            <span class="qfe-tab-dot" aria-hidden="true"></span>
+            <i class="fas fa-ambulance"></i>
+            <span>ห้องฉุกเฉิน (ER อุ่นใจ ≤ 2 ชม.)</span>
+            <span class="qfe-tab-badge">20-70-30</span>
+        </button>
+        <span class="qfe-tab-spacer"></span>
+        <span class="qfe-tab-note"><i class="fas fa-bolt"></i> โหลดข้อมูล ER เฉพาะเมื่อสลับแท็บ (Lazy-load)</span>
+    </div>
+
+    <div id="qfOpdPane" class="qfe-pane" role="tabpanel"{{ $qfeActiveTab === 'er' ? ' hidden' : '' }}>
     {{-- ===== Loading & Banners ===== --}}
     <div class="qf-loading-bar" id="qfLoadingBar" aria-hidden="true"></div>
 
@@ -794,6 +825,11 @@
             <div class="qf-modal-body" id="qfModalBody"></div>
         </div>
     </div>
+    </div>
+
+    <div id="qfErPane" class="qfe-pane" role="tabpanel"{{ $qfeActiveTab === 'er' ? '' : ' hidden' }}>
+        @include('queue-flow.partials.er-panel', ['startDate' => $qfDefaultStart, 'endDate' => $qfDefaultEnd])
+    </div>
 </div>
 
 @php
@@ -805,6 +841,13 @@
         'startDate' => $qfDefaultStart,
         'endDate' => $qfDefaultEnd,
         'sla' => $qfSla,
+        'activeTab' => $qfeActiveTab,
+        'er' => [
+            'dataUrl' => route('queue-flow.er.data'),
+            'visitsUrl' => route('queue-flow.er.visits'),
+            'visitDetailBaseUrl' => url('/queue-flow/er/visits'),
+            'exportUrl' => route('queue-flow.er.export'),
+        ],
     ];
 @endphp
 <script>
@@ -813,4 +856,5 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="{{ asset('js/queue-flow-mindmap.js') }}?v={{ $qfMmVer }}"></script>
 <script src="{{ asset('js/queue-flow-dashboard.js') }}?v={{ $qfJsVer }}"></script>
+<script src="{{ asset('js/queue-flow-er.js') }}?v={{ $qfeJsVer }}"></script>
 @endsection
