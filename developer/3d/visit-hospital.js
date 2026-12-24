@@ -423,18 +423,31 @@ export class VisitHospitalMap extends HospitalMap {
                 room.serviceSlots.push({x:x+dx,z:sz,face:faceDesk});
             }
         }
-        // Waiting chairs closer to the corridor side
+        // Waiting chairs closer to the corridor side (ER uses 5 MOPH/ESI Triage colors)
+        const isErRoom=room.zone==='er'||room.code==='030';
+        const TRIAGE_COLORS=[
+            {seat:'#ef4444',back:'#b91c1c'}, // ESI 1 Red (วิกฤต)
+            {seat:'#f472b6',back:'#be185d'}, // ESI 2 Pink (ฉุกเฉินเร่งด่วน)
+            {seat:'#facc15',back:'#a16207'}, // ESI 3 Yellow (เร่งด่วน)
+            {seat:'#22c55e',back:'#15803d'}, // ESI 4 Green (ไม่รุนแรง)
+            {seat:'#f8fafc',back:'#cbd5e1'}, // ESI 5 White (ไม่ฉุกเฉิน)
+        ];
         const maxSeats=this.options.zoneMode!==false?Math.min(50,room.capacity):50;
+        let seatIdx=0;
         for(let row=0;row<5;row++)for(let col=0;col<10;col++) {
             if(row*10+col>=maxSeats)continue;
             const sx=x+(col<5?-4.6+col*.78:1.48+(col-5)*.78);
             const sz=room.wingZ+side*(this.corridorHalf+1.25+row*1.25);
-            room.seats.push({x:sx,z:sz,face:faceDesk});
+            const triagePalette=isErRoom?TRIAGE_COLORS[Math.min(4,Math.floor((seatIdx*5)/Math.max(1,maxSeats)))]:null;
+            const seatColor=triagePalette?triagePalette.seat:'#6c9daf';
+            const backColor=triagePalette?triagePalette.back:'#387f9b';
+            room.seats.push({x:sx,z:sz,face:faceDesk,triage:isErRoom?Math.min(5,Math.floor((seatIdx*5)/Math.max(1,maxSeats))+1):null});
             const chair=new THREE.Group();chair.position.set(sx,0,sz);chair.rotation.y=faceDesk;this.chairs.add(chair);
-            this.boxAt(chair,'#6c9daf',0,.51,0,.6,.12,.57);
-            this.boxAt(chair,'#387f9b',0,.84,-.23,.6,.62,.09);
+            this.boxAt(chair,seatColor,0,.51,0,.6,.12,.57);
+            this.boxAt(chair,backColor,0,.84,-.23,.6,.62,.09);
             this.boxAt(chair,'#7b969f',0,.25,-.19,.5,.5,.05);
             this.boxAt(chair,'#7b969f',0,.25,.20,.5,.5,.05);
+            seatIdx++;
         }
         this.sign(room);
     }
@@ -632,8 +645,13 @@ export class VisitHospitalMap extends HospitalMap {
     }
 
     hasActiveAnimation() {
+        if(this.campusEnv?.hasTraffic)return true;
         if(!this.walkers||!this.walkers.length)return false;
         return this.walkers.some(a=>a.gone||a.path!=null||(a.startDelay||0)>0);
+    }
+
+    onFrameTick(dt) {
+        this.campusEnv?.updateTraffic?.(dt);
     }
 
     assignRoomSlots(items, compactLayout=false) {

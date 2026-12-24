@@ -302,6 +302,7 @@ export class HospitalMap {
             if(this.lastTime && now-this.lastTime<32)return;
             const dt=this.lastTime?Math.min((now-this.lastTime)/1000,.1):0;this.lastTime=now;
             (this.walkers||[]).forEach(w=>this.move(w,dt));
+            this.onFrameTick?.(dt);
             this.draw();
             if(!this.hasActiveAnimation())this.stop();
         };

@@ -652,6 +652,107 @@ export function buildCampusEnvironment(ctx = {}) {
     }
     addTag('ทล. 3504', highwayCenterX, 0.65, admin ? admin.cz : campusCz, 'mf-landmark-tag is-road', '#5f706c', 'ทางหลวงหมายเลข 3504 (ถนนหน้าโรงพยาบาลแม่วงก์)');
 
+    // --- 4b. Animated Traffic on Highway 3504 (Thai left-hand lanes: -Z on west, +Z on east) ---
+    const trafficCars = [];
+    const trafficMinZ = outerMinZ - 8;
+    const trafficMaxZ = outerMaxZ + 8;
+    const trafficSpanZ = Math.max(40, trafficMaxZ - trafficMinZ);
+    const trafficMatCache = new Map();
+    const getTrafficMat = (color) => {
+        if (!trafficMatCache.has(color)) {
+            trafficMatCache.set(color, trackMat(new THREE.MeshLambertMaterial({ color })));
+        }
+        return trafficMatCache.get(color);
+    };
+    const addTrafficVehicle = (cfg) => {
+        const g = new THREE.Group();
+        const isAmb = cfg.kind === 'ambulance';
+        const isSuv = cfg.kind === 'suv';
+        const bodyLen = isAmb ? 4.8 : (isSuv ? 4.4 : 4.0);
+        const bodyW = isAmb ? 2.1 : 1.9;
+        const bodyH = isAmb ? 1.42 : (isSuv ? 0.88 : 0.72);
+        const bodyY = isAmb ? 0.9 : (isSuv ? 0.66 : 0.56);
+
+        const mkPart = (w, h, d, color, px, py, pz) => {
+            const m = new THREE.Mesh(sharedBox, getTrafficMat(color));
+            m.scale.set(w, h, d);
+            m.position.set(px, py, pz);
+            m.castShadow = false;
+            m.receiveShadow = false;
+            g.add(m);
+            return m;
+        };
+
+        // Main body
+        mkPart(bodyW, bodyH, bodyLen, cfg.color, 0, bodyY, 0);
+        if (isAmb) {
+            // Windshield + red/teal stripes + roof cross & blue beacon
+            mkPart(1.86, 0.56, 0.88, '#628fa3', 0, 1.18, 1.82);
+            mkPart(bodyW + 0.05, 0.16, 4.1, '#dc2626', 0, 0.74, -0.08);
+            mkPart(bodyW + 0.05, 0.11, 4.1, '#0f766e', 0, 0.56, -0.08);
+            mkPart(0.84, 0.04, 0.24, '#dc2626', 0, 1.63, -0.45);
+            mkPart(0.24, 0.04, 0.84, '#dc2626', 0, 1.63, -0.45);
+            mkPart(1.22, 0.16, 0.28, '#2563eb', 0, 1.72, 1.4);
+        } else {
+            // Cabin glass & roof cap
+            const cabLen = isSuv ? 2.55 : 2.05;
+            const cabH = isSuv ? 0.64 : 0.56;
+            const cabY = bodyY + bodyH / 2 + cabH / 2 - 0.04;
+            const cabZ = isSuv ? -0.25 : -0.18;
+            mkPart(bodyW - 0.28, cabH, cabLen, '#b8ced8', 0, cabY, cabZ);
+            mkPart(bodyW - 0.32, 0.08, cabLen - 0.18, cfg.color, 0, cabY + cabH / 2 + 0.02, cabZ);
+        }
+        // Headlights (+Z front) and taillights (-Z rear)
+        const hlY = isAmb ? 0.62 : 0.5;
+        mkPart(0.38, 0.14, 0.08, '#fef3c7', -0.62, hlY, bodyLen / 2 + 0.02);
+        mkPart(0.38, 0.14, 0.08, '#fef3c7', 0.62, hlY, bodyLen / 2 + 0.02);
+        mkPart(0.38, 0.14, 0.08, '#ef4444', -0.62, hlY, -bodyLen / 2 - 0.02);
+        mkPart(0.38, 0.14, 0.08, '#ef4444', 0.62, hlY, -bodyLen / 2 - 0.02);
+        // 4 wheels
+        const wzOff = bodyLen * 0.31;
+        const wxOff = bodyW * 0.49;
+        for (const wx of [-wxOff, wxOff]) {
+            for (const wz of [-wzOff, wzOff]) {
+                mkPart(0.24, 0.52, 0.64, '#334155', wx, 0.26, wz);
+            }
+        }
+
+        const dir = cfg.dir >= 0 ? 1 : -1;
+        const laneX = highwayCenterX + (dir > 0 ? 2.65 : -2.65);
+        const startZ = trafficMinZ + (cfg.offset * trafficSpanZ);
+        g.position.set(laneX, -0.02, startZ);
+        g.rotation.y = dir > 0 ? 0 : Math.PI;
+        envRoot.add(g);
+        createdGroups.push(g);
+        trafficCars.push({ group: g, dir, speed: cfg.speed, z: startZ });
+    };
+
+    const trafficDefs = [
+        // Southbound (+Z, east lane — Thai left-hand traffic)
+        { kind: 'sedan', color: '#f8fafc', dir: 1, speed: 7.8, offset: 0.10 },
+        { kind: 'ambulance', color: '#ffffff', dir: 1, speed: 9.2, offset: 0.44 },
+        { kind: 'suv', color: '#5fa39d', dir: 1, speed: 8.1, offset: 0.78 },
+        // Northbound (-Z, west lane — Thai left-hand traffic)
+        { kind: 'sedan', color: '#cbd5e1', dir: -1, speed: 8.4, offset: 0.22 },
+        { kind: 'suv', color: '#e6d5b8', dir: -1, speed: 7.6, offset: 0.56 },
+        { kind: 'sedan', color: '#7aa6c2', dir: -1, speed: 8.9, offset: 0.88 },
+    ];
+    trafficDefs.forEach(addTrafficVehicle);
+
+    const updateTraffic = (dt) => {
+        if (!dt || !trafficCars.length) return;
+        const safeDt = Math.min(Math.max(dt, 0), 0.1);
+        for (const car of trafficCars) {
+            car.z += car.dir * car.speed * safeDt;
+            if (car.dir > 0 && car.z > trafficMaxZ) {
+                car.z = trafficMinZ - 4;
+            } else if (car.dir < 0 && car.z < trafficMinZ) {
+                car.z = trafficMaxZ + 4;
+            }
+            car.group.position.z = car.z;
+        }
+    };
+
     // --- 5. Perimeter Fence / Wall with pillars & clear Gate openings ---
     const addFenceSegment = (x1, z1, x2, z2) => {
         const dx = x2 - x1;
@@ -1332,5 +1433,8 @@ export function buildCampusEnvironment(ctx = {}) {
             pondBounds,
         },
         dispose,
+        hasTraffic: trafficCars.length > 0,
+        trafficCount: trafficCars.length,
+        updateTraffic,
     };
 }
