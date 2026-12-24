@@ -627,4 +627,40 @@ test('Repeated 30s live polls with identical ovstost + cur_dep produce zero zone
   }
 });
 
+// 15. Maewong Hospital 11:30 AM real ovstost lookup verification (64=รอตรวจ, 62=ตรวจรักษาที่แผนก, 63=ER, 98=รอรับยา, 00=รอผลตรวจ, 95/99=exited)
+test('Live mode honors real Maewong ovstost codes (64/62/63/98/00 active; 95/99 exited)', () => {
+  const AT_1130 = ts('11:30:00');
+  const visits = [
+    makeVisit({ id: 'doc-wait-64', opened: ts('10:00:00'), main_dep: '031', cur_dep: '009', cur_time: ts('11:00:00'), ovstost: '64', ovstost_name: 'รอตรวจ' }),
+    makeVisit({ id: 'doc-rx-98', opened: ts('10:00:00'), main_dep: '031', cur_dep: '009', cur_time: ts('11:10:00'), ovstost: '98', ovstost_name: 'รอรับยา' }),
+    makeVisit({ id: 'rx-wait-98', opened: ts('10:00:00'), main_dep: '031', cur_dep: '010', cur_time: ts('11:15:00'), ovstost: '98', ovstost_name: 'รอรับยา' }),
+    makeVisit({ id: 'er-wait-64', opened: ts('11:00:00'), main_dep: '030', cur_dep: '030', cur_time: ts('11:05:00'), ovstost: '64', ovstost_name: 'รอตรวจ', er: true }),
+    makeVisit({ id: 'er-tx-63', opened: ts('10:30:00'), main_dep: '030', cur_dep: '030', cur_time: ts('10:40:00'), ovstost: '63', ovstost_name: 'ตรวจรักษาที่ห้อง ER', er: true }),
+    makeVisit({ id: 'rehab-tx-62', opened: ts('10:30:00'), main_dep: '016', cur_dep: '016', cur_time: ts('10:45:00'), ovstost: '62', ovstost_name: 'ตรวจรักษาที่แผนก' }),
+    makeVisit({ id: 'dm-lab-00', opened: ts('09:00:00'), main_dep: '038', cur_dep: '038', cur_time: ts('09:30:00'), ovstost: '00', ovstost_name: 'รอผลตรวจ' }),
+    makeVisit({ id: 'fin-done-95', opened: ts('09:00:00'), main_dep: '031', cur_dep: '007', cur_time: ts('10:30:00'), ovstost: '95', ovstost_name: 'รับยาแล้ว' }),
+    makeVisit({ id: 'home-done-99', opened: ts('09:00:00'), main_dep: '031', cur_dep: '046', cur_time: ts('10:30:00'), ovstost: '99', ovstost_name: 'ตรวจแล้ว' }),
+  ];
+
+  const snap = core.snapshot(
+    { config, snapshot_at: AT_1130, visits, pcu: [], satellite: [] },
+    AT_1130,
+    {},
+    false
+  );
+  const countOf = (id) => snap.zones.find((z) => z.id === id)?.count ?? -1;
+  assert.equal(countOf('doctor'), 1, 'Doctor = 1 (ovstost 64 รอตรวจ)');
+  assert.equal(countOf('pharmacy'), 2, 'Pharmacy = 2 (both ovstost 98 รอรับยา, including cur_dep=009)');
+  assert.equal(countOf('er'), 2, 'ER = 2 (ovstost 64 + 63)');
+  assert.equal(countOf('rehab'), 1, 'Rehab = 1 (ovstost 62)');
+  assert.equal(countOf('screening'), 1, 'Screening/DM = 1 (ovstost 00)');
+  assert.equal(countOf('finance'), 0, 'Finance = 0 (ovstost 95 exited)');
+  assert.equal(snap.active, 7, 'Total active = 7');
+  assert.equal(snap.returned, 2, 'Total returned = 2');
+
+  assert.equal(snap.states.find((s) => s.id === 'er-tx-63').status, 'in_service', 'ovstost 63 = in_service');
+  assert.equal(snap.states.find((s) => s.id === 'rehab-tx-62').status, 'in_service', 'ovstost 62 = in_service');
+  assert.equal(snap.states.find((s) => s.id === 'doc-rx-98').zone, 'pharmacy', 'ovstost 98 at 009 routes to pharmacy');
+});
+
 console.log(`PASS: All ${passed} HospitalFlowCore regression test suites passed.`);

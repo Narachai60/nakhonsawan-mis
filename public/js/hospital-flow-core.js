@@ -468,14 +468,34 @@
   }
 
   // 0. LIVE GROUND-TRUTH MODE (HOSxP XE v4 ovst.ovstost + ovst.cur_dep):
-  // Confirmed on Maewong Hospital DB: ovstost = '00' means currently receiving care;
-  // any other code (99, 95, 97, 64, 62, ...) means discharged/completed/cancelled/referred.
+  // Verified from Maewong Hospital live DB (11:30 AM, 24 Dec 2026):
+  //   00 = รอผลตรวจ (active)
+  //   62 = ตรวจรักษาที่แผนก (active, in_service)
+  //   63 = ตรวจรักษาที่ห้อง ER (active, in_service)
+  //   64 = รอตรวจ (active, waiting — e.g. 41 patients in 009 ห้องตรวจ!)
+  //   98 = รอรับยา (active, waiting at pharmacy — even if cur_dep still shows 009!)
+  //   95 = รับยาแล้ว (exited)
+  //   99 = ตรวจแล้ว (exited)
+  // Explicit ovstost_name keywords take precedence if a hospital remaps numeric codes.
   const ovstost = v.ovstost != null && String(v.ovstost).trim() !== '' ? String(v.ovstost).trim() : null;
+  const ovstostName = v.ovstost_name ? String(v.ovstost_name).trim() : '';
+  const ovstostLower = ovstostName.toLowerCase();
   const isLiveSnapshot = !replay && (snapshotAt === null || at >= snapshotAt);
   if (isLiveSnapshot && ovstost !== null) {
-   if (ovstost !== '00') {
-    const reason = v.ovstost_name
-     ? v.ovstost_name + ' (ovstost ' + ovstost + ')'
+   const ACTIVE_OVSTOST_CODES = new Set(['00', '62', '63', '64', '98']);
+   const nameSaysDone =
+    /ตรวจแล้ว|รับยาแล้ว|กลับบ้าน|จำหน่าย|ส่งต่อ|เสียชีวิต|ปฏิเสธ|ยกเลิก|หนี|รับไว้|admit|refer/.test(ovstostLower);
+   const nameSaysActive =
+    /รอตรวจ|รอผล|รอรับยา|กำลังตรวจ|ตรวจรักษาที่|รอพบ|รอชำระ|รอทำ|สังเกตอาการ|observe/.test(ovstostLower);
+   const isActiveOvstost = nameSaysDone
+    ? false
+    : nameSaysActive
+     ? true
+     : ACTIVE_OVSTOST_CODES.has(ovstost);
+
+   if (!isActiveOvstost) {
+    const reason = ovstostName
+     ? ovstostName + ' (ovstost ' + ovstost + ')'
      : 'จำหน่ายแล้ว (ovstost ' + ovstost + ')';
     const exitTime =
      [dispensedAt, financeDoneAt, erInfo.finishAt, doctorDoneAt, dentalDoneAt, ancDoneAt, tbDoneAt, thaiMedDoneAt, rehabDoneAt, ppDoneAt, psychDoneAt, otherClinicDoneAt, currentTime, last]
@@ -484,34 +504,45 @@
       .at(-1) ?? last;
     return done(reason, 'confirmed', exitTime, v.admitted ? 'admitted' : 'home');
    }
-   // ovstost === '00' (confirmed STILL ACTIVE in hospital) -> trust ovst.cur_dep directly!
    if (v.admitted) {
     return done('รับไว้เป็นผู้ป่วยใน (IPD)', 'confirmed', currentTime ?? last, 'admitted');
    }
    if (isExitCur) {
     return done('ส่งกลับบ้าน', 'confirmed', currentTime ?? last, 'home');
    }
-   if (!isBackofficeCur && !isHomeDeliveryCur && curZone && zonesConfig[curZone]) {
+
+   const isWaitingRx = ovstost === '98' || ovstostLower.includes('รอรับยา');
+   const effectiveLiveZone = isWaitingRx && zonesConfig.pharmacy
+    ? 'pharmacy'
+    : (!isBackofficeCur && !isHomeDeliveryCur && curZone && zonesConfig[curZone] ? curZone : null);
+
+   if (effectiveLiveZone) {
     const curQueue = queues
-     .filter((q) => zoneFor(q.department_code, config) === curZone && !['F', 'C', 'D', 'X'].includes(String(q.status || '').toUpperCase()) && !known(q.finished_at, at))
+     .filter((q) => zoneFor(q.department_code, config) === effectiveLiveZone && !['F', 'C', 'D', 'X'].includes(String(q.status || '').toUpperCase()) && !known(q.finished_at, at))
      .at(-1);
-    const inServiceNow =
-     (activeSpan && activeSpan.zone === curZone) ||
-     Boolean(curQueue && known(curQueue.accepted_at, at)) ||
-     (curZone === 'dental' && dentalBegin !== null && dentalEnd === null);
+    const inServiceByOvstost = ovstost === '62' || ovstost === '63' || ovstostLower.includes('ตรวจรักษาที่') || ovstostLower.includes('กำลังตรวจ');
+    const inServiceNow = isWaitingRx
+     ? false
+     : inServiceByOvstost ||
+       (activeSpan && activeSpan.zone === effectiveLiveZone) ||
+       Boolean(curQueue && known(curQueue.accepted_at, at)) ||
+       (effectiveLiveZone === 'dental' && dentalBegin !== null && dentalEnd === null);
     const liveStatus = inServiceNow ? 'in_service' : 'waiting';
-    const livePhase = inServiceNow ? servicePhaseFor(curZone) : waitPhaseFor(curZone);
-    const liveWaitStart = curZone === 'er' || liveStatus !== 'waiting' ? null : (currentTime ?? v.opened);
+    const livePhase = inServiceNow ? servicePhaseFor(effectiveLiveZone) : waitPhaseFor(effectiveLiveZone);
+    const liveWaitStart = effectiveLiveZone === 'er' || liveStatus !== 'waiting' ? null : (currentTime ?? v.opened);
     const liveWaitMin = liveWaitStart !== null ? minute(liveWaitStart, at) : null;
+    const liveLabel = ovstostName
+     ? ovstostName + ' (ovstost ' + ovstost + ')'
+     : (labels[livePhase] || (zonesConfig[effectiveLiveZone]?.name || effectiveLiveZone));
     return {
      id: v.id,
      source: v,
-     zone: curZone,
+     zone: effectiveLiveZone,
      phase: livePhase,
      status: liveStatus,
-     label: labels[livePhase] || (zonesConfig[curZone]?.name || curZone),
-     basis: 'ovst.cur_dep',
-     queue_no: curZone === 'er' ? null : v.queue_no ?? null,
+     label: liveLabel,
+     basis: isWaitingRx ? 'ovst.ovstost=98' : 'ovst.cur_dep',
+     queue_no: effectiveLiveZone === 'er' ? null : v.queue_no ?? null,
      wait: liveWaitMin,
      wait_start: liveWaitStart,
      exit: null,
