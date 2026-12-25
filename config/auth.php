@@ -36,6 +36,10 @@ return [
     */
 
     'guards' => [
+        'staff' => [
+            'driver' => 'session',
+            'provider' => 'staff_accounts',
+        ],
         'workspace' => [
             'driver' => 'session',
             'provider' => 'workspace_users',
@@ -64,6 +68,10 @@ return [
     */
 
     'providers' => [
+        'staff_accounts' => [
+            'driver' => 'eloquent',
+            'model' => App\Models\StaffAccount::class,
+        ],
         'workspace_users' => [
             'driver' => 'eloquent',
             'model' => App\Models\WorkspaceUser::class,

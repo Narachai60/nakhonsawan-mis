@@ -474,7 +474,7 @@
 
         var tbody = byId('qfeVisitsTableBody');
         if (tbody) {
-            tbody.innerHTML = '<tr><td colspan="14" class="qfe-empty-row"><i class="fas fa-spinner fa-spin"></i> กำลังโหลดรายการเคส ER...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="15" class="qfe-empty-row"><i class="fas fa-spinner fa-spin"></i> กำลังโหลดรายการเคส ER...</td></tr>';
         }
 
         fetch(URLS.visits + '?' + buildQueryString(collectVisitParams(targetPage)), {
@@ -485,7 +485,12 @@
             .then(function (resp) {
                 return resp.json().catch(function () { return {}; }).then(function (json) {
                     if (!resp.ok || json.ok === false) {
-                        throw new Error(json.message || json.error || ('โหลดรายการเคสไม่สำเร็จ (HTTP ' + resp.status + ')'));
+                        var err = new Error(json.message || json.error || ('โหลดรายการเคสไม่สำเร็จ (HTTP ' + resp.status + ')'));
+                        if (resp.status === 401 && json.auth_required) {
+                            err.authRequired = true;
+                            err.loginUrl = json.login_url;
+                        }
+                        throw err;
                     }
                     return json;
                 });
@@ -496,11 +501,37 @@
             .catch(function (err) {
                 if (err && err.name === 'AbortError') return;
                 if (tbody) {
-                    tbody.innerHTML = '<tr><td colspan="14" class="qfe-empty-row" style="color:#b91c1c;">' +
+                    if (err && err.authRequired) {
+                        var loginHref = safeSameOriginLoginUrl(err.loginUrl, '/staff/login?next=%2Fqueue-flow%3Ftab%3Der');
+                        tbody.innerHTML = '<tr><td colspan="15" class="qfe-empty-row" style="padding:26px 16px;">' +
+                            '<div style="display:inline-flex;flex-direction:column;align-items:center;gap:10px;max-width:480px;">' +
+                            '<div style="color:#1e3a8a;font-weight:700;"><i class="fas fa-user-lock"></i> ' +
+                            escapeHtml(err.message || 'กรุณาเข้าสู่ระบบเจ้าหน้าที่เพื่อดูข้อมูลรายเคส') + '</div>' +
+                            '<div style="color:#64748b;font-size:12.5px;">ข้อมูลภาพรวม KPI กราฟ และ Mind-Map เปิดดูได้ปกติโดยไม่ต้องล็อกอิน</div>' +
+                            '<a href="' + escapeHtml(loginHref) + '" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:10px;background:#0f766e;color:#fff;font-weight:700;text-decoration:none;font-size:13px;">' +
+                            '<i class="fas fa-sign-in-alt"></i> เข้าสู่ระบบเจ้าหน้าที่</a>' +
+                            '</div></td></tr>';
+                        return;
+                    }
+                    tbody.innerHTML = '<tr><td colspan="15" class="qfe-empty-row" style="color:#b91c1c;">' +
                         escapeHtml((err && err.message) ? err.message : 'ไม่สามารถโหลดรายการเคสได้') +
                         '</td></tr>';
                 }
             });
+    }
+
+    function safeSameOriginLoginUrl(raw, fallback) {
+        var str = String(raw || '').trim();
+        if (!str) return fallback;
+        try {
+            var u = new URL(str, window.location.origin);
+            if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === window.location.origin) {
+                return u.pathname + u.search + u.hash;
+            }
+        } catch (e) {
+            return fallback;
+        }
+        return fallback;
     }
 
     function openTimelineModal(visitToken, openerBtn) {
@@ -536,7 +567,12 @@
             .then(function (resp) {
                 return resp.json().catch(function () { return {}; }).then(function (json) {
                     if (!resp.ok || json.ok === false) {
-                        throw new Error(json.message || 'โทเค็นหมดอายุหรือพบข้อผิดพลาด กรุณารีเฟรชตารางแล้วลองใหม่');
+                        var err = new Error(json.message || 'โทเค็นหมดอายุหรือพบข้อผิดพลาด กรุณารีเฟรชตารางแล้วลองใหม่');
+                        if (resp.status === 401 && json.auth_required) {
+                            err.authRequired = true;
+                            err.loginUrl = json.login_url;
+                        }
+                        throw err;
                     }
                     return json;
                 });
@@ -546,6 +582,16 @@
             })
             .catch(function (err) {
                 if (err && err.name === 'AbortError') return;
+                if (err && err.authRequired) {
+                    var loginHref = safeSameOriginLoginUrl(err.loginUrl, '/staff/login?next=%2Fqueue-flow%3Ftab%3Der');
+                    if (sub) sub.textContent = 'ต้องยืนยันตัวตนเจ้าหน้าที่';
+                    body.innerHTML = '<div style="text-align:center;padding:28px 16px;">' +
+                        '<div style="color:#1e3a8a;font-weight:700;margin-bottom:8px;"><i class="fas fa-user-lock"></i> ' +
+                        escapeHtml(err.message || 'กรุณาเข้าสู่ระบบเจ้าหน้าที่เพื่อดูไทม์ไลน์รายเคส') + '</div>' +
+                        '<a href="' + escapeHtml(loginHref) + '" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:10px;background:#0f766e;color:#fff;font-weight:700;text-decoration:none;font-size:13px;">' +
+                        '<i class="fas fa-sign-in-alt"></i> เข้าสู่ระบบเจ้าหน้าที่</a></div>';
+                    return;
+                }
                 body.innerHTML = '<div class="qfe-banner qfe-banner-error is-show" style="margin:0;">' +
                     '<i class="fas fa-exclamation-triangle"></i><span>' +
                     escapeHtml((err && err.message) ? err.message : 'ไม่สามารถเปิดไทม์ไลน์ได้') +

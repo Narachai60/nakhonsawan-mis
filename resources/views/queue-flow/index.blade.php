@@ -42,6 +42,25 @@
             <span class="qf-chip">
                 <i class="far fa-clock"></i> <span id="qfUpdatedAtText">อัปเดตล่าสุด: กำลังโหลด...</span>
             </span>
+            @php
+                $qfStaffUser = \Illuminate\Support\Facades\Auth::guard('staff')->user();
+                $qfLoginNext = $qfeActiveTab === 'er' ? '/queue-flow?tab=er' : '/queue-flow';
+            @endphp
+            @if ($qfStaffUser && $qfStaffUser->is_active)
+                <span class="qf-chip" style="background:#f0fdfa;border-color:#99f6e4;color:#0f766e;">
+                    <i class="fas fa-user-check"></i> {{ $qfStaffUser->display_name }}
+                </span>
+                <form method="POST" action="{{ route('staff.logout') }}" style="display:inline;margin:0;">
+                    @csrf
+                    <button type="submit" class="qf-chip" style="cursor:pointer;background:#fff;border-color:#cbd5e1;color:#334155;">
+                        <i class="fas fa-sign-out-alt"></i> ออกจากระบบ
+                    </button>
+                </form>
+            @else
+                <a href="{{ route('staff.login', ['next' => $qfLoginNext]) }}" class="qf-chip" style="text-decoration:none;background:#0f766e;border-color:#0f766e;color:#fff;">
+                    <i class="fas fa-user-lock"></i> เข้าสู่ระบบเจ้าหน้าที่
+                </a>
+            @endif
         </div>
     </div>
 

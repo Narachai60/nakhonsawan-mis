@@ -1014,8 +1014,33 @@
    const r = await fetch(root.dataset.detailsUrl.replace('__VISIT__', encodeURIComponent(id)), {
     credentials: 'same-origin',
     cache: 'no-store',
+    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
     signal: controller.signal,
    });
+   if (r.status === 401) {
+    const authPayload = await r.json().catch(() => ({}));
+    if (selected !== id || clinicalRequest !== controller) return;
+    const textEl = $('hfClinicalText');
+    if (textEl) {
+     let safeHref = '/staff/login?next=%2Fdashboard';
+     try {
+      const u = new URL(String(authPayload.login_url || ''), window.location.origin);
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === window.location.origin) {
+       safeHref = u.pathname + u.search + u.hash;
+      }
+     } catch (_) {}
+     const msg = document.createTextNode(
+      (authPayload.message || 'กรุณาเข้าสู่ระบบเจ้าหน้าที่เพื่อดูข้อมูลรายบุคคล') + ' '
+     );
+     const link = document.createElement('a');
+     link.href = safeHref;
+     link.textContent = 'เข้าสู่ระบบเจ้าหน้าที่';
+     link.style.cssText = 'color:#0f766e;font-weight:700;text-decoration:underline;';
+     textEl.replaceChildren(msg, link);
+    }
+    $('hfClinicalRetry').hidden = true;
+    return;
+   }
    if (!r.ok) throw Error('details');
    const p = await r.json();
    if (!p.ok || p.id !== id) throw Error('details');
