@@ -281,7 +281,7 @@ class AppointmentCapacityService
         $clinicFilter = $this->sanitizeCode($filters['clinic'] ?? '');
         $depFilter = $this->sanitizeCode($filters['depcode'] ?? '');
 
-        $cacheKey = 'appt_capacity:month:v2:' . md5(json_encode([
+        $cacheKey = 'appt_capacity:month:v3:' . md5(json_encode([
             $this->connection,
             $yearMonth,
             $clinicFilter,
@@ -519,7 +519,7 @@ class AppointmentCapacityService
         $clinicFilter = $this->sanitizeCode($filters['clinic'] ?? '');
         $depFilter = $this->sanitizeCode($filters['depcode'] ?? '');
 
-        $cacheKey = 'appt_capacity:day:v2:' . md5(json_encode([
+        $cacheKey = 'appt_capacity:day:v3:' . md5(json_encode([
             $this->connection,
             $dateIso,
             $clinicFilter,
@@ -1247,40 +1247,39 @@ class AppointmentCapacityService
         }
 
         try {
-            $sql = "
-                SELECT TO_CHAR(s.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
-                       COUNT(DISTINCT BTRIM(COALESCE(s.doctor_code::text, ''))) AS clinic_count,
-                       COALESCE(SUM(COALESCE(s.slot_count, 0)), 0) AS slot_total,
-                       COALESCE(SUM(COALESCE(s.confirm_count, 0)), 0) AS booked_count,
-                       COALESCE(SUM(COALESCE(s.available_count, 0)), 0) AS remaining_count
-                FROM opd_queue_schedule s
-                WHERE s.schedule_date::date >= CAST(:start_date AS date)
-                  AND s.schedule_date::date <= CAST(:end_date AS date)
-                  {$extraWhere}
-                GROUP BY 1
-                ORDER BY 1 ASC
-            ";
-            $rows = DB::connection($this->connection)->select($sql, $bindings);
+            $buildMonthlySql = static function (string $whereClause): string {
+                return "
+                    WITH clinic_daily AS (
+                        SELECT TO_CHAR(s.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
+                               BTRIM(COALESCE(s.doctor_code::text, '')) AS clinic_code,
+                               COALESCE(SUM(COALESCE(s.slot_count, 0)), 0) AS c_slot_total,
+                               COALESCE(SUM(COALESCE(s.confirm_count, 0)), 0) AS c_booked,
+                               COALESCE(SUM(COALESCE(s.available_count, 0)), 0) AS c_remaining
+                        FROM opd_queue_schedule s
+                        WHERE s.schedule_date::date >= CAST(:start_date AS date)
+                          AND s.schedule_date::date <= CAST(:end_date AS date)
+                          {$whereClause}
+                        GROUP BY 1, 2
+                    )
+                    SELECT appt_date,
+                           COUNT(*) AS clinic_count,
+                           SUM(CASE WHEN c_slot_total > 0 AND c_remaining <= 0 THEN 1 ELSE 0 END) AS full_clinics_count,
+                           COALESCE(SUM(c_slot_total), 0) AS slot_total,
+                           COALESCE(SUM(c_booked), 0) AS booked_count,
+                           COALESCE(SUM(c_remaining), 0) AS remaining_count
+                    FROM clinic_daily
+                    GROUP BY 1
+                    ORDER BY 1 ASC
+                ";
+            };
+            $rows = DB::connection($this->connection)->select($buildMonthlySql($extraWhere), $bindings);
 
             // If template type filter returned 0 rows, retry once without template type restriction
             if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
                 $fallbackBindings = $bindings;
                 unset($fallbackBindings['tmpl_type_id']);
                 $fallbackWhere = str_replace(' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
-                $fallbackSql = "
-                    SELECT TO_CHAR(s.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
-                           COUNT(DISTINCT BTRIM(COALESCE(s.doctor_code::text, ''))) AS clinic_count,
-                           COALESCE(SUM(COALESCE(s.slot_count, 0)), 0) AS slot_total,
-                           COALESCE(SUM(COALESCE(s.confirm_count, 0)), 0) AS booked_count,
-                           COALESCE(SUM(COALESCE(s.available_count, 0)), 0) AS remaining_count
-                    FROM opd_queue_schedule s
-                    WHERE s.schedule_date::date >= CAST(:start_date AS date)
-                      AND s.schedule_date::date <= CAST(:end_date AS date)
-                      {$fallbackWhere}
-                    GROUP BY 1
-                    ORDER BY 1 ASC
-                ";
-                $rows = DB::connection($this->connection)->select($fallbackSql, $fallbackBindings);
+                $rows = DB::connection($this->connection)->select($buildMonthlySql($fallbackWhere), $fallbackBindings);
             }
         } catch (\Throwable $e) {
             Log::warning('AppointmentCapacityService opd_queue_schedule monthly query failed', [
@@ -1303,6 +1302,8 @@ class AppointmentCapacityService
                 continue;
             }
             $byDate[$d] = [
+                'clinic_count' => max(0, (int) ($row->clinic_count ?? 0)),
+                'full_clinics_count' => max(0, (int) ($row->full_clinics_count ?? 0)),
                 'slot_total' => max(0, (int) ($row->slot_total ?? 0)),
                 'booked' => max(0, (int) ($row->booked_count ?? 0)),
                 'remaining' => max(0, (int) ($row->remaining_count ?? 0)),
@@ -1331,6 +1332,8 @@ class AppointmentCapacityService
             $booked = $rec !== null ? $rec['booked'] : 0;
             $slotTotal = $rec !== null ? $rec['slot_total'] : 0;
             $remaining = $rec !== null ? $rec['remaining'] : 0;
+            $clinicsCount = $rec !== null ? $rec['clinic_count'] : 0;
+            $fullClinicsCount = $rec !== null ? $rec['full_clinics_count'] : 0;
             $totalBooked += $booked;
 
             $quotaLimit = null;
@@ -1370,6 +1373,8 @@ class AppointmentCapacityService
                 'quota_limit' => $quotaLimit,
                 'available_slots' => $availableSlots,
                 'utilization_pct' => $utilizationPct,
+                'clinics_count' => $clinicsCount,
+                'full_clinics_count' => $fullClinicsCount,
                 'status' => $status,
             ];
         }
@@ -1509,7 +1514,7 @@ class AppointmentCapacityService
         $holidays = $this->fetchHolidays($dateIso, $dateIso);
         $isHoliday = array_key_exists($dateIso, $holidays);
         $holidayName = $isHoliday ? $holidays[$dateIso] : null;
-        $slotSplits = $this->fetchSlotPeriodSplit($dateIso, $clinicFilter);
+        $slotDetails = $this->fetchClinicSlotDetails($dateIso, $clinicFilter, $isHoliday);
 
         $items = [];
         $totalBooked = 0;
@@ -1545,7 +1550,12 @@ class AppointmentCapacityService
                 $utilizationPct = round(($usedForPct / $quotaLimit) * 100, 1);
             }
 
-            $split = $slotSplits[$cCode] ?? ['morning' => 0, 'afternoon' => 0];
+            $detail = $slotDetails[$cCode] ?? [
+                'morning' => 0,
+                'afternoon' => 0,
+                'grouped_hourly' => false,
+                'time_slots' => [],
+            ];
             $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
 
             $items[] = [
@@ -1554,12 +1564,14 @@ class AppointmentCapacityService
                 'depcode' => $dCode,
                 'dep_name' => $dName,
                 'booked_count' => $booked,
-                'morning_count' => $split['morning'],
-                'afternoon_count' => $split['afternoon'],
+                'morning_count' => $detail['morning'],
+                'afternoon_count' => $detail['afternoon'],
                 'quota_limit' => $quotaLimit,
                 'available_slots' => $availableSlots,
                 'utilization_pct' => $utilizationPct,
                 'status' => $status,
+                'slots_grouped_hourly' => $detail['grouped_hourly'],
+                'time_slots' => $detail['time_slots'],
             ];
         }
 
@@ -1580,11 +1592,12 @@ class AppointmentCapacityService
     }
 
     /**
-     * Optional Zero-PII morning/afternoon booked slot counts from opd_qs_slot.
+     * Zero-PII per-clinic time-slot breakdown + morning/afternoon split from opd_qs_slot.
+     * Auto-buckets into 1-hour windows if a clinic has more than 16 micro time intervals.
      *
-     * @return array<string, array{morning: int, afternoon: int}>
+     * @return array<string, array{morning: int, afternoon: int, grouped_hourly: bool, time_slots: array<int, array<string, mixed>>}>
      */
-    private function fetchSlotPeriodSplit(string $dateIso, string $clinicFilter): array
+    private function fetchClinicSlotDetails(string $dateIso, string $clinicFilter, bool $isHoliday): array
     {
         $cols = $this->getTableColumns('opd_qs_slot');
         if ($cols === []
@@ -1607,13 +1620,27 @@ class AppointmentCapacityService
         }
 
         $occupiedCond = '(' . implode(' OR ', $busyParts) . ')';
-        $timeExpr = "BTRIM(COALESCE(q.start_time::text, ''))";
-        $afternoonCond = "SUBSTRING(COALESCE(NULLIF({$timeExpr}, ''), '08:00:00'), 1, 2) ~ '^[0-9]{2}$' "
-            . "AND CAST(SUBSTRING(COALESCE(NULLIF({$timeExpr}, ''), '08:00:00'), 1, 2) AS INTEGER) >= 12";
+        $hasFinishTime = in_array('finish_time', $cols, true);
+        $startHmExpr = "SUBSTRING(BTRIM(COALESCE(q.start_time::text, '')), 1, 5)";
+        $finishHmExpr = $hasFinishTime
+            ? "SUBSTRING(BTRIM(COALESCE(q.finish_time::text, '')), 1, 5)"
+            : "''";
 
+        $slotTypeCols = $this->getTableColumns('opd_queue_slot_type');
+        $hasSlotType = in_array('opd_queue_slot_type_id', $cols, true)
+            && in_array('opd_queue_slot_type_id', $slotTypeCols, true)
+            && in_array('opd_queue_slot_type_name', $slotTypeCols, true);
+        $slotTypeJoinSql = $hasSlotType
+            ? 'LEFT JOIN opd_queue_slot_type t ON t.opd_queue_slot_type_id = q.opd_queue_slot_type_id'
+            : '';
+        $slotTypeExpr = $hasSlotType
+            ? "COALESCE(NULLIF(BTRIM(t.opd_queue_slot_type_name::text), ''), '')"
+            : "''";
+
+        $hasTmplTypeCol = in_array('opd_qs_schedule_tmpl_type_id', $cols, true);
         $bindings = ['target_date' => $dateIso];
         $extraWhere = '';
-        if ($this->scheduleTmplTypeId !== null && in_array('opd_qs_schedule_tmpl_type_id', $cols, true)) {
+        if ($this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
             $extraWhere .= ' AND q.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
             $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
         }
@@ -1622,35 +1649,160 @@ class AppointmentCapacityService
             $bindings['filter_clinic'] = $clinicFilter;
         }
 
-        try {
-            $sql = "
+        $buildSlotSql = static function (string $whereClause) use (
+            $startHmExpr,
+            $finishHmExpr,
+            $slotTypeExpr,
+            $occupiedCond,
+            $slotTypeJoinSql
+        ): string {
+            return "
                 SELECT BTRIM(COALESCE(q.doctor_code::text, '')) AS clinic_code,
-                       SUM(CASE WHEN {$afternoonCond} THEN 0 ELSE 1 END) AS morning_count,
-                       SUM(CASE WHEN {$afternoonCond} THEN 1 ELSE 0 END) AS afternoon_count
+                       {$startHmExpr} AS start_hm,
+                       {$finishHmExpr} AS finish_hm,
+                       {$slotTypeExpr} AS slot_type_name,
+                       COUNT(*) AS slot_total,
+                       SUM(CASE WHEN {$occupiedCond} THEN 1 ELSE 0 END) AS booked_count
                 FROM opd_qs_slot q
+                {$slotTypeJoinSql}
                 WHERE q.schedule_date::date = CAST(:target_date AS date)
-                  AND {$occupiedCond}
-                  {$extraWhere}
-                GROUP BY 1
-                LIMIT 300
+                  {$whereClause}
+                GROUP BY 1, 2, 3, 4
+                ORDER BY 1 ASC, 2 ASC, 3 ASC, 4 ASC
+                LIMIT 3000
             ";
-            $rows = DB::connection($this->connection)->select($sql, $bindings);
-            $splits = [];
-            foreach ($rows as $row) {
-                $code = trim((string) ($row->clinic_code ?? ''));
-                if ($code === '') {
-                    continue;
-                }
-                $splits[$code] = [
-                    'morning' => max(0, (int) ($row->morning_count ?? 0)),
-                    'afternoon' => max(0, (int) ($row->afternoon_count ?? 0)),
-                ];
-            }
+        };
 
-            return $splits;
+        try {
+            $rows = DB::connection($this->connection)->select($buildSlotSql($extraWhere), $bindings);
+            if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+                $fbBindings = $bindings;
+                unset($fbBindings['tmpl_type_id']);
+                $fbWhere = str_replace(' AND q.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
+                $rows = DB::connection($this->connection)->select($buildSlotSql($fbWhere), $fbBindings);
+            }
         } catch (\Throwable $e) {
             return [];
         }
+
+        $rawByClinic = [];
+        foreach ($rows as $row) {
+            $cCode = trim((string) ($row->clinic_code ?? ''));
+            if ($cCode === '') {
+                continue;
+            }
+            $startHm = trim((string) ($row->start_hm ?? ''));
+            $finishHm = trim((string) ($row->finish_hm ?? ''));
+            $typeName = trim((string) ($row->slot_type_name ?? ''));
+            $slotTotal = max(0, (int) ($row->slot_total ?? 0));
+            $booked = max(0, (int) ($row->booked_count ?? 0));
+            if ($slotTotal <= 0) {
+                continue;
+            }
+            $rawByClinic[$cCode][] = [
+                'start_hm' => $startHm,
+                'finish_hm' => $finishHm,
+                'slot_type_name' => $typeName,
+                'slot_total' => $slotTotal,
+                'booked_count' => $booked,
+            ];
+        }
+
+        $result = [];
+        foreach ($rawByClinic as $cCode => $entries) {
+            $morning = 0;
+            $afternoon = 0;
+            foreach ($entries as $e) {
+                $hour = $this->parseHourFromHm($e['start_hm']);
+                if ($hour >= 12) {
+                    $afternoon += $e['booked_count'];
+                } else {
+                    $morning += $e['booked_count'];
+                }
+            }
+
+            $groupedHourly = count($entries) > 16;
+            $finalEntries = [];
+
+            if ($groupedHourly) {
+                $buckets = [];
+                foreach ($entries as $e) {
+                    $hour = $this->parseHourFromHm($e['start_hm']);
+                    $nextHour = min(23, $hour + 1);
+                    $label = sprintf('%02d:00-%02d:00', $hour, $nextHour);
+                    $key = sprintf('%02d|%s', $hour, $e['slot_type_name']);
+                    if (!isset($buckets[$key])) {
+                        $buckets[$key] = [
+                            'sort_key' => $key,
+                            'time_label' => $label,
+                            'period' => $hour >= 12 ? 'afternoon' : 'morning',
+                            'slot_type_name' => $e['slot_type_name'],
+                            'slot_total' => 0,
+                            'booked_count' => 0,
+                        ];
+                    }
+                    $buckets[$key]['slot_total'] += $e['slot_total'];
+                    $buckets[$key]['booked_count'] += $e['booked_count'];
+                }
+                ksort($buckets);
+                $finalEntries = array_values($buckets);
+            } else {
+                foreach ($entries as $e) {
+                    $hour = $this->parseHourFromHm($e['start_hm']);
+                    $s = $e['start_hm'] !== '' ? $e['start_hm'] : '08:00';
+                    $f = $e['finish_hm'];
+                    $label = ($f !== '' && $f !== $s) ? ($s . '-' . $f) : $s;
+                    $finalEntries[] = [
+                        'time_label' => $label,
+                        'period' => $hour >= 12 ? 'afternoon' : 'morning',
+                        'slot_type_name' => $e['slot_type_name'],
+                        'slot_total' => $e['slot_total'],
+                        'booked_count' => $e['booked_count'],
+                    ];
+                }
+            }
+
+            $timeSlots = [];
+            foreach ($finalEntries as $fe) {
+                $stTotal = max(0, (int) $fe['slot_total']);
+                $stBooked = max(0, (int) $fe['booked_count']);
+                $stAvail = max(0, $stTotal - $stBooked);
+                $stPct = $stTotal > 0 ? round(($stBooked / $stTotal) * 100, 1) : 0.0;
+                $stStatus = $this->classifyStatus($isHoliday, $stBooked, $stTotal, $stPct, $stAvail);
+
+                $timeSlots[] = [
+                    'time_label' => (string) $fe['time_label'],
+                    'period' => (string) $fe['period'],
+                    'slot_type_name' => (string) $fe['slot_type_name'],
+                    'slot_total' => $stTotal,
+                    'booked_count' => $stBooked,
+                    'available_count' => $stAvail,
+                    'utilization_pct' => $stPct,
+                    'status' => $stStatus,
+                ];
+            }
+
+            $result[$cCode] = [
+                'morning' => $morning,
+                'afternoon' => $afternoon,
+                'grouped_hourly' => $groupedHourly,
+                'time_slots' => $timeSlots,
+            ];
+        }
+
+        return $result;
+    }
+
+    private function parseHourFromHm(string $hm): int
+    {
+        if (preg_match('/^(\d{2})/', $hm, $m)) {
+            $h = (int) $m[1];
+            if ($h >= 0 && $h <= 23) {
+                return $h;
+            }
+        }
+
+        return 8;
     }
 
     /**
@@ -1915,6 +2067,7 @@ class AppointmentCapacityService
         $holidays = $this->fetchHolidays($dateIso, $dateIso);
         $isHoliday = array_key_exists($dateIso, $holidays);
         $holidayName = $isHoliday ? $holidays[$dateIso] : null;
+        $slotDetails = $this->fetchClinicSlotDetails($dateIso, $clinicFilter, $isHoliday);
 
         $items = [];
         $totalBooked = 0;
@@ -1943,6 +2096,10 @@ class AppointmentCapacityService
                 $totalAvailSum += $availableSlots;
             }
 
+            $detail = $slotDetails[$cCode] ?? [
+                'grouped_hourly' => false,
+                'time_slots' => [],
+            ];
             $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
 
             $items[] = [
@@ -1957,6 +2114,8 @@ class AppointmentCapacityService
                 'available_slots' => $availableSlots,
                 'utilization_pct' => $utilizationPct,
                 'status' => $status,
+                'slots_grouped_hourly' => $detail['grouped_hourly'],
+                'time_slots' => $detail['time_slots'],
             ];
         }
 

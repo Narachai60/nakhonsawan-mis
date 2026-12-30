@@ -62,7 +62,11 @@
     var elDayQuota = document.getElementById('apptDayQuota');
     var elDayAvail = document.getElementById('apptDayAvail');
     var elDayLoading = document.getElementById('apptDayLoading');
-    var elDayTbody = document.getElementById('apptDayTbody');
+    var elDayCards = document.getElementById('apptDayCards');
+    var elClinicPills = document.getElementById('apptClinicPills');
+    var slotFilterButtons = document.querySelectorAll('[data-slot-filter]');
+    var activeSlotFilter = 'all';
+    var lastDayPayload = null;
 
     function initWindowToken() {
         var meta = document.querySelector('meta[name="appt-window-token"]');
@@ -98,11 +102,12 @@
     }
 
     function wipeSensitiveDom() {
+        lastDayPayload = null;
         if (elCalendarGrid) {
             elCalendarGrid.replaceChildren();
         }
-        if (elDayTbody) {
-            elDayTbody.replaceChildren();
+        if (elDayCards) {
+            elDayCards.replaceChildren();
         }
         if (elKpiBooked) { elKpiBooked.textContent = '-'; }
         if (elKpiQuota) { elKpiQuota.textContent = '-'; }
@@ -446,6 +451,14 @@
                     metaEl.textContent = 'ยังไม่มีนัด';
                 }
                 cell.appendChild(metaEl);
+
+                var fullClinicsCnt = Number(d.full_clinics_count || 0);
+                if (fullClinicsCnt > 0 && currentFilters().clinic === '' && status !== 'full') {
+                    var fullTag = document.createElement('span');
+                    fullTag.className = 'day-full-clinics-tag';
+                    fullTag.textContent = 'เต็ม ' + formatNumber(fullClinicsCnt) + ' คลินิก';
+                    cell.appendChild(fullTag);
+                }
             }
 
             (function (pickedDate) {
@@ -475,13 +488,91 @@
         }
     }
 
+    function syncClinicPills(selectedCode) {
+        if (!elClinicPills) {
+            return;
+        }
+        var pills = elClinicPills.querySelectorAll('.clinic-pill');
+        for (var i = 0; i < pills.length; i += 1) {
+            var pill = pills[i];
+            var code = String(pill.getAttribute('data-clinic-code') || '');
+            if (code === selectedCode) {
+                pill.classList.add('is-active');
+            } else {
+                pill.classList.remove('is-active');
+            }
+        }
+    }
+
+    function applyClinicSelection(clinicCode) {
+        var code = String(clinicCode || '');
+        if (elClinicFilter) {
+            var found = false;
+            for (var i = 0; i < elClinicFilter.options.length; i += 1) {
+                if (elClinicFilter.options[i].value === code) {
+                    found = true;
+                    break;
+                }
+            }
+            if (found || code === '') {
+                elClinicFilter.value = code;
+            }
+        }
+        syncClinicPills(code);
+        loadMonth(currentMonth);
+    }
+
+    function createSlotChip(slot) {
+        var chip = document.createElement('div');
+        var st = String(slot.status || 'available');
+        chip.className = 'slot-chip st-' + st;
+
+        var timeEl = document.createElement('div');
+        timeEl.className = 'slot-chip-time';
+        timeEl.textContent = String(slot.time_label || '-');
+        chip.appendChild(timeEl);
+
+        if (slot.slot_type_name && String(slot.slot_type_name).trim() !== '') {
+            var typeEl = document.createElement('div');
+            typeEl.className = 'slot-chip-type';
+            typeEl.textContent = String(slot.slot_type_name);
+            typeEl.title = String(slot.slot_type_name);
+            chip.appendChild(typeEl);
+        }
+
+        var countsRow = document.createElement('div');
+        countsRow.className = 'slot-chip-counts';
+
+        var availEl = document.createElement('span');
+        availEl.className = 'slot-chip-avail';
+        var availCnt = Number(slot.available_count || 0);
+        var totalCnt = Number(slot.slot_total || 0);
+        var bookedCnt = Number(slot.booked_count || 0);
+        if (availCnt <= 0) {
+            availEl.textContent = 'เต็ม (' + formatNumber(bookedCnt) + '/' + formatNumber(totalCnt) + ')';
+        } else {
+            availEl.textContent = 'ว่าง ' + formatNumber(availCnt) + '/' + formatNumber(totalCnt);
+        }
+        countsRow.appendChild(availEl);
+
+        var bookedEl = document.createElement('span');
+        bookedEl.className = 'slot-chip-booked';
+        bookedEl.textContent = 'จอง ' + formatNumber(bookedCnt);
+        countsRow.appendChild(bookedEl);
+
+        chip.appendChild(countsRow);
+        return chip;
+    }
+
     function renderDayBreakdown(payload) {
+        lastDayPayload = payload;
+
         if (elDayTitle) {
             elDayTitle.textContent = payload.date_th || payload.date || '-';
         }
         if (elDaySubtitle) {
             elDaySubtitle.textContent = payload.quota_available_in_hosxp
-                ? 'แสดงยอดนัดเทียบโควตาจาก HOSxP (Zero-PII)'
+                ? 'แสดงความจุและช่วงเวลา (Slot) รายคลินิกจาก HOSxP (Zero-PII)'
                 : 'แสดงยอดนัดรายคลินิก/แผนกจาก HOSxP (ไม่พบโควตาในฐานข้อมูล)';
         }
 
@@ -510,94 +601,208 @@
                 : formatNumber(sum.available_slots);
         }
 
-        if (!elDayTbody) {
+        if (!elDayCards) {
             return;
         }
 
         var items = Array.isArray(payload.items) ? payload.items : [];
         if (items.length === 0) {
-            var emptyTr = document.createElement('tr');
-            var emptyTd = document.createElement('td');
-            emptyTd.setAttribute('colspan', '5');
-            emptyTd.className = 'appt-empty-cell';
-            emptyTd.textContent = 'ไม่พบรายการนัดหมายในวันที่เลือกตามเงื่อนไขตัวกรอง';
-            emptyTr.appendChild(emptyTd);
-            elDayTbody.replaceChildren(emptyTr);
+            var emptyBox = document.createElement('div');
+            emptyBox.className = 'appt-empty-cell';
+            emptyBox.textContent = 'ไม่พบรายการนัดหมายในวันที่เลือกตามเงื่อนไขตัวกรอง';
+            elDayCards.replaceChildren(emptyBox);
             return;
         }
 
+        var selectedClinicFilter = currentFilters().clinic;
         var frag = document.createDocumentFragment();
+
         for (var i = 0; i < items.length; i += 1) {
             var item = items[i];
-            var tr = document.createElement('tr');
+            var st = String(item.status || 'empty');
+            var card = document.createElement('article');
+            card.className = 'clinic-card st-' + st;
 
-            var tdName = document.createElement('td');
-            var primary = document.createElement('div');
-            primary.className = 'clinic-primary';
-            primary.textContent = (item.clinic_name && item.clinic_name !== '-')
+            var head = document.createElement('div');
+            head.className = 'clinic-card-head';
+
+            var titleWrap = document.createElement('div');
+            var titleEl = document.createElement('div');
+            titleEl.className = 'clinic-card-title';
+            titleEl.textContent = (item.clinic_name && item.clinic_name !== '-')
                 ? String(item.clinic_name)
                 : (item.dep_name ? String(item.dep_name) : 'ไม่ระบุคลินิก');
-            tdName.appendChild(primary);
+            titleWrap.appendChild(titleEl);
 
-            var subTextParts = [];
+            var subParts = [];
             if (item.clinic_code && item.clinic_code !== '-') {
-                subTextParts.push('คลินิก ' + String(item.clinic_code));
+                subParts.push('คลินิก ' + String(item.clinic_code));
             }
-            if (item.dep_name && item.dep_name !== '-' && item.dep_name !== primary.textContent) {
-                subTextParts.push(String(item.dep_name));
+            if (item.dep_name && item.dep_name !== '-' && item.dep_name !== titleEl.textContent) {
+                subParts.push(String(item.dep_name));
             } else if (item.depcode && item.depcode !== '-') {
-                subTextParts.push('แผนก ' + String(item.depcode));
+                subParts.push('แผนก ' + String(item.depcode));
             }
-            if (subTextParts.length > 0) {
-                var sub = document.createElement('div');
-                sub.className = 'clinic-sub';
-                sub.textContent = subTextParts.join(' • ');
-                tdName.appendChild(sub);
-            }
-            tr.appendChild(tdName);
-
-            var tdBooked = document.createElement('td');
-            tdBooked.className = 'num';
-            var bookedStrong = document.createElement('strong');
-            bookedStrong.textContent = formatNumber(item.booked_count || 0);
-            tdBooked.appendChild(bookedStrong);
-
             var morningCnt = Number(item.morning_count || 0);
             var afternoonCnt = Number(item.afternoon_count || 0);
             if ((morningCnt + afternoonCnt) > 0) {
-                var splitEl = document.createElement('span');
-                splitEl.className = 'split-sub';
-                splitEl.textContent = 'เช้า ' + formatNumber(morningCnt) + ' / บ่าย ' + formatNumber(afternoonCnt);
-                tdBooked.appendChild(splitEl);
+                subParts.push('เช้า ' + formatNumber(morningCnt) + ' • บ่าย ' + formatNumber(afternoonCnt));
             }
-            tr.appendChild(tdBooked);
+            if (subParts.length > 0) {
+                var subEl = document.createElement('div');
+                subEl.className = 'clinic-card-sub';
+                subEl.textContent = subParts.join(' • ');
+                titleWrap.appendChild(subEl);
+            }
+            head.appendChild(titleWrap);
 
-            var tdQuota = document.createElement('td');
-            tdQuota.className = 'num';
-            tdQuota.textContent = (item.quota_limit === null || item.quota_limit === undefined)
-                ? 'ไม่ระบุ'
-                : formatNumber(item.quota_limit);
-            tr.appendChild(tdQuota);
+            var actions = document.createElement('div');
+            actions.className = 'clinic-card-actions';
 
-            var tdAvail = document.createElement('td');
-            tdAvail.className = 'num';
-            tdAvail.textContent = (item.available_slots === null || item.available_slots === undefined)
-                ? '-'
-                : formatNumber(item.available_slots);
-            tr.appendChild(tdAvail);
+            if (item.clinic_code && selectedClinicFilter === '') {
+                var focusBtn = document.createElement('button');
+                focusBtn.type = 'button';
+                focusBtn.className = 'clinic-focus-btn';
+                focusBtn.textContent = 'ดูปฏิทินนี้';
+                (function (cCode) {
+                    focusBtn.addEventListener('click', function () {
+                        applyClinicSelection(cCode);
+                    });
+                }(String(item.clinic_code)));
+                actions.appendChild(focusBtn);
+            }
 
-            var tdStatus = document.createElement('td');
             var badge = document.createElement('span');
-            var st = String(item.status || 'empty');
             badge.className = 'status-badge st-' + st;
             badge.textContent = statusThaiLabel(st);
-            tdStatus.appendChild(badge);
-            tr.appendChild(tdStatus);
+            actions.appendChild(badge);
+            head.appendChild(actions);
+            card.appendChild(head);
 
-            frag.appendChild(tr);
+            var booked = Number(item.booked_count || 0);
+            var hasQuota = item.quota_limit !== null && item.quota_limit !== undefined && Number(item.quota_limit) > 0;
+            var quota = hasQuota ? Number(item.quota_limit) : 0;
+            var avail = (item.available_slots !== null && item.available_slots !== undefined) ? Number(item.available_slots) : null;
+
+            var metricsRow = document.createElement('div');
+            metricsRow.className = 'clinic-metrics-row';
+
+            var numsWrap = document.createElement('div');
+            numsWrap.className = 'clinic-metrics-nums';
+
+            var bookedSpan = document.createElement('span');
+            bookedSpan.textContent = 'นัดแล้ว ' + formatNumber(booked);
+            numsWrap.appendChild(bookedSpan);
+
+            var quotaSpan = document.createElement('span');
+            quotaSpan.textContent = hasQuota ? ('โควตา ' + formatNumber(quota)) : 'ไม่ระบุโควตา';
+            numsWrap.appendChild(quotaSpan);
+
+            metricsRow.appendChild(numsWrap);
+
+            if (hasQuota && avail !== null) {
+                var availSpan = document.createElement('span');
+                availSpan.className = 'clinic-metric-avail' + (avail <= 0 ? ' is-zero' : '');
+                availSpan.textContent = avail > 0 ? ('คงเหลือว่าง ' + formatNumber(avail) + ' ช่อง') : 'เต็มแล้ว (ว่าง 0)';
+                metricsRow.appendChild(availSpan);
+            }
+            card.appendChild(metricsRow);
+
+            if (hasQuota) {
+                var prog = document.createElement('progress');
+                prog.className = 'clinic-progress st-' + st;
+                prog.setAttribute('max', String(quota));
+                prog.setAttribute('value', String(Math.min(quota, Math.max(booked, quota - (avail !== null ? avail : 0)))));
+                card.appendChild(prog);
+            }
+
+            // Per-clinic time slots from opd_qs_slot
+            var rawSlots = Array.isArray(item.time_slots) ? item.time_slots : [];
+            if (rawSlots.length > 0) {
+                var filteredSlots = [];
+                for (var sIdx = 0; sIdx < rawSlots.length; sIdx += 1) {
+                    var sl = rawSlots[sIdx];
+                    var slAvail = Number(sl.available_count || 0);
+                    if (activeSlotFilter === 'available' && slAvail <= 0) {
+                        continue;
+                    }
+                    if (activeSlotFilter === 'full' && slAvail > 0) {
+                        continue;
+                    }
+                    filteredSlots.push(sl);
+                }
+
+                var slotsSec = document.createElement('div');
+                slotsSec.className = 'clinic-slots-section';
+
+                var slotsLabel = document.createElement('div');
+                slotsLabel.className = 'clinic-slots-label';
+                var labelLeft = document.createElement('span');
+                labelLeft.textContent = item.slots_grouped_hourly
+                    ? 'ช่วงเวลานัด (สรุปรายชั่วโมงจาก HOSxP)'
+                    : 'ช่วงเวลานัดจริงจาก HOSxP (Slot เวลา)';
+                slotsLabel.appendChild(labelLeft);
+
+                var labelRight = document.createElement('span');
+                labelRight.textContent = formatNumber(filteredSlots.length) + ' / ' + formatNumber(rawSlots.length) + ' ช่วง';
+                slotsLabel.appendChild(labelRight);
+                slotsSec.appendChild(slotsLabel);
+
+                if (filteredSlots.length === 0) {
+                    var emptySlots = document.createElement('div');
+                    emptySlots.className = 'clinic-slots-empty';
+                    emptySlots.textContent = activeSlotFilter === 'available'
+                        ? 'ไม่มีช่วงเวลาว่างในคลินิกนี้'
+                        : 'ไม่มีช่วงเวลาที่เต็มในคลินิกนี้';
+                    slotsSec.appendChild(emptySlots);
+                } else {
+                    var morningSlots = [];
+                    var afternoonSlots = [];
+                    for (var fIdx = 0; fIdx < filteredSlots.length; fIdx += 1) {
+                        if (filteredSlots[fIdx].period === 'afternoon') {
+                            afternoonSlots.push(filteredSlots[fIdx]);
+                        } else {
+                            morningSlots.push(filteredSlots[fIdx]);
+                        }
+                    }
+
+                    var periodGroups = [];
+                    if (morningSlots.length > 0) {
+                        periodGroups.push({ title: 'ช่วงเช้า (ก่อน 12:00)', list: morningSlots });
+                    }
+                    if (afternoonSlots.length > 0) {
+                        periodGroups.push({ title: 'ช่วงบ่าย (ตั้งแต่ 12:00)', list: afternoonSlots });
+                    }
+
+                    for (var gIdx = 0; gIdx < periodGroups.length; gIdx += 1) {
+                        var grp = periodGroups[gIdx];
+                        var grpWrap = document.createElement('div');
+                        grpWrap.className = 'slot-period-group';
+
+                        if (periodGroups.length > 1) {
+                            var grpTitle = document.createElement('div');
+                            grpTitle.className = 'slot-period-title';
+                            grpTitle.textContent = grp.title;
+                            grpWrap.appendChild(grpTitle);
+                        }
+
+                        var grid = document.createElement('div');
+                        grid.className = 'slot-grid';
+                        for (var cIdx = 0; cIdx < grp.list.length; cIdx += 1) {
+                            grid.appendChild(createSlotChip(grp.list[cIdx]));
+                        }
+                        grpWrap.appendChild(grid);
+                        slotsSec.appendChild(grpWrap);
+                    }
+                }
+
+                card.appendChild(slotsSec);
+            }
+
+            frag.appendChild(card);
         }
 
-        elDayTbody.replaceChildren(frag);
+        elDayCards.replaceChildren(frag);
     }
 
     function currentFilters() {
@@ -753,8 +958,33 @@
 
     if (elClinicFilter) {
         elClinicFilter.addEventListener('change', function () {
+            syncClinicPills(elClinicFilter.value);
             loadMonth(currentMonth);
         });
+    }
+
+    if (elClinicPills) {
+        elClinicPills.addEventListener('click', function (ev) {
+            var target = ev.target;
+            if (!target || !target.classList || !target.classList.contains('clinic-pill')) {
+                return;
+            }
+            applyClinicSelection(target.getAttribute('data-clinic-code') || '');
+        });
+    }
+
+    for (var sf = 0; sf < slotFilterButtons.length; sf += 1) {
+        (function (btn) {
+            btn.addEventListener('click', function () {
+                activeSlotFilter = String(btn.getAttribute('data-slot-filter') || 'all');
+                for (var j = 0; j < slotFilterButtons.length; j += 1) {
+                    slotFilterButtons[j].classList.toggle('is-active', slotFilterButtons[j] === btn);
+                }
+                if (lastDayPayload) {
+                    renderDayBreakdown(lastDayPayload);
+                }
+            });
+        }(slotFilterButtons[sf]));
     }
 
     if (elDepFilter) {

@@ -119,6 +119,17 @@
             </div>
         </section>
 
+        @if (count($resolvedClinics) > 0)
+            <section id="apptClinicPills" class="appt-clinic-pills" aria-label="เลือกคลินิกด่วน">
+                <button type="button" class="clinic-pill is-active" data-clinic-code="">ทุกคลินิก</button>
+                @foreach (array_slice($resolvedClinics, 0, 12) as $clinic)
+                    <button type="button" class="clinic-pill" data-clinic-code="{{ $clinic['code'] ?? '' }}">
+                        {{ ($clinic['code'] ?? '') !== '' ? ($clinic['code'] . ' ') : '' }}{{ $clinic['name'] ?? '-' }}
+                    </button>
+                @endforeach
+            </section>
+        @endif
+
         <section class="appt-legend" aria-label="คำอธิบายสถานะสี">
             <span class="legend-item"><span class="legend-dot dot-available"></span>ว่าง (&lt;80%)</span>
             <span class="legend-item"><span class="legend-dot dot-near"></span>ใกล้เต็ม (80–99%)</span>
@@ -197,25 +208,17 @@
                     </div>
                 </div>
 
-                <div id="apptDayLoading" class="appt-day-loading is-hidden">กำลังดึงรายละเอียดรายคลินิก...</div>
+                <div id="apptDayLoading" class="appt-day-loading is-hidden">กำลังดึงรายละเอียดรายคลินิกและช่วงเวลา...</div>
 
-                <div class="appt-table-wrap">
-                    <table id="apptDayTable" class="appt-day-table">
-                        <thead>
-                            <tr>
-                                <th>คลินิก / แผนก</th>
-                                <th class="num">นัดแล้ว (เช้า/บ่าย)</th>
-                                <th class="num">โควตา</th>
-                                <th class="num">ว่าง</th>
-                                <th>สถานะ</th>
-                            </tr>
-                        </thead>
-                        <tbody id="apptDayTbody">
-                            <tr>
-                                <td colspan="5" class="appt-empty-cell">เลือกวันที่บนปฏิทินเพื่อแสดงรายละเอียด</td>
-                            </tr>
-                        </tbody>
-                    </table>
+                <div class="appt-slot-filter-bar" role="group" aria-label="กรองช่วงเวลาที่แสดง">
+                    <span class="slot-filter-label">แสดงช่วงเวลา:</span>
+                    <button type="button" class="slot-filter-btn is-active" data-slot-filter="all">ทั้งหมด</button>
+                    <button type="button" class="slot-filter-btn" data-slot-filter="available">เฉพาะช่วงว่าง</button>
+                    <button type="button" class="slot-filter-btn" data-slot-filter="full">เฉพาะเต็มแล้ว</button>
+                </div>
+
+                <div id="apptDayCards" class="appt-clinic-cards">
+                    <div class="appt-empty-cell">เลือกวันที่บนปฏิทินเพื่อแสดงรายละเอียดคลินิกและช่วงเวลา</div>
                 </div>
             </aside>
         </section>
