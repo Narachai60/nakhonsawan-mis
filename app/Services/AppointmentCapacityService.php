@@ -38,6 +38,8 @@ class AppointmentCapacityService
     private const LABEL_UNSPEC_DEP = "\u{0E44}\u{0E21}\u{0E48}\u{0E23}\u{0E30}\u{0E1A}\u{0E38}\u{0E41}\u{0E1C}\u{0E19}\u{0E01}";
     private const LABEL_HOLIDAY_DEFAULT = "\u{0E27}\u{0E31}\u{0E19}\u{0E2B}\u{0E22}\u{0E38}\u{0E14}\u{0E23}\u{0E32}\u{0E0A}\u{0E01}\u{0E32}\u{0E23}";
     private const LABEL_QUOTA_YES = "\u{0E2D}\u{0E49}\u{0E32}\u{0E07}\u{0E2D}\u{0E34}\u{0E07}\u{0E42}\u{0E04}\u{0E27}\u{0E15}\u{0E32}\u{0E08}\u{0E23}\u{0E34}\u{0E07}\u{0E08}\u{0E32}\u{0E01}\u{0E10}\u{0E32}\u{0E19}\u{0E02}\u{0E49}\u{0E2D}\u{0E21}\u{0E39}\u{0E25} HOSxP (\u{0E2D}\u{0E48}\u{0E32}\u{0E19}\u{0E2D}\u{0E22}\u{0E48}\u{0E32}\u{0E07}\u{0E40}\u{0E14}\u{0E35}\u{0E22}\u{0E27})";
+    private const LABEL_QUOTA_SCHEDULE = "\u{0E2D}\u{0E49}\u{0E32}\u{0E07}\u{0E2D}\u{0E34}\u{0E07}\u{0E15}\u{0E32}\u{0E23}\u{0E32}\u{0E07}\u{0E42}\u{0E04}\u{0E27}\u{0E15}\u{0E32}\u{0E08}\u{0E23}\u{0E34}\u{0E07}\u{0E08}\u{0E32}\u{0E01} HOSxP (opd_queue_schedule \u{2022} \u{0E2D}\u{0E48}\u{0E32}\u{0E19}\u{0E2D}\u{0E22}\u{0E48}\u{0E32}\u{0E07}\u{0E40}\u{0E14}\u{0E35}\u{0E22}\u{0E27} Zero-PII)";
+    private const LABEL_QUOTA_SLOT = "\u{0E2D}\u{0E49}\u{0E32}\u{0E07}\u{0E2D}\u{0E34}\u{0E07}\u{0E15}\u{0E32}\u{0E23}\u{0E32}\u{0E07}\u{0E2A}\u{0E25}\u{0E47}\u{0E2D}\u{0E15}\u{0E08}\u{0E23}\u{0E34}\u{0E07}\u{0E08}\u{0E32}\u{0E01} HOSxP (opd_qs_slot \u{2022} \u{0E2D}\u{0E48}\u{0E32}\u{0E19}\u{0E2D}\u{0E22}\u{0E48}\u{0E32}\u{0E07}\u{0E40}\u{0E14}\u{0E35}\u{0E22}\u{0E27} Zero-PII)";
     private const LABEL_QUOTA_NO = "\u{0E10}\u{0E32}\u{0E19}\u{0E02}\u{0E49}\u{0E2D}\u{0E21}\u{0E39}\u{0E25} HOSxP \u{0E44}\u{0E21}\u{0E48}\u{0E44}\u{0E14}\u{0E49}\u{0E01}\u{0E33}\u{0E2B}\u{0E19}\u{0E14}\u{0E40}\u{0E1E}\u{0E14}\u{0E32}\u{0E19}\u{0E42}\u{0E04}\u{0E27}\u{0E15}\u{0E32}\u{0E19}\u{0E31}\u{0E14}\u{0E2B}\u{0E21}\u{0E32}\u{0E22}\u{0E43}\u{0E19}\u{0E15}\u{0E32}\u{0E23}\u{0E32}\u{0E07}\u{0E04}\u{0E25}\u{0E34}\u{0E19}\u{0E34}\u{0E01} \u{0E41}\u{0E2A}\u{0E14}\u{0E07}\u{0E08}\u{0E33}\u{0E19}\u{0E27}\u{0E19}\u{0E1C}\u{0E39}\u{0E49}\u{0E1B}\u{0E48}\u{0E27}\u{0E22}\u{0E19}\u{0E31}\u{0E14}\u{0E08}\u{0E23}\u{0E34}\u{0E07} (Zero-PII)";
     private const THAI_CANCEL_TOKEN = "\u{0E22}\u{0E01}\u{0E40}\u{0E25}\u{0E34}\u{0E01}";
 
@@ -59,6 +61,8 @@ class AppointmentCapacityService
 
     private int $dataCacheTtl;
 
+    private ?int $scheduleTmplTypeId;
+
     /**
      * @var array<string, array<int, string>>
      */
@@ -78,107 +82,165 @@ class AppointmentCapacityService
         $this->connection = (string) ($this->config['connection'] ?? 'pgsql');
         $this->timezone = (string) ($this->config['timezone'] ?? 'Asia/Bangkok');
         $this->lookbackDays = max(1, (int) ($this->config['lookback_days'] ?? 31));
-        $this->lookaheadDays = max(7, (int) ($this->config['lookahead_days'] ?? 180));
+        $this->lookaheadDays = max(7, (int) ($this->config['lookahead_days'] ?? 365));
         $this->warnPct = max(1, min(99, (int) ($this->config['warn_pct'] ?? 80)));
         $this->fullPct = max($this->warnPct, (int) ($this->config['full_pct'] ?? 100));
         $this->schemaCacheTtl = max(60, (int) ($this->config['schema_cache_ttl'] ?? 900));
         $this->dataCacheTtl = max(15, (int) ($this->config['data_cache_ttl'] ?? 60));
+        $rawTypeId = $this->config['schedule_tmpl_type_id'] ?? 2;
+        $this->scheduleTmplTypeId = ($rawTypeId !== null && $rawTypeId !== '' && is_numeric($rawTypeId))
+            ? (int) $rawTypeId
+            : null;
     }
 
     /**
-     * Fetch active clinics and departments appearing in oapp over [-30d, +90d].
+     * Fetch active clinics and departments from opd_queue_schedule (primary) and oapp (fallback).
      *
      * @return array{clinics: array<int, array{code: string, name: string}>, departments: array<int, array{code: string, name: string}>}
      */
     public function getFilterOptions(): array
     {
-        $cacheKey = 'appt_capacity:filters:v1:' . $this->connection;
+        $cacheKey = 'appt_capacity:filters:v2:' . $this->connection;
 
         return $this->rememberCache($cacheKey, $this->schemaCacheTtl, function (): array {
             try {
-                $oappCols = $this->getTableColumns('oapp');
-                if ($oappCols === []) {
-                    return ['clinics' => [], 'departments' => []];
-                }
-
                 $tz = new DateTimeZone($this->timezone);
                 $today = new DateTimeImmutable('today', $tz);
                 $startDate = $today->modify('-30 days')->format('Y-m-d');
-                $endDate = $today->modify('+90 days')->format('Y-m-d');
-
-                $excludedIds = $this->resolveExcludedStatusIds();
-                $statusClause = $this->buildExcludedStatusClause($oappCols, $excludedIds);
-                $clinicExpr = $this->textExpr('a', $oappCols, 'clinic');
-                $depExpr = $this->textExpr('a', $oappCols, 'depcode');
-                $dateExpr = $this->dateExpr('a', $oappCols, 'nextdate');
+                $endDate = $today->modify('+180 days')->format('Y-m-d');
 
                 $db = DB::connection($this->connection);
-                $clinics = [];
+                $clinicMap = [];
                 $departments = [];
 
                 $clinicCols = $this->getTableColumns('clinic');
-                if ($clinicCols !== [] && in_array('clinic', $clinicCols, true) && in_array('name', $clinicCols, true)) {
+                $hasClinicMaster = in_array('clinic', $clinicCols, true) && in_array('name', $clinicCols, true);
+
+                // Primary: opd_queue_schedule clinic/slot master list
+                $schedCols = $this->getTableColumns('opd_queue_schedule');
+                if ($this->hasQueueScheduleColumns($schedCols)) {
+                    $codeExpr = "BTRIM(COALESCE(s.doctor_code::text, ''))";
+                    $descExpr = in_array('description_name', $schedCols, true)
+                        ? "NULLIF(BTRIM(COALESCE(s.description_name::text, '')), '')"
+                        : 'NULL';
+                    $joinSql = $hasClinicMaster ? "LEFT JOIN clinic c ON BTRIM(c.clinic::text) = {$codeExpr}" : '';
+                    $nameExpr = $hasClinicMaster
+                        ? "COALESCE(NULLIF(BTRIM(c.name::text), ''), {$descExpr}, {$codeExpr})"
+                        : "COALESCE({$descExpr}, {$codeExpr})";
+
+                    $schedBindings = [
+                        'start_date' => $startDate,
+                        'end_date' => $endDate,
+                    ];
+                    $tmplWhere = '';
+                    if ($this->scheduleTmplTypeId !== null && in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true)) {
+                        $tmplWhere = ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+                        $schedBindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+                    }
+
                     $sql = "
-                        SELECT {$clinicExpr} AS code,
-                               COALESCE(NULLIF(BTRIM(c.name::text), ''), {$clinicExpr}) AS name
-                        FROM oapp a
-                        LEFT JOIN clinic c ON BTRIM(c.clinic::text) = {$clinicExpr}
-                        WHERE {$dateExpr} >= CAST(:start_date AS date)
-                          AND {$dateExpr} <= CAST(:end_date AS date)
-                          AND {$clinicExpr} <> ''
-                          {$statusClause['sql']}
-                        GROUP BY {$clinicExpr}, c.name
+                        SELECT {$codeExpr} AS code,
+                               {$nameExpr} AS name
+                        FROM opd_queue_schedule s
+                        {$joinSql}
+                        WHERE s.schedule_date::date >= CAST(:start_date AS date)
+                          AND s.schedule_date::date <= CAST(:end_date AS date)
+                          AND {$codeExpr} <> ''
+                          {$tmplWhere}
+                        GROUP BY 1, 2
                         ORDER BY name ASC, code ASC
                         LIMIT 300
                     ";
-                    $rows = $db->select($sql, array_merge([
-                        'start_date' => $startDate,
-                        'end_date' => $endDate,
-                    ], $statusClause['bindings']));
-
+                    $rows = $db->select($sql, $schedBindings);
                     foreach ($rows as $row) {
                         $code = trim((string) ($row->code ?? ''));
-                        if ($code === '') {
+                        if ($code === '' || isset($clinicMap[$code])) {
                             continue;
                         }
-                        $clinics[] = [
+                        $clinicMap[$code] = [
                             'code' => $code,
                             'name' => trim((string) ($row->name ?? $code)),
                         ];
                     }
                 }
 
-                $depCols = $this->getTableColumns('kskdepartment');
-                if ($depCols !== [] && in_array('depcode', $depCols, true) && in_array('department', $depCols, true)) {
-                    $sql = "
-                        SELECT {$depExpr} AS code,
-                               COALESCE(NULLIF(BTRIM(d.department::text), ''), {$depExpr}) AS name
-                        FROM oapp a
-                        LEFT JOIN kskdepartment d ON BTRIM(d.depcode::text) = {$depExpr}
-                        WHERE {$dateExpr} >= CAST(:start_date AS date)
-                          AND {$dateExpr} <= CAST(:end_date AS date)
-                          AND {$depExpr} <> ''
-                          {$statusClause['sql']}
-                        GROUP BY {$depExpr}, d.department
-                        ORDER BY name ASC, code ASC
-                        LIMIT 300
-                    ";
-                    $rows = $db->select($sql, array_merge([
-                        'start_date' => $startDate,
-                        'end_date' => $endDate,
-                    ], $statusClause['bindings']));
+                // Secondary / merge: oapp clinics & departments
+                $oappCols = $this->getTableColumns('oapp');
+                if ($oappCols !== []) {
+                    $excludedIds = $this->resolveExcludedStatusIds();
+                    $statusClause = $this->buildExcludedStatusClause($oappCols, $excludedIds);
+                    $clinicExpr = $this->textExpr('a', $oappCols, 'clinic');
+                    $depExpr = $this->textExpr('a', $oappCols, 'depcode');
+                    $dateExpr = $this->dateExpr('a', $oappCols, 'nextdate');
 
-                    foreach ($rows as $row) {
-                        $code = trim((string) ($row->code ?? ''));
-                        if ($code === '') {
-                            continue;
+                    if ($hasClinicMaster) {
+                        $sql = "
+                            SELECT {$clinicExpr} AS code,
+                                   COALESCE(NULLIF(BTRIM(c.name::text), ''), {$clinicExpr}) AS name
+                            FROM oapp a
+                            LEFT JOIN clinic c ON BTRIM(c.clinic::text) = {$clinicExpr}
+                            WHERE {$dateExpr} >= CAST(:start_date AS date)
+                              AND {$dateExpr} <= CAST(:end_date AS date)
+                              AND {$clinicExpr} <> ''
+                              {$statusClause['sql']}
+                            GROUP BY {$clinicExpr}, c.name
+                            ORDER BY name ASC, code ASC
+                            LIMIT 300
+                        ";
+                        $rows = $db->select($sql, array_merge([
+                            'start_date' => $startDate,
+                            'end_date' => $endDate,
+                        ], $statusClause['bindings']));
+
+                        foreach ($rows as $row) {
+                            $code = trim((string) ($row->code ?? ''));
+                            if ($code === '' || isset($clinicMap[$code])) {
+                                continue;
+                            }
+                            $clinicMap[$code] = [
+                                'code' => $code,
+                                'name' => trim((string) ($row->name ?? $code)),
+                            ];
                         }
-                        $departments[] = [
-                            'code' => $code,
-                            'name' => trim((string) ($row->name ?? $code)),
-                        ];
+                    }
+
+                    $depCols = $this->getTableColumns('kskdepartment');
+                    if ($depCols !== [] && in_array('depcode', $depCols, true) && in_array('department', $depCols, true)) {
+                        $sql = "
+                            SELECT {$depExpr} AS code,
+                                   COALESCE(NULLIF(BTRIM(d.department::text), ''), {$depExpr}) AS name
+                            FROM oapp a
+                            LEFT JOIN kskdepartment d ON BTRIM(d.depcode::text) = {$depExpr}
+                            WHERE {$dateExpr} >= CAST(:start_date AS date)
+                              AND {$dateExpr} <= CAST(:end_date AS date)
+                              AND {$depExpr} <> ''
+                              {$statusClause['sql']}
+                            GROUP BY {$depExpr}, d.department
+                            ORDER BY name ASC, code ASC
+                            LIMIT 300
+                        ";
+                        $rows = $db->select($sql, array_merge([
+                            'start_date' => $startDate,
+                            'end_date' => $endDate,
+                        ], $statusClause['bindings']));
+
+                        foreach ($rows as $row) {
+                            $code = trim((string) ($row->code ?? ''));
+                            if ($code === '') {
+                                continue;
+                            }
+                            $departments[] = [
+                                'code' => $code,
+                                'name' => trim((string) ($row->name ?? $code)),
+                            ];
+                        }
                     }
                 }
+
+                $clinics = array_values($clinicMap);
+                usort($clinics, static function (array $a, array $b): int {
+                    return strcmp($a['name'], $b['name']) ?: strcmp($a['code'], $b['code']);
+                });
 
                 return [
                     'clinics' => $clinics,
@@ -219,7 +281,7 @@ class AppointmentCapacityService
         $clinicFilter = $this->sanitizeCode($filters['clinic'] ?? '');
         $depFilter = $this->sanitizeCode($filters['depcode'] ?? '');
 
-        $cacheKey = 'appt_capacity:month:v1:' . md5(json_encode([
+        $cacheKey = 'appt_capacity:month:v2:' . md5(json_encode([
             $this->connection,
             $yearMonth,
             $clinicFilter,
@@ -239,6 +301,38 @@ class AppointmentCapacityService
         ): array {
             $startIso = $monthStart->format('Y-m-d');
             $endIso = $monthEnd->format('Y-m-d');
+
+            // Primary source: opd_queue_schedule (exact HOSxP slot_count / confirm_count / available_count)
+            $scheduleResult = $this->tryMonthlyFromQueueSchedule(
+                $yearMonth,
+                $year,
+                $month,
+                $daysInMonth,
+                $startIso,
+                $endIso,
+                $clinicFilter,
+                $depFilter,
+                $tz
+            );
+            if ($scheduleResult !== null) {
+                return $scheduleResult;
+            }
+
+            // Secondary source: opd_qs_slot (granular slot_total / slot_busy / slot_register)
+            $slotResult = $this->tryMonthlyFromQsSlot(
+                $yearMonth,
+                $year,
+                $month,
+                $daysInMonth,
+                $startIso,
+                $endIso,
+                $clinicFilter,
+                $depFilter,
+                $tz
+            );
+            if ($slotResult !== null) {
+                return $slotResult;
+            }
 
             try {
                 $oappCols = $this->getTableColumns('oapp');
@@ -425,7 +519,7 @@ class AppointmentCapacityService
         $clinicFilter = $this->sanitizeCode($filters['clinic'] ?? '');
         $depFilter = $this->sanitizeCode($filters['depcode'] ?? '');
 
-        $cacheKey = 'appt_capacity:day:v1:' . md5(json_encode([
+        $cacheKey = 'appt_capacity:day:v2:' . md5(json_encode([
             $this->connection,
             $dateIso,
             $clinicFilter,
@@ -441,6 +535,32 @@ class AppointmentCapacityService
             $clinicFilter,
             $depFilter
         ): array {
+            // Primary source: opd_queue_schedule + optional opd_qs_slot morning/afternoon breakdown
+            $scheduleDay = $this->tryDayBreakdownFromQueueSchedule(
+                $dateIso,
+                $year,
+                $month,
+                $day,
+                $clinicFilter,
+                $depFilter
+            );
+            if ($scheduleDay !== null) {
+                return $scheduleDay;
+            }
+
+            // Secondary source: opd_qs_slot day breakdown
+            $slotDay = $this->tryDayBreakdownFromQsSlot(
+                $dateIso,
+                $year,
+                $month,
+                $day,
+                $clinicFilter,
+                $depFilter
+            );
+            if ($slotDay !== null) {
+                return $slotDay;
+            }
+
             $weekday = (int) $targetDate->format('w');
 
             try {
@@ -1032,24 +1152,828 @@ class AppointmentCapacityService
         return null;
     }
 
-    private function classifyStatus(bool $isHoliday, int $booked, ?int $quotaLimit, ?float $utilizationPct): string
-    {
+    private function classifyStatus(
+        bool $isHoliday,
+        int $booked,
+        ?int $quotaLimit,
+        ?float $utilizationPct,
+        ?int $availableSlots = null
+    ): string {
         if ($isHoliday) {
             return 'holiday';
         }
 
-        if ($quotaLimit !== null && $quotaLimit > 0 && $utilizationPct !== null) {
-            if ($utilizationPct >= $this->fullPct) {
+        if ($quotaLimit !== null && $quotaLimit > 0) {
+            if ($availableSlots !== null && $availableSlots <= 0) {
                 return 'full';
             }
-            if ($utilizationPct >= $this->warnPct) {
-                return 'near_full';
+            if ($utilizationPct !== null) {
+                if ($utilizationPct >= $this->fullPct) {
+                    return 'full';
+                }
+                if ($utilizationPct >= $this->warnPct) {
+                    return 'near_full';
+                }
             }
 
             return 'available';
         }
 
         return $booked > 0 ? 'no_quota' : 'empty';
+    }
+
+    /**
+     * @param array<int, string> $cols
+     */
+    private function hasQueueScheduleColumns(array $cols): bool
+    {
+        if ($cols === []) {
+            return false;
+        }
+
+        foreach (['schedule_date', 'doctor_code', 'slot_count', 'confirm_count', 'available_count'] as $req) {
+            if (!in_array($req, $cols, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Primary monthly calendar query using HOSxP opd_queue_schedule (Zero-PII, Read-Only).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function tryMonthlyFromQueueSchedule(
+        string $yearMonth,
+        int $year,
+        int $month,
+        int $daysInMonth,
+        string $startIso,
+        string $endIso,
+        string $clinicFilter,
+        string $depFilter,
+        DateTimeZone $tz
+    ): ?array {
+        $schedCols = $this->getTableColumns('opd_queue_schedule');
+        if (!$this->hasQueueScheduleColumns($schedCols)) {
+            return null;
+        }
+
+        $hasDepCol = in_array('depcode', $schedCols, true);
+        if ($depFilter !== '' && !$hasDepCol) {
+            return null;
+        }
+
+        $hasTmplTypeCol = in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true);
+
+        $bindings = [
+            'start_date' => $startIso,
+            'end_date' => $endIso,
+        ];
+        $extraWhere = '';
+        if ($this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+            $extraWhere .= ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+            $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+        }
+        if ($clinicFilter !== '') {
+            $extraWhere .= " AND BTRIM(COALESCE(s.doctor_code::text, '')) = :filter_clinic";
+            $bindings['filter_clinic'] = $clinicFilter;
+        }
+        if ($depFilter !== '' && $hasDepCol) {
+            $extraWhere .= " AND BTRIM(COALESCE(s.depcode::text, '')) = :filter_depcode";
+            $bindings['filter_depcode'] = $depFilter;
+        }
+
+        try {
+            $sql = "
+                SELECT TO_CHAR(s.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
+                       COUNT(DISTINCT BTRIM(COALESCE(s.doctor_code::text, ''))) AS clinic_count,
+                       COALESCE(SUM(COALESCE(s.slot_count, 0)), 0) AS slot_total,
+                       COALESCE(SUM(COALESCE(s.confirm_count, 0)), 0) AS booked_count,
+                       COALESCE(SUM(COALESCE(s.available_count, 0)), 0) AS remaining_count
+                FROM opd_queue_schedule s
+                WHERE s.schedule_date::date >= CAST(:start_date AS date)
+                  AND s.schedule_date::date <= CAST(:end_date AS date)
+                  {$extraWhere}
+                GROUP BY 1
+                ORDER BY 1 ASC
+            ";
+            $rows = DB::connection($this->connection)->select($sql, $bindings);
+
+            // If template type filter returned 0 rows, retry once without template type restriction
+            if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+                $fallbackBindings = $bindings;
+                unset($fallbackBindings['tmpl_type_id']);
+                $fallbackWhere = str_replace(' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
+                $fallbackSql = "
+                    SELECT TO_CHAR(s.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
+                           COUNT(DISTINCT BTRIM(COALESCE(s.doctor_code::text, ''))) AS clinic_count,
+                           COALESCE(SUM(COALESCE(s.slot_count, 0)), 0) AS slot_total,
+                           COALESCE(SUM(COALESCE(s.confirm_count, 0)), 0) AS booked_count,
+                           COALESCE(SUM(COALESCE(s.available_count, 0)), 0) AS remaining_count
+                    FROM opd_queue_schedule s
+                    WHERE s.schedule_date::date >= CAST(:start_date AS date)
+                      AND s.schedule_date::date <= CAST(:end_date AS date)
+                      {$fallbackWhere}
+                    GROUP BY 1
+                    ORDER BY 1 ASC
+                ";
+                $rows = DB::connection($this->connection)->select($fallbackSql, $fallbackBindings);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('AppointmentCapacityService opd_queue_schedule monthly query failed', [
+                'exception' => get_class($e),
+                'line' => $e->getLine(),
+            ]);
+
+            return null;
+        }
+
+        if ($rows === []) {
+            return null;
+        }
+
+        $holidays = $this->fetchHolidays($startIso, $endIso);
+        $byDate = [];
+        foreach ($rows as $row) {
+            $d = trim((string) ($row->appt_date ?? ''));
+            if ($d === '') {
+                continue;
+            }
+            $byDate[$d] = [
+                'slot_total' => max(0, (int) ($row->slot_total ?? 0)),
+                'booked' => max(0, (int) ($row->booked_count ?? 0)),
+                'remaining' => max(0, (int) ($row->remaining_count ?? 0)),
+            ];
+        }
+
+        $days = [];
+        $totalBooked = 0;
+        $totalQuotaSum = 0;
+        $totalAvailSum = 0;
+        $hasAnyQuota = false;
+        $daysFull = 0;
+        $daysNearFull = 0;
+        $daysAvailable = 0;
+        $daysHoliday = 0;
+
+        for ($dayNum = 1; $dayNum <= $daysInMonth; $dayNum++) {
+            $dt = new DateTimeImmutable(sprintf('%04d-%02d-%02d', $year, $month, $dayNum), $tz);
+            $dateIso = $dt->format('Y-m-d');
+            $weekday = (int) $dt->format('w');
+            $isWeekend = ($weekday === 0 || $weekday === 6);
+            $isHoliday = array_key_exists($dateIso, $holidays);
+            $holidayName = $isHoliday ? $holidays[$dateIso] : null;
+
+            $rec = $byDate[$dateIso] ?? null;
+            $booked = $rec !== null ? $rec['booked'] : 0;
+            $slotTotal = $rec !== null ? $rec['slot_total'] : 0;
+            $remaining = $rec !== null ? $rec['remaining'] : 0;
+            $totalBooked += $booked;
+
+            $quotaLimit = null;
+            $availableSlots = null;
+            $utilizationPct = null;
+
+            if ($slotTotal > 0) {
+                $hasAnyQuota = true;
+                $quotaLimit = $slotTotal;
+                $availableSlots = max(0, $remaining);
+                $totalQuotaSum += $quotaLimit;
+                $totalAvailSum += $availableSlots;
+                $usedForPct = max($booked, $quotaLimit - $availableSlots);
+                $utilizationPct = round(($usedForPct / $quotaLimit) * 100, 1);
+            }
+
+            $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
+
+            if ($status === 'holiday') {
+                $daysHoliday++;
+            } elseif ($status === 'full') {
+                $daysFull++;
+            } elseif ($status === 'near_full') {
+                $daysNearFull++;
+            } elseif ($status === 'available') {
+                $daysAvailable++;
+            }
+
+            $days[] = [
+                'date' => $dateIso,
+                'day' => $dayNum,
+                'weekday' => $weekday,
+                'is_weekend' => $isWeekend,
+                'is_holiday' => $isHoliday,
+                'holiday_name' => $holidayName,
+                'booked_count' => $booked,
+                'quota_limit' => $quotaLimit,
+                'available_slots' => $availableSlots,
+                'utilization_pct' => $utilizationPct,
+                'status' => $status,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'month' => $yearMonth,
+            'month_label_th' => $this->formatThaiMonthLabel($year, $month),
+            'quota_available_in_hosxp' => $hasAnyQuota,
+            'quota_source_note' => $hasAnyQuota ? self::LABEL_QUOTA_SCHEDULE : self::LABEL_QUOTA_NO,
+            'summary' => [
+                'total_booked' => $totalBooked,
+                'total_quota' => $hasAnyQuota ? $totalQuotaSum : null,
+                'available_slots' => $hasAnyQuota ? $totalAvailSum : null,
+                'days_full' => $daysFull,
+                'days_near_full' => $daysNearFull,
+                'days_available' => $daysAvailable,
+                'days_holiday' => $daysHoliday,
+            ],
+            'days' => $days,
+        ];
+    }
+
+    /**
+     * Primary day breakdown query using HOSxP opd_queue_schedule + optional opd_qs_slot time split (Zero-PII).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function tryDayBreakdownFromQueueSchedule(
+        string $dateIso,
+        int $year,
+        int $month,
+        int $day,
+        string $clinicFilter,
+        string $depFilter
+    ): ?array {
+        $schedCols = $this->getTableColumns('opd_queue_schedule');
+        if (!$this->hasQueueScheduleColumns($schedCols)) {
+            return null;
+        }
+
+        $hasDepCol = in_array('depcode', $schedCols, true);
+        if ($depFilter !== '' && !$hasDepCol) {
+            return null;
+        }
+
+        $hasTmplTypeCol = in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true);
+
+        $clinicCols = $this->getTableColumns('clinic');
+        $hasClinicMaster = in_array('clinic', $clinicCols, true) && in_array('name', $clinicCols, true);
+        $codeExpr = "BTRIM(COALESCE(s.doctor_code::text, ''))";
+        $descExpr = in_array('description_name', $schedCols, true)
+            ? "NULLIF(BTRIM(COALESCE(s.description_name::text, '')), '')"
+            : 'NULL';
+        $clinicJoinSql = $hasClinicMaster ? "LEFT JOIN clinic c ON BTRIM(c.clinic::text) = {$codeExpr}" : '';
+        $clinicNameExpr = $hasClinicMaster
+            ? "COALESCE(NULLIF(BTRIM(c.name::text), ''), {$descExpr}, {$codeExpr})"
+            : "COALESCE({$descExpr}, {$codeExpr})";
+
+        $depCols = $this->getTableColumns('kskdepartment');
+        $hasDepMaster = $hasDepCol && in_array('depcode', $depCols, true) && in_array('department', $depCols, true);
+        $depExpr = $hasDepCol ? "BTRIM(COALESCE(s.depcode::text, ''))" : "''";
+        $depJoinSql = $hasDepMaster ? "LEFT JOIN kskdepartment d ON BTRIM(d.depcode::text) = {$depExpr}" : '';
+        $depNameExpr = $hasDepMaster ? "COALESCE(NULLIF(BTRIM(d.department::text), ''), {$depExpr})" : "''";
+
+        $bindings = ['target_date' => $dateIso];
+        $extraWhere = '';
+        if ($this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+            $extraWhere .= ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+            $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+        }
+        if ($clinicFilter !== '') {
+            $extraWhere .= " AND {$codeExpr} = :filter_clinic";
+            $bindings['filter_clinic'] = $clinicFilter;
+        }
+        if ($depFilter !== '' && $hasDepCol) {
+            $extraWhere .= " AND {$depExpr} = :filter_depcode";
+            $bindings['filter_depcode'] = $depFilter;
+        }
+
+        try {
+            $sql = "
+                SELECT {$codeExpr} AS clinic_code,
+                       {$clinicNameExpr} AS clinic_name,
+                       {$depExpr} AS depcode,
+                       {$depNameExpr} AS dep_name,
+                       COALESCE(SUM(COALESCE(s.slot_count, 0)), 0) AS slot_total,
+                       COALESCE(SUM(COALESCE(s.confirm_count, 0)), 0) AS booked_count,
+                       COALESCE(SUM(COALESCE(s.available_count, 0)), 0) AS remaining_count
+                FROM opd_queue_schedule s
+                {$clinicJoinSql}
+                {$depJoinSql}
+                WHERE s.schedule_date::date = CAST(:target_date AS date)
+                  {$extraWhere}
+                GROUP BY 1, 2, 3, 4
+                ORDER BY booked_count DESC, slot_total DESC, clinic_code ASC
+                LIMIT 300
+            ";
+            $rows = DB::connection($this->connection)->select($sql, $bindings);
+
+            if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+                $fallbackBindings = $bindings;
+                unset($fallbackBindings['tmpl_type_id']);
+                $fallbackWhere = str_replace(' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
+                $fallbackSql = "
+                    SELECT {$codeExpr} AS clinic_code,
+                           {$clinicNameExpr} AS clinic_name,
+                           {$depExpr} AS depcode,
+                           {$depNameExpr} AS dep_name,
+                           COALESCE(SUM(COALESCE(s.slot_count, 0)), 0) AS slot_total,
+                           COALESCE(SUM(COALESCE(s.confirm_count, 0)), 0) AS booked_count,
+                           COALESCE(SUM(COALESCE(s.available_count, 0)), 0) AS remaining_count
+                    FROM opd_queue_schedule s
+                    {$clinicJoinSql}
+                    {$depJoinSql}
+                    WHERE s.schedule_date::date = CAST(:target_date AS date)
+                      {$fallbackWhere}
+                    GROUP BY 1, 2, 3, 4
+                    ORDER BY booked_count DESC, slot_total DESC, clinic_code ASC
+                    LIMIT 300
+                ";
+                $rows = DB::connection($this->connection)->select($fallbackSql, $fallbackBindings);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('AppointmentCapacityService opd_queue_schedule day query failed', [
+                'exception' => get_class($e),
+                'line' => $e->getLine(),
+            ]);
+
+            return null;
+        }
+
+        if ($rows === []) {
+            return null;
+        }
+
+        $holidays = $this->fetchHolidays($dateIso, $dateIso);
+        $isHoliday = array_key_exists($dateIso, $holidays);
+        $holidayName = $isHoliday ? $holidays[$dateIso] : null;
+        $slotSplits = $this->fetchSlotPeriodSplit($dateIso, $clinicFilter);
+
+        $items = [];
+        $totalBooked = 0;
+        $totalQuotaSum = 0;
+        $totalAvailSum = 0;
+        $hasAnyQuota = false;
+
+        foreach ($rows as $row) {
+            $cCode = trim((string) ($row->clinic_code ?? ''));
+            $cName = trim((string) ($row->clinic_name ?? ''));
+            if ($cName === '') {
+                $cName = $cCode !== '' ? $cCode : self::LABEL_UNSPEC_CLINIC;
+            }
+            $dCode = trim((string) ($row->depcode ?? ''));
+            $dName = trim((string) ($row->dep_name ?? ''));
+
+            $booked = max(0, (int) ($row->booked_count ?? 0));
+            $slotTotal = max(0, (int) ($row->slot_total ?? 0));
+            $remaining = max(0, (int) ($row->remaining_count ?? 0));
+            $totalBooked += $booked;
+
+            $quotaLimit = null;
+            $availableSlots = null;
+            $utilizationPct = null;
+
+            if ($slotTotal > 0) {
+                $hasAnyQuota = true;
+                $quotaLimit = $slotTotal;
+                $availableSlots = max(0, $remaining);
+                $totalQuotaSum += $quotaLimit;
+                $totalAvailSum += $availableSlots;
+                $usedForPct = max($booked, $quotaLimit - $availableSlots);
+                $utilizationPct = round(($usedForPct / $quotaLimit) * 100, 1);
+            }
+
+            $split = $slotSplits[$cCode] ?? ['morning' => 0, 'afternoon' => 0];
+            $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
+
+            $items[] = [
+                'clinic_code' => $cCode,
+                'clinic_name' => $cName,
+                'depcode' => $dCode,
+                'dep_name' => $dName,
+                'booked_count' => $booked,
+                'morning_count' => $split['morning'],
+                'afternoon_count' => $split['afternoon'],
+                'quota_limit' => $quotaLimit,
+                'available_slots' => $availableSlots,
+                'utilization_pct' => $utilizationPct,
+                'status' => $status,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'date' => $dateIso,
+            'date_th' => $this->formatThaiDateLabel($year, $month, $day),
+            'is_holiday' => $isHoliday,
+            'holiday_name' => $holidayName,
+            'quota_available_in_hosxp' => $hasAnyQuota,
+            'summary' => [
+                'total_booked' => $totalBooked,
+                'total_quota' => $hasAnyQuota ? $totalQuotaSum : null,
+                'available_slots' => $hasAnyQuota ? $totalAvailSum : null,
+            ],
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * Optional Zero-PII morning/afternoon booked slot counts from opd_qs_slot.
+     *
+     * @return array<string, array{morning: int, afternoon: int}>
+     */
+    private function fetchSlotPeriodSplit(string $dateIso, string $clinicFilter): array
+    {
+        $cols = $this->getTableColumns('opd_qs_slot');
+        if ($cols === []
+            || !in_array('schedule_date', $cols, true)
+            || !in_array('doctor_code', $cols, true)
+            || !in_array('start_time', $cols, true)
+        ) {
+            return [];
+        }
+
+        $busyParts = [];
+        if (in_array('slot_busy', $cols, true)) {
+            $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_busy::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+        }
+        if (in_array('slot_register', $cols, true)) {
+            $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_register::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+        }
+        if ($busyParts === []) {
+            return [];
+        }
+
+        $occupiedCond = '(' . implode(' OR ', $busyParts) . ')';
+        $timeExpr = "BTRIM(COALESCE(q.start_time::text, ''))";
+        $afternoonCond = "SUBSTRING(COALESCE(NULLIF({$timeExpr}, ''), '08:00:00'), 1, 2) ~ '^[0-9]{2}$' "
+            . "AND CAST(SUBSTRING(COALESCE(NULLIF({$timeExpr}, ''), '08:00:00'), 1, 2) AS INTEGER) >= 12";
+
+        $bindings = ['target_date' => $dateIso];
+        $extraWhere = '';
+        if ($this->scheduleTmplTypeId !== null && in_array('opd_qs_schedule_tmpl_type_id', $cols, true)) {
+            $extraWhere .= ' AND q.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+            $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+        }
+        if ($clinicFilter !== '') {
+            $extraWhere .= " AND BTRIM(COALESCE(q.doctor_code::text, '')) = :filter_clinic";
+            $bindings['filter_clinic'] = $clinicFilter;
+        }
+
+        try {
+            $sql = "
+                SELECT BTRIM(COALESCE(q.doctor_code::text, '')) AS clinic_code,
+                       SUM(CASE WHEN {$afternoonCond} THEN 0 ELSE 1 END) AS morning_count,
+                       SUM(CASE WHEN {$afternoonCond} THEN 1 ELSE 0 END) AS afternoon_count
+                FROM opd_qs_slot q
+                WHERE q.schedule_date::date = CAST(:target_date AS date)
+                  AND {$occupiedCond}
+                  {$extraWhere}
+                GROUP BY 1
+                LIMIT 300
+            ";
+            $rows = DB::connection($this->connection)->select($sql, $bindings);
+            $splits = [];
+            foreach ($rows as $row) {
+                $code = trim((string) ($row->clinic_code ?? ''));
+                if ($code === '') {
+                    continue;
+                }
+                $splits[$code] = [
+                    'morning' => max(0, (int) ($row->morning_count ?? 0)),
+                    'afternoon' => max(0, (int) ($row->afternoon_count ?? 0)),
+                ];
+            }
+
+            return $splits;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
+     * Secondary monthly calendar query from opd_qs_slot when opd_queue_schedule has no rows for the month.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function tryMonthlyFromQsSlot(
+        string $yearMonth,
+        int $year,
+        int $month,
+        int $daysInMonth,
+        string $startIso,
+        string $endIso,
+        string $clinicFilter,
+        string $depFilter,
+        DateTimeZone $tz
+    ): ?array {
+        if ($depFilter !== '') {
+            return null;
+        }
+
+        $cols = $this->getTableColumns('opd_qs_slot');
+        if ($cols === []
+            || !in_array('schedule_date', $cols, true)
+            || !in_array('doctor_code', $cols, true)
+        ) {
+            return null;
+        }
+
+        $busyParts = [];
+        if (in_array('slot_busy', $cols, true)) {
+            $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_busy::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+        }
+        if (in_array('slot_register', $cols, true)) {
+            $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_register::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+        }
+        if ($busyParts === []) {
+            return null;
+        }
+
+        $takenCond = '(' . implode(' OR ', $busyParts) . ')';
+        $hasTmplTypeCol = in_array('opd_qs_schedule_tmpl_type_id', $cols, true);
+        $bindings = [
+            'start_date' => $startIso,
+            'end_date' => $endIso,
+        ];
+        $extraWhere = '';
+        if ($this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+            $extraWhere .= ' AND q.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+            $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+        }
+        if ($clinicFilter !== '') {
+            $extraWhere .= " AND BTRIM(COALESCE(q.doctor_code::text, '')) = :filter_clinic";
+            $bindings['filter_clinic'] = $clinicFilter;
+        }
+
+        try {
+            $sql = "
+                SELECT TO_CHAR(q.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
+                       COUNT(*) AS slot_total,
+                       SUM(CASE WHEN {$takenCond} THEN 1 ELSE 0 END) AS booked_count
+                FROM opd_qs_slot q
+                WHERE q.schedule_date::date >= CAST(:start_date AS date)
+                  AND q.schedule_date::date <= CAST(:end_date AS date)
+                  {$extraWhere}
+                GROUP BY 1
+                ORDER BY 1 ASC
+            ";
+            $rows = DB::connection($this->connection)->select($sql, $bindings);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if ($rows === []) {
+            return null;
+        }
+
+        $holidays = $this->fetchHolidays($startIso, $endIso);
+        $byDate = [];
+        foreach ($rows as $row) {
+            $d = trim((string) ($row->appt_date ?? ''));
+            if ($d === '') {
+                continue;
+            }
+            $slotTotal = max(0, (int) ($row->slot_total ?? 0));
+            $booked = max(0, (int) ($row->booked_count ?? 0));
+            $byDate[$d] = [
+                'slot_total' => $slotTotal,
+                'booked' => $booked,
+                'remaining' => max(0, $slotTotal - $booked),
+            ];
+        }
+
+        $days = [];
+        $totalBooked = 0;
+        $totalQuotaSum = 0;
+        $totalAvailSum = 0;
+        $hasAnyQuota = false;
+        $daysFull = 0;
+        $daysNearFull = 0;
+        $daysAvailable = 0;
+        $daysHoliday = 0;
+
+        for ($dayNum = 1; $dayNum <= $daysInMonth; $dayNum++) {
+            $dt = new DateTimeImmutable(sprintf('%04d-%02d-%02d', $year, $month, $dayNum), $tz);
+            $dateIso = $dt->format('Y-m-d');
+            $weekday = (int) $dt->format('w');
+            $isWeekend = ($weekday === 0 || $weekday === 6);
+            $isHoliday = array_key_exists($dateIso, $holidays);
+            $holidayName = $isHoliday ? $holidays[$dateIso] : null;
+
+            $rec = $byDate[$dateIso] ?? null;
+            $booked = $rec !== null ? $rec['booked'] : 0;
+            $slotTotal = $rec !== null ? $rec['slot_total'] : 0;
+            $remaining = $rec !== null ? $rec['remaining'] : 0;
+            $totalBooked += $booked;
+
+            $quotaLimit = null;
+            $availableSlots = null;
+            $utilizationPct = null;
+
+            if ($slotTotal > 0) {
+                $hasAnyQuota = true;
+                $quotaLimit = $slotTotal;
+                $availableSlots = $remaining;
+                $totalQuotaSum += $quotaLimit;
+                $totalAvailSum += $availableSlots;
+                $utilizationPct = round(($booked / $quotaLimit) * 100, 1);
+            }
+
+            $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
+
+            if ($status === 'holiday') {
+                $daysHoliday++;
+            } elseif ($status === 'full') {
+                $daysFull++;
+            } elseif ($status === 'near_full') {
+                $daysNearFull++;
+            } elseif ($status === 'available') {
+                $daysAvailable++;
+            }
+
+            $days[] = [
+                'date' => $dateIso,
+                'day' => $dayNum,
+                'weekday' => $weekday,
+                'is_weekend' => $isWeekend,
+                'is_holiday' => $isHoliday,
+                'holiday_name' => $holidayName,
+                'booked_count' => $booked,
+                'quota_limit' => $quotaLimit,
+                'available_slots' => $availableSlots,
+                'utilization_pct' => $utilizationPct,
+                'status' => $status,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'month' => $yearMonth,
+            'month_label_th' => $this->formatThaiMonthLabel($year, $month),
+            'quota_available_in_hosxp' => $hasAnyQuota,
+            'quota_source_note' => $hasAnyQuota ? self::LABEL_QUOTA_SLOT : self::LABEL_QUOTA_NO,
+            'summary' => [
+                'total_booked' => $totalBooked,
+                'total_quota' => $hasAnyQuota ? $totalQuotaSum : null,
+                'available_slots' => $hasAnyQuota ? $totalAvailSum : null,
+                'days_full' => $daysFull,
+                'days_near_full' => $daysNearFull,
+                'days_available' => $daysAvailable,
+                'days_holiday' => $daysHoliday,
+            ],
+            'days' => $days,
+        ];
+    }
+
+    /**
+     * Secondary day breakdown query from opd_qs_slot when opd_queue_schedule has no rows for the day.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function tryDayBreakdownFromQsSlot(
+        string $dateIso,
+        int $year,
+        int $month,
+        int $day,
+        string $clinicFilter,
+        string $depFilter
+    ): ?array {
+        if ($depFilter !== '') {
+            return null;
+        }
+
+        $cols = $this->getTableColumns('opd_qs_slot');
+        if ($cols === []
+            || !in_array('schedule_date', $cols, true)
+            || !in_array('doctor_code', $cols, true)
+        ) {
+            return null;
+        }
+
+        $busyParts = [];
+        if (in_array('slot_busy', $cols, true)) {
+            $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_busy::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+        }
+        if (in_array('slot_register', $cols, true)) {
+            $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_register::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+        }
+        if ($busyParts === []) {
+            return null;
+        }
+
+        $takenCond = '(' . implode(' OR ', $busyParts) . ')';
+        $hasTime = in_array('start_time', $cols, true);
+        $timeExpr = $hasTime ? "BTRIM(COALESCE(q.start_time::text, ''))" : "'08:00:00'";
+        $afternoonCond = "SUBSTRING(COALESCE(NULLIF({$timeExpr}, ''), '08:00:00'), 1, 2) ~ '^[0-9]{2}$' "
+            . "AND CAST(SUBSTRING(COALESCE(NULLIF({$timeExpr}, ''), '08:00:00'), 1, 2) AS INTEGER) >= 12";
+
+        $clinicCols = $this->getTableColumns('clinic');
+        $hasClinicMaster = in_array('clinic', $clinicCols, true) && in_array('name', $clinicCols, true);
+        $codeExpr = "BTRIM(COALESCE(q.doctor_code::text, ''))";
+        $clinicJoinSql = $hasClinicMaster ? "LEFT JOIN clinic c ON BTRIM(c.clinic::text) = {$codeExpr}" : '';
+        $clinicNameExpr = $hasClinicMaster ? "COALESCE(NULLIF(BTRIM(c.name::text), ''), {$codeExpr})" : $codeExpr;
+
+        $bindings = ['target_date' => $dateIso];
+        $extraWhere = '';
+        if ($this->scheduleTmplTypeId !== null && in_array('opd_qs_schedule_tmpl_type_id', $cols, true)) {
+            $extraWhere .= ' AND q.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+            $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+        }
+        if ($clinicFilter !== '') {
+            $extraWhere .= " AND {$codeExpr} = :filter_clinic";
+            $bindings['filter_clinic'] = $clinicFilter;
+        }
+
+        try {
+            $sql = "
+                SELECT {$codeExpr} AS clinic_code,
+                       {$clinicNameExpr} AS clinic_name,
+                       COUNT(*) AS slot_total,
+                       SUM(CASE WHEN {$takenCond} THEN 1 ELSE 0 END) AS booked_count,
+                       SUM(CASE WHEN {$takenCond} AND NOT ({$afternoonCond}) THEN 1 ELSE 0 END) AS morning_count,
+                       SUM(CASE WHEN {$takenCond} AND ({$afternoonCond}) THEN 1 ELSE 0 END) AS afternoon_count
+                FROM opd_qs_slot q
+                {$clinicJoinSql}
+                WHERE q.schedule_date::date = CAST(:target_date AS date)
+                  {$extraWhere}
+                GROUP BY 1, 2
+                ORDER BY booked_count DESC, slot_total DESC, clinic_code ASC
+                LIMIT 300
+            ";
+            $rows = DB::connection($this->connection)->select($sql, $bindings);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if ($rows === []) {
+            return null;
+        }
+
+        $holidays = $this->fetchHolidays($dateIso, $dateIso);
+        $isHoliday = array_key_exists($dateIso, $holidays);
+        $holidayName = $isHoliday ? $holidays[$dateIso] : null;
+
+        $items = [];
+        $totalBooked = 0;
+        $totalQuotaSum = 0;
+        $totalAvailSum = 0;
+        $hasAnyQuota = false;
+
+        foreach ($rows as $row) {
+            $cCode = trim((string) ($row->clinic_code ?? ''));
+            $cName = trim((string) ($row->clinic_name ?? ''));
+            if ($cName === '') {
+                $cName = $cCode !== '' ? $cCode : self::LABEL_UNSPEC_CLINIC;
+            }
+            $slotTotal = max(0, (int) ($row->slot_total ?? 0));
+            $booked = max(0, (int) ($row->booked_count ?? 0));
+            $morning = $hasTime ? max(0, (int) ($row->morning_count ?? 0)) : 0;
+            $afternoon = $hasTime ? max(0, (int) ($row->afternoon_count ?? 0)) : 0;
+            $totalBooked += $booked;
+
+            $quotaLimit = $slotTotal > 0 ? $slotTotal : null;
+            $availableSlots = $quotaLimit !== null ? max(0, $quotaLimit - $booked) : null;
+            $utilizationPct = $quotaLimit !== null ? round(($booked / $quotaLimit) * 100, 1) : null;
+            if ($quotaLimit !== null) {
+                $hasAnyQuota = true;
+                $totalQuotaSum += $quotaLimit;
+                $totalAvailSum += $availableSlots;
+            }
+
+            $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
+
+            $items[] = [
+                'clinic_code' => $cCode,
+                'clinic_name' => $cName,
+                'depcode' => '',
+                'dep_name' => '',
+                'booked_count' => $booked,
+                'morning_count' => $morning,
+                'afternoon_count' => $afternoon,
+                'quota_limit' => $quotaLimit,
+                'available_slots' => $availableSlots,
+                'utilization_pct' => $utilizationPct,
+                'status' => $status,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'date' => $dateIso,
+            'date_th' => $this->formatThaiDateLabel($year, $month, $day),
+            'is_holiday' => $isHoliday,
+            'holiday_name' => $holidayName,
+            'quota_available_in_hosxp' => $hasAnyQuota,
+            'summary' => [
+                'total_booked' => $totalBooked,
+                'total_quota' => $hasAnyQuota ? $totalQuotaSum : null,
+                'available_slots' => $hasAnyQuota ? $totalAvailSum : null,
+            ],
+            'items' => $items,
+        ];
     }
 
     private function assertMonthWithinBounds(DateTimeImmutable $monthStart, DateTimeImmutable $monthEnd): void

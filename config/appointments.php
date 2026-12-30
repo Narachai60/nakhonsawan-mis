@@ -23,9 +23,12 @@ return [
     'timezone' => 'Asia/Bangkok',
     'max_range_days' => 92,
     'lookback_days' => 31,
-    'lookahead_days' => 180,
+    'lookahead_days' => 365,
     'warn_pct' => 80,
     'full_pct' => 100,
+
+    // HOSxP XE v4 queue schedule template type (2 = clinic/appointment schedule; null = all)
+    'schedule_tmpl_type_id' => $envHelper('APPT_SCHEDULE_TMPL_TYPE_ID', 2),
     'idle_timeout_seconds' => 300,
     'absolute_ttl_seconds' => 900,
     'captcha_ttl_seconds' => 120,

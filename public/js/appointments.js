@@ -562,10 +562,14 @@
             bookedStrong.textContent = formatNumber(item.booked_count || 0);
             tdBooked.appendChild(bookedStrong);
 
-            var splitEl = document.createElement('span');
-            splitEl.className = 'split-sub';
-            splitEl.textContent = 'เช้า ' + formatNumber(item.morning_count || 0) + ' / บ่าย ' + formatNumber(item.afternoon_count || 0);
-            tdBooked.appendChild(splitEl);
+            var morningCnt = Number(item.morning_count || 0);
+            var afternoonCnt = Number(item.afternoon_count || 0);
+            if ((morningCnt + afternoonCnt) > 0) {
+                var splitEl = document.createElement('span');
+                splitEl.className = 'split-sub';
+                splitEl.textContent = 'เช้า ' + formatNumber(morningCnt) + ' / บ่าย ' + formatNumber(afternoonCnt);
+                tdBooked.appendChild(splitEl);
+            }
             tr.appendChild(tdBooked);
 
             var tdQuota = document.createElement('td');
