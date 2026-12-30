@@ -23,7 +23,7 @@ return [
     'timezone' => 'Asia/Bangkok',
     'max_range_days' => 92,
     'lookback_days' => 31,
-    'lookahead_days' => 365,
+    'lookahead_days' => 400,
     'warn_pct' => 80,
     'full_pct' => 100,
 

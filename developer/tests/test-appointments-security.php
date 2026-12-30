@@ -356,6 +356,7 @@ assertSameValue(300, $apptCfg['idle_timeout_seconds'] ?? null, 'config/appointme
 assertSameValue(900, $apptCfg['absolute_ttl_seconds'] ?? null, 'config/appointments.php absolute_ttl_seconds=900');
 assertSameValue(120, $apptCfg['captcha_ttl_seconds'] ?? null, 'config/appointments.php captcha_ttl_seconds=120');
 assertSameValue(92, $apptCfg['max_range_days'] ?? null, 'config/appointments.php max_range_days=92');
+assertTrue(($apptCfg['lookahead_days'] ?? 0) >= 400, 'config/appointments.php lookahead_days >= 400 (covers full next year)');
 assertTrue(($apptCfg['bcrypt_rounds'] ?? 0) >= 12, 'config/appointments.php bcrypt_rounds >= 12');
 
 // =========================================================================
@@ -372,6 +373,7 @@ assertTrue(str_contains($capSrc, 'opd_queue_schedule') && str_contains($capSrc, 
 assertTrue(str_contains($capSrc, 'opd_qs_slot') && str_contains($capSrc, 'slot_busy') && str_contains($capSrc, 'slot_register') && str_contains($capSrc, 'opd_qs_schedule_tmpl_type_id'), 'AppointmentCapacityService.php supports opd_qs_slot fallback & opd_qs_schedule_tmpl_type_id without PII');
 assertTrue(str_contains($capSrc, 'fetchClinicSlotDetails') && str_contains($capSrc, 'time_slots') && str_contains($capSrc, 'full_clinics_count'), 'AppointmentCapacityService.php returns per-clinic time_slots and full_clinics_count without PII');
 assertTrue(str_contains($capSrc, 'opd_qs_slot_summary') && str_contains($capSrc, 'interval_summary_text') && str_contains($capSrc, 'fetchScheduleWindows') && str_contains($capSrc, 'schedule_windows'), 'AppointmentCapacityService.php integrates opd_qs_slot_summary and HOSxP schedule_windows without PII');
+assertTrue(str_contains($capSrc, 'buildQueueScheduleTmplFilter') && str_contains($capSrc, 'queue_slot_number') && str_contains($capSrc, 'queue_range'), 'AppointmentCapacityService.php filters appointment template type via opd_queue_schedule_id and computes Zero-PII queue_range');
 
 // 6b. HosxpStaffVerifier.php
 $verSrc = file_get_contents($root . '/app/Services/HosxpStaffVerifier.php') ?: '';

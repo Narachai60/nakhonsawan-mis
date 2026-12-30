@@ -281,7 +281,7 @@ class AppointmentCapacityService
         $clinicFilter = $this->sanitizeCode($filters['clinic'] ?? '');
         $depFilter = $this->sanitizeCode($filters['depcode'] ?? '');
 
-        $cacheKey = 'appt_capacity:month:v3:' . md5(json_encode([
+        $cacheKey = 'appt_capacity:month:v4:' . md5(json_encode([
             $this->connection,
             $yearMonth,
             $clinicFilter,
@@ -519,7 +519,7 @@ class AppointmentCapacityService
         $clinicFilter = $this->sanitizeCode($filters['clinic'] ?? '');
         $depFilter = $this->sanitizeCode($filters['depcode'] ?? '');
 
-        $cacheKey = 'appt_capacity:day:v4:' . md5(json_encode([
+        $cacheKey = 'appt_capacity:day:v5:' . md5(json_encode([
             $this->connection,
             $dateIso,
             $clinicFilter,
@@ -1201,6 +1201,42 @@ class AppointmentCapacityService
     }
 
     /**
+     * Build optional Appointment template-type filter on opd_queue_schedule (alias s),
+     * falling back to EXISTS against opd_qs_slot.opd_queue_schedule_id when opd_queue_schedule
+     * does not carry opd_qs_schedule_tmpl_type_id directly.
+     *
+     * @param array<int, string> $schedCols
+     * @return array{clause: string, has_binding: bool}
+     */
+    private function buildQueueScheduleTmplFilter(array $schedCols): array
+    {
+        if ($this->scheduleTmplTypeId === null) {
+            return ['clause' => '', 'has_binding' => false];
+        }
+
+        if (in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true)) {
+            return [
+                'clause' => ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id',
+                'has_binding' => true,
+            ];
+        }
+
+        if (in_array('opd_queue_schedule_id', $schedCols, true)) {
+            $slotCols = $this->getTableColumns('opd_qs_slot');
+            if (in_array('opd_queue_schedule_id', $slotCols, true)
+                && in_array('opd_qs_schedule_tmpl_type_id', $slotCols, true)
+            ) {
+                return [
+                    'clause' => ' AND (EXISTS (SELECT 1 FROM opd_qs_slot qf WHERE qf.opd_queue_schedule_id = s.opd_queue_schedule_id AND qf.opd_qs_schedule_tmpl_type_id = :tmpl_type_id) OR NOT EXISTS (SELECT 1 FROM opd_qs_slot qf2 WHERE qf2.opd_queue_schedule_id = s.opd_queue_schedule_id))',
+                    'has_binding' => true,
+                ];
+            }
+        }
+
+        return ['clause' => '', 'has_binding' => false];
+    }
+
+    /**
      * Primary monthly calendar query using HOSxP opd_queue_schedule (Zero-PII, Read-Only).
      *
      * @return array<string, mixed>|null
@@ -1226,15 +1262,15 @@ class AppointmentCapacityService
             return null;
         }
 
-        $hasTmplTypeCol = in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true);
+        $tmplFilter = $this->buildQueueScheduleTmplFilter($schedCols);
 
         $bindings = [
             'start_date' => $startIso,
             'end_date' => $endIso,
         ];
         $extraWhere = '';
-        if ($this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
-            $extraWhere .= ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+        if ($tmplFilter['has_binding']) {
+            $extraWhere .= $tmplFilter['clause'];
             $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
         }
         if ($clinicFilter !== '') {
@@ -1275,10 +1311,10 @@ class AppointmentCapacityService
             $rows = DB::connection($this->connection)->select($buildMonthlySql($extraWhere), $bindings);
 
             // If template type filter returned 0 rows, retry once without template type restriction
-            if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+            if ($rows === [] && $tmplFilter['has_binding']) {
                 $fallbackBindings = $bindings;
                 unset($fallbackBindings['tmpl_type_id']);
-                $fallbackWhere = str_replace(' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
+                $fallbackWhere = str_replace($tmplFilter['clause'], '', $extraWhere);
                 $rows = DB::connection($this->connection)->select($buildMonthlySql($fallbackWhere), $fallbackBindings);
             }
         } catch (\Throwable $e) {
@@ -1421,7 +1457,7 @@ class AppointmentCapacityService
             return null;
         }
 
-        $hasTmplTypeCol = in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true);
+        $tmplFilter = $this->buildQueueScheduleTmplFilter($schedCols);
 
         $clinicCols = $this->getTableColumns('clinic');
         $hasClinicMaster = in_array('clinic', $clinicCols, true) && in_array('name', $clinicCols, true);
@@ -1442,8 +1478,8 @@ class AppointmentCapacityService
 
         $bindings = ['target_date' => $dateIso];
         $extraWhere = '';
-        if ($this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
-            $extraWhere .= ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+        if ($tmplFilter['has_binding']) {
+            $extraWhere .= $tmplFilter['clause'];
             $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
         }
         if ($clinicFilter !== '') {
@@ -1475,10 +1511,10 @@ class AppointmentCapacityService
             ";
             $rows = DB::connection($this->connection)->select($sql, $bindings);
 
-            if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplTypeCol) {
+            if ($rows === [] && $tmplFilter['has_binding']) {
                 $fallbackBindings = $bindings;
                 unset($fallbackBindings['tmpl_type_id']);
-                $fallbackWhere = str_replace(' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
+                $fallbackWhere = str_replace($tmplFilter['clause'], '', $extraWhere);
                 $fallbackSql = "
                     SELECT {$codeExpr} AS clinic_code,
                            {$clinicNameExpr} AS clinic_name,
@@ -1686,7 +1722,7 @@ class AppointmentCapacityService
             $idCol = $this->firstMatchingColumn($schedCols, ['opd_queue_schedule_id', 'schedule_id', 'id']);
             $hasDesc = in_array('description_name', $schedCols, true);
             $hasDepCol = in_array('depcode', $schedCols, true);
-            $hasTmplType = in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true);
+            $tmplFilter = $this->buildQueueScheduleTmplFilter($schedCols);
 
             $startSql = $startCol !== null
                 ? "SUBSTRING(BTRIM(COALESCE(s.{$startCol}::text, '')), 1, 5)"
@@ -1701,8 +1737,8 @@ class AppointmentCapacityService
 
             $bindings = ['target_date' => $dateIso];
             $extraWhere = '';
-            if ($this->scheduleTmplTypeId !== null && $hasTmplType) {
-                $extraWhere .= ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+            if ($tmplFilter['has_binding']) {
+                $extraWhere .= $tmplFilter['clause'];
                 $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
             }
             if ($clinicFilter !== '') {
@@ -1733,10 +1769,10 @@ class AppointmentCapacityService
 
             try {
                 $rows = DB::connection($this->connection)->select($buildWinSql($extraWhere), $bindings);
-                if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplType) {
+                if ($rows === [] && $tmplFilter['has_binding']) {
                     $fbBindings = $bindings;
                     unset($fbBindings['tmpl_type_id']);
-                    $fbWhere = str_replace(' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
+                    $fbWhere = str_replace($tmplFilter['clause'], '', $extraWhere);
                     $rows = DB::connection($this->connection)->select($buildWinSql($fbWhere), $fbBindings);
                 }
 
@@ -1784,6 +1820,8 @@ class AppointmentCapacityService
                         $result[$cCode][] = [
                             'seq' => $idx + 1,
                             'time_label' => $timeLabel,
+                            'queue_range' => '',
+                            'slot_minutes' => null,
                             'description' => $desc,
                             'slot_total' => $slotTotal,
                             'booked_count' => $booked,
@@ -1828,6 +1866,19 @@ class AppointmentCapacityService
                 $finishSql = $hasFinish
                     ? "SUBSTRING(BTRIM(COALESCE(MAX(q.finish_time)::text, '')), 1, 5)"
                     : "SUBSTRING(BTRIM(COALESCE(MAX(q.start_time)::text, '')), 1, 5)";
+                $hasQueueNo = in_array('queue_slot_number', $slotCols, true);
+                $hasQueueInt = in_array('queue_slot_number_int', $slotCols, true);
+                $qOrderAsc = $hasQueueInt ? 'COALESCE(q.queue_slot_number_int, 0) ASC, q.start_time ASC' : 'q.start_time ASC';
+                $qOrderDesc = $hasQueueInt ? 'COALESCE(q.queue_slot_number_int, 0) DESC, q.start_time DESC' : 'q.start_time DESC';
+                $firstQueueSql = $hasQueueNo
+                    ? "(ARRAY_AGG(NULLIF(BTRIM(q.queue_slot_number::text), '') ORDER BY {$qOrderAsc}) FILTER (WHERE NULLIF(BTRIM(q.queue_slot_number::text), '') IS NOT NULL))[1] AS first_queue_no"
+                    : "'' AS first_queue_no";
+                $lastQueueSql = $hasQueueNo
+                    ? "(ARRAY_AGG(NULLIF(BTRIM(q.queue_slot_number::text), '') ORDER BY {$qOrderDesc}) FILTER (WHERE NULLIF(BTRIM(q.queue_slot_number::text), '') IS NOT NULL))[1] AS last_queue_no"
+                    : "'' AS last_queue_no";
+                $avgSecSql = in_array('time_second', $slotCols, true)
+                    ? 'COALESCE(ROUND(AVG(NULLIF(q.time_second, 0))), 0) AS avg_time_sec'
+                    : '0 AS avg_time_sec';
                 $hasTmplType = in_array('opd_qs_schedule_tmpl_type_id', $slotCols, true);
 
                 $bindings = ['target_date' => $dateIso];
@@ -1847,6 +1898,9 @@ class AppointmentCapacityService
                                q.{$fkCol} AS group_id,
                                SUBSTRING(BTRIM(COALESCE(MIN(q.start_time)::text, '')), 1, 5) AS start_hm,
                                {$finishSql} AS finish_hm,
+                               {$firstQueueSql},
+                               {$lastQueueSql},
+                               {$avgSecSql},
                                COUNT(*) AS slot_total,
                                SUM(CASE WHEN {$occupiedCond} THEN 1 ELSE 0 END) AS booked_count
                         FROM opd_qs_slot q
@@ -1866,6 +1920,17 @@ class AppointmentCapacityService
                         }
                         $sHm = trim((string) ($row->start_hm ?? ''));
                         $fHm = trim((string) ($row->finish_hm ?? ''));
+                        $firstQ = trim((string) ($row->first_queue_no ?? ''));
+                        $lastQ = trim((string) ($row->last_queue_no ?? ''));
+                        $queueRange = '';
+                        if ($firstQ !== '' && $lastQ !== '' && $firstQ !== $lastQ) {
+                            $queueRange = $firstQ . '-' . $lastQ;
+                        } elseif ($firstQ !== '') {
+                            $queueRange = $firstQ;
+                        }
+                        $avgSec = max(0, (int) ($row->avg_time_sec ?? 0));
+                        $slotMinutes = $avgSec > 0 ? max(1, (int) round($avgSec / 60)) : null;
+
                         $slotTotal = max(0, (int) ($row->slot_total ?? 0));
                         $booked = max(0, (int) ($row->booked_count ?? 0));
                         $avail = max(0, $slotTotal - $booked);
@@ -1876,6 +1941,8 @@ class AppointmentCapacityService
                         $fkResult[$cCode][] = [
                             'seq' => count($fkResult[$cCode] ?? []) + 1,
                             'time_label' => $label,
+                            'queue_range' => $queueRange,
+                            'slot_minutes' => $slotMinutes,
                             'description' => '',
                             'slot_total' => $slotTotal,
                             'booked_count' => $booked,
@@ -1885,11 +1952,11 @@ class AppointmentCapacityService
                         ];
                     }
 
-                    // Prefer Strategy B per clinic if Strategy A had no rows, lacked direct time columns, or had fewer windows
+                    // Prefer Strategy B per clinic when opd_qs_slot provides exact FK windows & queue_range
                     foreach ($fkResult as $cCode => $fkWins) {
                         $aHasTime = isset($result[$cCode][0]['time_label'])
                             && preg_match('/^\d{2}:\d{2}/', (string) $result[$cCode][0]['time_label']);
-                        if (!isset($result[$cCode]) || !$schedHasDirectTime || !$aHasTime || count($fkWins) > count($result[$cCode])) {
+                        if (!isset($result[$cCode]) || !$schedHasDirectTime || !$aHasTime || count($fkWins) >= count($result[$cCode])) {
                             $result[$cCode] = $fkWins;
                         }
                     }
@@ -2173,13 +2240,23 @@ class AppointmentCapacityService
 
         try {
             $sql = "
-                SELECT TO_CHAR(q.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
-                       COUNT(*) AS slot_total,
-                       SUM(CASE WHEN {$takenCond} THEN 1 ELSE 0 END) AS booked_count
-                FROM opd_qs_slot q
-                WHERE q.schedule_date::date >= CAST(:start_date AS date)
-                  AND q.schedule_date::date <= CAST(:end_date AS date)
-                  {$extraWhere}
+                WITH clinic_daily AS (
+                    SELECT TO_CHAR(q.schedule_date::date, 'YYYY-MM-DD') AS appt_date,
+                           BTRIM(COALESCE(q.doctor_code::text, '')) AS clinic_code,
+                           COUNT(*) AS c_slot_total,
+                           SUM(CASE WHEN {$takenCond} THEN 1 ELSE 0 END) AS c_booked
+                    FROM opd_qs_slot q
+                    WHERE q.schedule_date::date >= CAST(:start_date AS date)
+                      AND q.schedule_date::date <= CAST(:end_date AS date)
+                      {$extraWhere}
+                    GROUP BY 1, 2
+                )
+                SELECT appt_date,
+                       COUNT(*) AS clinic_count,
+                       SUM(CASE WHEN c_slot_total > 0 AND c_booked >= c_slot_total THEN 1 ELSE 0 END) AS full_clinics_count,
+                       COALESCE(SUM(c_slot_total), 0) AS slot_total,
+                       COALESCE(SUM(c_booked), 0) AS booked_count
+                FROM clinic_daily
                 GROUP BY 1
                 ORDER BY 1 ASC
             ";
@@ -2202,6 +2279,8 @@ class AppointmentCapacityService
             $slotTotal = max(0, (int) ($row->slot_total ?? 0));
             $booked = max(0, (int) ($row->booked_count ?? 0));
             $byDate[$d] = [
+                'clinic_count' => max(0, (int) ($row->clinic_count ?? 0)),
+                'full_clinics_count' => max(0, (int) ($row->full_clinics_count ?? 0)),
                 'slot_total' => $slotTotal,
                 'booked' => $booked,
                 'remaining' => max(0, $slotTotal - $booked),
@@ -2230,6 +2309,8 @@ class AppointmentCapacityService
             $booked = $rec !== null ? $rec['booked'] : 0;
             $slotTotal = $rec !== null ? $rec['slot_total'] : 0;
             $remaining = $rec !== null ? $rec['remaining'] : 0;
+            $clinicsCount = $rec !== null ? $rec['clinic_count'] : 0;
+            $fullClinicsCount = $rec !== null ? $rec['full_clinics_count'] : 0;
             $totalBooked += $booked;
 
             $quotaLimit = null;
@@ -2268,6 +2349,8 @@ class AppointmentCapacityService
                 'quota_limit' => $quotaLimit,
                 'available_slots' => $availableSlots,
                 'utilization_pct' => $utilizationPct,
+                'clinics_count' => $clinicsCount,
+                'full_clinics_count' => $fullClinicsCount,
                 'status' => $status,
             ];
         }

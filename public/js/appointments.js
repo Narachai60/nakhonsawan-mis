@@ -777,10 +777,30 @@
                         seqEl.textContent = String(w.seq || (fw + 1));
                         rowEl.appendChild(seqEl);
 
+                        var timeWrap = document.createElement('div');
+                        timeWrap.className = 'win-time-wrap';
+
                         var timeEl = document.createElement('span');
                         timeEl.className = 'win-time';
                         timeEl.textContent = String(w.time_label || '-');
-                        rowEl.appendChild(timeEl);
+                        timeWrap.appendChild(timeEl);
+
+                        var qRange = String(w.queue_range || '').trim();
+                        var slotMin = w.slot_minutes ? Number(w.slot_minutes) : 0;
+                        if (qRange !== '' || slotMin > 0) {
+                            var metaParts = [];
+                            if (qRange !== '') {
+                                metaParts.push('คิว ' + qRange);
+                            }
+                            if (slotMin > 0) {
+                                metaParts.push('~' + formatNumber(slotMin) + ' น./คิว');
+                            }
+                            var qMetaEl = document.createElement('span');
+                            qMetaEl.className = 'win-qrange';
+                            qMetaEl.textContent = metaParts.join(' • ');
+                            timeWrap.appendChild(qMetaEl);
+                        }
+                        rowEl.appendChild(timeWrap);
 
                         var barWrap = document.createElement('div');
                         barWrap.className = 'win-bar-wrap';
