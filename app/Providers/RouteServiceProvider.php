@@ -79,5 +79,9 @@ class RouteServiceProvider extends ServiceProvider
             $key = $staffId ? ('staff:' . $staffId) : ('ip:' . $request->ip());
             return Limit::perMinute(30)->by($key);
         });
+
+        RateLimiter::for('provider-oauth', function (Request $request) {
+            return Limit::perMinute(20)->by((string) $request->ip());
+        });
     }
 }

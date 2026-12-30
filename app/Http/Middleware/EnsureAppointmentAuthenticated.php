@@ -17,6 +17,7 @@ class EnsureAppointmentAuthenticated
 {
     public const SESSION_KEYS = [
         'appt_staff_id',
+        'appt_auth_method',
         'appt_auth_at',
         'appt_last_activity_at',
         'appt_session_token',
@@ -60,7 +61,7 @@ class EnsureAppointmentAuthenticated
         ) {
             self::clearAppointmentSession($request);
 
-            return $this->deny($request, $isAjax, 'กรุณายืนยันตัวตนเจ้าหน้าที่พร้อมรหัส 2FA เพื่อเข้าดูตารางนัดหมาย');
+            return $this->deny($request, $isAjax, 'กรุณายืนยันตัวตนเจ้าหน้าที่ผ่าน Provider ID เพื่อเข้าดูตารางนัดหมาย');
         }
 
         $tokenTail = strlen($sessionToken) >= 8 ? substr($sessionToken, -8) : $sessionToken;
@@ -116,20 +117,26 @@ class EnsureAppointmentAuthenticated
             }
         }
 
-        // Check 1: Valid active StaffAccount with TOTP enabled AND upgraded password policy
+        // Check 1: Valid active StaffAccount (Provider ID linked OR legacy TOTP + upgraded password policy)
         $account = StaffAccount::query()->find($staffId);
-        if (
-            !$account
-            || !$account->is_active
-            || !$account->hasTotpEnabled()
-            || !$account->hasUpgradedPasswordPolicy()
-        ) {
+        $authMethod = (string) $session->get('appt_auth_method', 'local');
+        $eligible = false;
+        if ($account && $account->is_active) {
+            if ($authMethod === 'provider_id') {
+                $eligible = $account->hasProviderIdLinked();
+            } else {
+                $eligible = $account->hasTotpEnabled() && $account->hasUpgradedPasswordPolicy();
+            }
+        }
+
+        if (!$eligible) {
             AppointmentAuditLogger::log('appt_session_expired', $staffId, $request, [
                 'reason' => 'account_ineligible',
+                'auth_method' => $authMethod,
             ], 401, $tokenTail);
             self::clearAppointmentSession($request);
 
-            return $this->deny($request, $isAjax, 'บัญชีเจ้าหน้าที่ไม่พร้อมใช้งานหรือยังไม่ได้ตั้งค่าความปลอดภัยครบถ้วน กรุณาเข้าสู่ระบบใหม่');
+            return $this->deny($request, $isAjax, 'บัญชีเจ้าหน้าที่ไม่พร้อมใช้งานหรือยังไม่ได้ยืนยันตัวตนครบถ้วน กรุณาเข้าสู่ระบบใหม่');
         }
 
         // Check 4: Single Active Session enforcement via SHA-256 hash in DB

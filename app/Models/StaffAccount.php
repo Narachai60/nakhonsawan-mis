@@ -25,6 +25,7 @@ class StaffAccount extends Authenticatable
     protected $hidden = [
         'password',
         'cid_hash',
+        'provider_cid_hash',
         'totp_secret_encrypted',
         'totp_recovery_codes',
         'appt_session_token_hash',
@@ -36,6 +37,8 @@ class StaffAccount extends Authenticatable
         'locked_until' => 'datetime',
         'totp_enabled_at' => 'datetime',
         'appt_session_expires_at' => 'datetime',
+        'provider_linked_at' => 'datetime',
+        'provider_ial' => 'float',
         'password_policy_version' => 'integer',
         'failed_login_count' => 'integer',
     ];
@@ -69,9 +72,19 @@ class StaffAccount extends Authenticatable
         return $ts !== false && $ts > time();
     }
 
+    public function hasProviderIdLinked(): bool
+    {
+        return !empty($this->provider_account_id);
+    }
+
     public function maskedCid(): string
     {
-        return '•••••••••' . $this->cid_last4;
+        $last4 = trim((string) ($this->cid_last4 ?? ''));
+        if ($last4 === '' || $last4 === '0000') {
+            return 'Provider ID';
+        }
+
+        return '•••••••••' . $last4;
     }
 
     public static function hashCid(string $normalizedCid): string

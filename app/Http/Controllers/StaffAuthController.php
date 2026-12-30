@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Http\Middleware\EnsureStaffAuthenticated;
 use App\Models\StaffAccount;
 use App\Services\HosxpStaffVerifier;
+use App\Services\ProviderIdOAuthService;
 use App\Services\StaffAuditLogger;
 use App\Services\StaffCaptchaService;
 use Illuminate\Http\Request;
@@ -22,7 +23,7 @@ class StaffAuthController extends Controller
     private const DUMMY_PASSWORD_HASH = '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi';
 
     private const GENERIC_LOGIN_FAIL_MSG = 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง (หากเข้าใช้งานครั้งแรก กรุณาเลือกแท็บ “ตั้งรหัสผ่านครั้งแรก”)';
-    public function showLogin(Request $request, StaffCaptchaService $captcha)
+    public function showLogin(Request $request, StaffCaptchaService $captcha, ProviderIdOAuthService $oauth)
     {
         $next = EnsureStaffAuthenticated::sanitizeNextPath($request->query('next', '/queue-flow'));
         if ($next === '') {
@@ -33,13 +34,19 @@ class StaffAuthController extends Controller
             return redirect()->to($next);
         }
 
+        $fallbackLocal = $oauth->isFallbackLocalEnabled();
         $activeTab = $request->query('mode') === 'setup' ? 'setup' : 'login';
-        $svg = $captcha->generateSvg($request->session());
+        $svg = $fallbackLocal ? $captcha->generateSvg($request->session()) : '';
 
         return response()->view('staff.login', [
             'captchaSvg' => $svg,
             'nextUrl' => $next,
             'activeTab' => $activeTab,
+            'providerIdEnabled' => $oauth->isEnabled(),
+            'providerIdConfigured' => $oauth->isConfigured(),
+            'providerIdEnv' => $oauth->getEnvironment(),
+            'providerIdRedirectUrl' => route('provider-id.redirect', ['flow' => 'staff', 'next' => $next]),
+            'fallbackLocalEnabled' => $fallbackLocal,
         ])->header('Cache-Control', 'private, no-store');
     }
 
@@ -72,9 +79,14 @@ class StaffAuthController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function login(Request $request, StaffCaptchaService $captcha)
+    public function login(Request $request, StaffCaptchaService $captcha, ProviderIdOAuthService $oauth)
     {
         $next = EnsureStaffAuthenticated::sanitizeNextPath($request->input('next', '/queue-flow')) ?: '/queue-flow';
+        if (!$oauth->isFallbackLocalEnabled()) {
+            StaffAuditLogger::log('local_login_blocked', null, $request, ['reason' => 'provider_id_only']);
+
+            return $this->backWithError('login', $next, 'ระบบเปลี่ยนมาใช้การเข้าสู่ระบบด้วย Provider ID แล้ว กรุณากดปุ่มเข้าสู่ระบบด้วย Provider ID');
+        }
         $rawCid = (string) $request->input('cid', '');
         $password = (string) $request->input('password', '');
         $captchaInput = (string) $request->input('captcha', '');
@@ -140,9 +152,14 @@ class StaffAuthController extends Controller
         return redirect()->to($next)->header('Cache-Control', 'private, no-store');
     }
 
-    public function setup(Request $request, StaffCaptchaService $captcha, HosxpStaffVerifier $verifier)
+    public function setup(Request $request, StaffCaptchaService $captcha, HosxpStaffVerifier $verifier, ProviderIdOAuthService $oauth)
     {
         $next = EnsureStaffAuthenticated::sanitizeNextPath($request->input('next', '/queue-flow')) ?: '/queue-flow';
+        if (!$oauth->isFallbackLocalEnabled()) {
+            StaffAuditLogger::log('local_setup_blocked', null, $request, ['reason' => 'provider_id_only']);
+
+            return $this->backWithError('login', $next, 'ระบบเปลี่ยนมาใช้การเข้าสู่ระบบด้วย Provider ID แล้ว ไม่ต้องตั้งรหัสผ่านแยก');
+        }
         $rawCid = (string) $request->input('cid', '');
         $rawBirthDate = (string) $request->input('birth_date', '');
         $password = (string) $request->input('password', '');

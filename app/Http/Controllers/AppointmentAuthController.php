@@ -8,6 +8,7 @@ use App\Http\Middleware\EnsureAppointmentAuthenticated;
 use App\Models\StaffAccount;
 use App\Services\AppointmentAuditLogger;
 use App\Services\HosxpStaffVerifier;
+use App\Services\ProviderIdOAuthService;
 use App\Services\StaffCaptchaService;
 use App\Services\TotpService;
 use Illuminate\Http\Request;
@@ -36,7 +37,7 @@ class AppointmentAuthController extends Controller
         'appt_enroll_recovery_codes',
     ];
 
-    public function showLogin(Request $request)
+    public function showLogin(Request $request, ProviderIdOAuthService $oauth)
     {
         $this->revokeCurrentAppointmentSession($request);
         EnsureAppointmentAuthenticated::clearAppointmentSession($request);
@@ -47,6 +48,11 @@ class AppointmentAuthController extends Controller
             'captchaUrl' => route('appointments.captcha', ['t' => bin2hex(random_bytes(4))]),
             'errorMsg' => $request->session()->get('appt_auth_error'),
             'noticeMsg' => $request->session()->get('appt_auth_notice'),
+            'providerIdEnabled' => $oauth->isEnabled(),
+            'providerIdConfigured' => $oauth->isConfigured(),
+            'providerIdEnv' => $oauth->getEnvironment(),
+            'providerIdRedirectUrl' => route('provider-id.redirect', ['flow' => 'appointments']),
+            'fallbackLocalEnabled' => $oauth->isFallbackLocalEnabled(),
         ]);
     }
 
@@ -66,8 +72,17 @@ class AppointmentAuthController extends Controller
         Request $request,
         StaffCaptchaService $captcha,
         HosxpStaffVerifier $verifier,
-        TotpService $totp
+        TotpService $totp,
+        ProviderIdOAuthService $oauth
     ) {
+        if (!$oauth->isFallbackLocalEnabled()) {
+            AppointmentAuditLogger::log('appt_local_login_blocked', null, $request, [
+                'reason' => 'provider_id_only',
+            ], 403);
+
+            return $this->redirectLoginError('ระบบเปิดใช้งานเฉพาะการยืนยันตัวตนผ่าน Provider ID เท่านั้น กรุณากดปุ่มเข้าสู่ระบบด้วย Provider ID');
+        }
+
         $captchaInput = (string) $request->input('captcha', '');
         if (!$captcha->verifyAndConsumeFor($request->session(), $captchaInput, 'appt_captcha')) {
             AppointmentAuditLogger::log('appt_login_fail', null, $request, [
@@ -207,8 +222,13 @@ class AppointmentAuthController extends Controller
         return redirect()->route('appointments.index');
     }
 
-    public function showEnroll(Request $request, TotpService $totp)
+    public function showEnroll(Request $request, TotpService $totp, ProviderIdOAuthService $oauth)
     {
+        if (!$oauth->isFallbackLocalEnabled()) {
+            return redirect()->route('appointments.login')
+                ->with('appt_auth_notice', 'ระบบเปลี่ยนมาใช้การยืนยันตัวตนผ่าน Provider ID แล้ว ไม่ต้องตั้งรหัสผ่านหรือ 2FA แยก');
+        }
+
         $session = $request->session();
 
         // One-time display of recovery codes immediately after successful enrollment
@@ -281,8 +301,13 @@ class AppointmentAuthController extends Controller
         ]);
     }
 
-    public function completeEnroll(Request $request, TotpService $totp)
+    public function completeEnroll(Request $request, TotpService $totp, ProviderIdOAuthService $oauth)
     {
+        if (!$oauth->isFallbackLocalEnabled()) {
+            return redirect()->route('appointments.login')
+                ->with('appt_auth_notice', 'ระบบเปลี่ยนมาใช้การยืนยันตัวตนผ่าน Provider ID แล้ว');
+        }
+
         $session = $request->session();
         $account = $this->resolvePendingEnrollmentAccount($request);
         if (!$account) {
@@ -438,6 +463,7 @@ class AppointmentAuthController extends Controller
         $request->session()->regenerate();
         $request->session()->put([
             'appt_staff_id' => (int) $account->getKey(),
+            'appt_auth_method' => 'local',
             'appt_auth_at' => $now,
             'appt_last_activity_at' => $now,
             'appt_session_token' => $sessionToken,

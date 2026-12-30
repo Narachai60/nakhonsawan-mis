@@ -180,6 +180,74 @@ class HosxpStaffVerifier
     }
 
     /**
+     * Live read-only check whether a Provider ID staff member is active in HOSxP.
+     * Uses 13-digit CID when available, or falls back to officer.officer_cid_hash256 (SHA-256).
+     *
+     * @return array{active: bool, reason: ?string, display_name: ?string, source: ?string, doctor_code: ?string}
+     */
+    public function isActiveStaffByProviderIdentity(?string $cid, ?string $sha256Cid = null): array
+    {
+        if ($cid !== null && trim($cid) !== '') {
+            return $this->isActiveStaffByCid($cid);
+        }
+
+        $cleanHash = strtolower(trim((string) $sha256Cid));
+        if (!preg_match('/^[a-f0-9]{64}$/', $cleanHash)) {
+            return [
+                'active' => false,
+                'reason' => 'missing_identity',
+                'display_name' => null,
+                'source' => null,
+                'doctor_code' => null,
+            ];
+        }
+
+        try {
+            $db = DB::connection($this->connection);
+            if ($this->hasCols('officer', ['officer_cid_hash256', 'officer_active', 'officer_name'])) {
+                $row = $db->table('officer')
+                    ->whereRaw("LOWER(BTRIM(COALESCE(officer_cid_hash256::text, ''))) = ?", [$cleanHash])
+                    ->whereRaw("UPPER(BTRIM(COALESCE(officer_active::text, ''))) = 'Y'")
+                    ->select(['officer_name', 'officer_doctor_code'])
+                    ->first();
+
+                if ($row) {
+                    $docCode = trim((string) ($row->officer_doctor_code ?? ''));
+
+                    return [
+                        'active' => true,
+                        'reason' => null,
+                        'display_name' => trim((string) ($row->officer_name ?? 'Staff')),
+                        'source' => 'officer_hash256',
+                        'doctor_code' => $docCode !== '' ? $docCode : null,
+                    ];
+                }
+            }
+
+            return [
+                'active' => false,
+                'reason' => 'not_found_or_inactive',
+                'display_name' => null,
+                'source' => null,
+                'doctor_code' => null,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('HOSxP active staff hash256 check failed', [
+                'exception' => get_class($e),
+                'line' => $e->getLine(),
+            ]);
+
+            return [
+                'active' => false,
+                'reason' => 'db_error',
+                'display_name' => null,
+                'source' => null,
+                'doctor_code' => null,
+            ];
+        }
+    }
+
+    /**
      * Live read-only check whether a staff member with the given CID is active in HOSxP
      * (officer -> doctor -> opduser).
      *

@@ -54,36 +54,6 @@
             color: #e2e8f0;
             line-height: 1.45;
         }
-        .tabs {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 6px;
-            padding: 12px 20px 0;
-            background: #f8fafc;
-            border-bottom: 1px solid #e2e8f0;
-        }
-        .tab-btn {
-            appearance: none;
-            border: 1px solid transparent;
-            border-bottom: none;
-            background: transparent;
-            color: #475569;
-            padding: 10px 10px;
-            font-family: inherit;
-            font-size: 13.5px;
-            font-weight: 700;
-            cursor: pointer;
-            border-radius: 10px 10px 0 0;
-            transition: all 0.15s ease;
-        }
-        .tab-btn:hover { color: #0f2a5f; background: #eef2f7; }
-        .tab-btn.is-active {
-            background: #ffffff;
-            color: #0f2a5f;
-            border-color: #e2e8f0;
-            margin-bottom: -1px;
-            padding-bottom: 11px;
-        }
         .card-body { padding: 20px 24px 24px; }
         .alert {
             padding: 10px 13px;
@@ -102,6 +72,94 @@
             border: 1px solid #bfdbfe;
             color: #1e40af;
         }
+        .alert-warn {
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            color: #92400e;
+        }
+        .provider-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            width: 100%;
+            padding: 14px 18px;
+            border-radius: 12px;
+            text-decoration: none;
+            color: #ffffff;
+            font-size: 15.5px;
+            font-weight: 800;
+            background: linear-gradient(135deg, #047857 0%, #0f766e 55%, #0e7490 100%);
+            box-shadow: 0 10px 22px rgba(4, 120, 87, 0.24);
+        }
+        .provider-btn:hover { filter: brightness(1.06); }
+        .provider-btn svg {
+            width: 22px;
+            height: 22px;
+            stroke: #ffffff;
+            fill: none;
+            stroke-width: 2.1;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            flex-shrink: 0;
+        }
+        .provider-box {
+            margin-top: 12px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 12px 14px;
+            font-size: 12.5px;
+            color: #334155;
+            line-height: 1.5;
+        }
+        .provider-box ul {
+            margin: 6px 0 0;
+            padding-left: 18px;
+        }
+        .fallback-sep {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 18px 0 12px;
+            font-size: 12px;
+            font-weight: 700;
+            color: #64748b;
+        }
+        .fallback-sep::before,
+        .fallback-sep::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: #e2e8f0;
+        }
+        .tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-bottom: 14px;
+            border-bottom: 1px solid #e2e8f0;
+        }
+        .tab-btn {
+            appearance: none;
+            border: 1px solid transparent;
+            border-bottom: none;
+            background: #f8fafc;
+            color: #475569;
+            padding: 9px 10px;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            border-radius: 8px 8px 0 0;
+        }
+        .tab-btn.is-active {
+            background: #ffffff;
+            color: #0f2a5f;
+            border-color: #e2e8f0;
+            margin-bottom: -1px;
+            padding-bottom: 10px;
+        }
         .form-group { margin-bottom: 13px; }
         .form-group label {
             display: block;
@@ -119,7 +177,6 @@
             font-size: 14.5px;
             color: #0f172a;
             background: #ffffff;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
         .form-group input:focus {
             outline: none;
@@ -171,15 +228,12 @@
             background: linear-gradient(135deg, #0f2a5f, #1d4ed8);
             cursor: pointer;
             margin-top: 6px;
-            box-shadow: 0 8px 18px rgba(29, 78, 216, 0.24);
         }
         .submit-btn.is-teal {
             background: linear-gradient(135deg, #0f766e, #059669);
-            box-shadow: 0 8px 18px rgba(15, 118, 110, 0.24);
         }
-        .submit-btn:hover { filter: brightness(1.05); }
         .foot-note {
-            margin-top: 14px;
+            margin-top: 16px;
             padding-top: 12px;
             border-top: 1px solid #e2e8f0;
             font-size: 11.8px;
@@ -200,20 +254,19 @@
     </style>
 </head>
 <body>
+@php
+    $resolvedProviderEnabled = $providerIdEnabled ?? true;
+    $resolvedProviderConfigured = $providerIdConfigured ?? false;
+    $resolvedProviderEnv = strtoupper((string) ($providerIdEnv ?? 'prd'));
+    $resolvedProviderUrl = $providerIdRedirectUrl ?? route('provider-id.redirect', ['flow' => 'staff', 'next' => $nextUrl ?? '/queue-flow']);
+    $resolvedFallbackLocal = (bool) ($fallbackLocalEnabled ?? false);
+@endphp
+
 <div class="card">
     <div class="card-head">
-        <span class="badge">PDPA Protection • โรงพยาบาลแม่วงก์</span>
+        <span class="badge">MOPH Provider ID • โรงพยาบาลแม่วงก์</span>
         <h1>ยืนยันตัวตนเจ้าหน้าที่</h1>
         <p>สำหรับเข้าดูข้อมูลรายเคส ไทม์ไลน์ และดาวน์โหลดรายงาน Excel (ภาพรวม KPI ยังเปิดดูได้ตามปกติ)</p>
-    </div>
-
-    <div class="tabs" role="tablist">
-        <button type="button" class="tab-btn {{ $activeTab === 'login' ? 'is-active' : '' }}" data-tab="login" role="tab">
-            เข้าสู่ระบบ
-        </button>
-        <button type="button" class="tab-btn {{ $activeTab === 'setup' ? 'is-active' : '' }}" data-tab="setup" role="tab">
-            ตั้งรหัสผ่านครั้งแรก
-        </button>
     </div>
 
     <div class="card-body">
@@ -224,71 +277,106 @@
             <div class="alert alert-info" role="status">{{ session('staff_auth_notice') }}</div>
         @endif
 
-        {{-- TAB 1: Login with CID + Personal Password + CAPTCHA --}}
-        <form id="pane-login" class="pane" method="POST" action="{{ route('staff.login.submit') }}" {{ $activeTab === 'login' ? '' : 'hidden' }} autocomplete="off">
-            @csrf
-            <input type="hidden" name="next" value="{{ $nextUrl }}">
-
-            <div class="form-group">
-                <label for="login-cid">เลขบัตรประชาชน (13 หลัก)</label>
-                <input id="login-cid" type="text" name="cid" inputmode="numeric" maxlength="17" value="{{ old('cid') }}" placeholder="x-xxxx-xxxxx-xx-x" required>
-            </div>
-
-            <div class="form-group">
-                <label for="login-password">รหัสผ่านส่วนตัว</label>
-                <input id="login-password" type="password" name="password" placeholder="กรอกรหัสผ่านที่ตั้งไว้" required>
-                <div class="hint">หากเข้าใช้งานครั้งแรก กรุณากดแท็บ <strong>“ตั้งรหัสผ่านครั้งแรก”</strong> ด้านบน</div>
-            </div>
-
-            <div class="form-group">
-                <label for="login-captcha">ยืนยันตัวตน (CAPTCHA)</label>
-                <div class="captcha-row">
-                    <div class="captcha-box" data-captcha-slot>{!! $captchaSvg !!}</div>
-                    <button type="button" class="captcha-refresh" data-refresh-captcha>เปลี่ยนโจทย์</button>
+        @if($resolvedProviderEnabled)
+            @if(!$resolvedProviderConfigured)
+                <div class="alert alert-warn" role="status">
+                    ยังไม่ได้ตั้งค่า PROVIDER_ID_CLIENT_ID / PROVIDER_ID_CLIENT_SECRET ในไฟล์ .env (โหมด {{ $resolvedProviderEnv }}) กรุณาแจ้งฝ่าย IT ใส่ค่าหลังลงทะเบียนกับ Provider ID
                 </div>
-                <input id="login-captcha" type="text" name="captcha" inputmode="numeric" maxlength="4" placeholder="พิมพ์คำตอบตัวเลข" required>
+            @endif
+
+            <a class="provider-btn" href="{{ $resolvedProviderUrl }}">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <circle cx="12" cy="10" r="2.5"></circle>
+                    <path d="M8.5 16c.8-1.6 2.1-2.4 3.5-2.4s2.7.8 3.5 2.4"></path>
+                </svg>
+                <span>เข้าสู่ระบบด้วย Provider ID</span>
+            </a>
+
+            <div class="provider-box">
+                <strong>เงื่อนไขการเข้าใช้งานข้อมูลรายเคส (PDPA)</strong>
+                <ul>
+                    <li>ยืนยันตัวตนผ่านบัญชี <strong>Provider ID กระทรวงสาธารณสุข</strong></li>
+                    <li>เฉพาะบุคลากรสังกัด <strong>โรงพยาบาลแม่วงก์ (11220)</strong> ที่มีสถานะ Active ใน HOSxP</li>
+                    <li>บันทึกประวัติการเข้าดูและส่งออกไฟล์ทุกครั้งในระบบ Audit Log</li>
+                </ul>
+            </div>
+        @endif
+
+        @if($resolvedFallbackLocal)
+            <div class="fallback-sep">โหมดสำรองฉุกเฉิน (บัญชี MIS เดิม)</div>
+
+            <div class="tabs" role="tablist">
+                <button type="button" class="tab-btn {{ $activeTab === 'login' ? 'is-active' : '' }}" data-tab="login" role="tab">
+                    เข้าสู่ระบบ
+                </button>
+                <button type="button" class="tab-btn {{ $activeTab === 'setup' ? 'is-active' : '' }}" data-tab="setup" role="tab">
+                    ตั้งรหัสผ่านครั้งแรก
+                </button>
             </div>
 
-            <button type="submit" class="submit-btn">เข้าสู่ระบบ</button>
-        </form>
+            <form id="pane-login" class="pane" method="POST" action="{{ route('staff.login.submit') }}" {{ $activeTab === 'login' ? '' : 'hidden' }} autocomplete="off">
+                @csrf
+                <input type="hidden" name="next" value="{{ $nextUrl }}">
 
-        {{-- TAB 2: First-time setup verified against active HOSxP officer/doctor/opduser --}}
-        <form id="pane-setup" class="pane" method="POST" action="{{ route('staff.setup.submit') }}" {{ $activeTab === 'setup' ? '' : 'hidden' }} autocomplete="off">
-            @csrf
-            <input type="hidden" name="next" value="{{ $nextUrl }}">
-
-            <div class="form-group">
-                <label for="setup-cid">เลขบัตรประชาชน (13 หลัก)</label>
-                <input id="setup-cid" type="text" name="cid" inputmode="numeric" maxlength="17" value="{{ old('cid') }}" placeholder="ตรวจสอบกับทะเบียนเจ้าหน้าที่ HOSxP" required>
-            </div>
-
-            <div class="form-group">
-                <label for="setup-dob">วันเดือนปีเกิด (ยืนยันครั้งแรก)</label>
-                <input id="setup-dob" type="text" name="birth_date" value="{{ old('birth_date') }}" placeholder="เช่น 15/03/2530 หรือ 1987-03-15" required>
-                <div class="hint">รองรับทั้ง พ.ศ. และ ค.ศ. (ระบบไม่เก็บวันเกิดหรือเลขบัตรประชาชนดิบไว้ในฐาน MIS)</div>
-            </div>
-
-            <div class="form-group">
-                <label for="setup-password">ตั้งรหัสผ่านส่วนตัวใหม่</label>
-                <input id="setup-password" type="password" name="password" placeholder="อย่างน้อย 8 ตัวอักษร (ตัวอักษรอังกฤษ + ตัวเลข)" required>
-            </div>
-
-            <div class="form-group">
-                <label for="setup-password-confirm">ยืนยันรหัสผ่านใหม่</label>
-                <input id="setup-password-confirm" type="password" name="password_confirmation" placeholder="พิมพ์รหัสผ่านใหม่อีกครั้ง" required>
-            </div>
-
-            <div class="form-group">
-                <label for="setup-captcha">ยืนยันตัวตน (CAPTCHA)</label>
-                <div class="captcha-row">
-                    <div class="captcha-box" data-captcha-slot>{!! $captchaSvg !!}</div>
-                    <button type="button" class="captcha-refresh" data-refresh-captcha>เปลี่ยนโจทย์</button>
+                <div class="form-group">
+                    <label for="login-cid">เลขบัตรประชาชน (13 หลัก)</label>
+                    <input id="login-cid" type="text" name="cid" inputmode="numeric" maxlength="17" placeholder="x-xxxx-xxxxx-xx-x" required>
                 </div>
-                <input id="setup-captcha" type="text" name="captcha" inputmode="numeric" maxlength="4" placeholder="พิมพ์คำตอบตัวเลข" required>
-            </div>
 
-            <button type="submit" class="submit-btn is-teal">ยืนยันตัวตนและตั้งรหัสผ่าน</button>
-        </form>
+                <div class="form-group">
+                    <label for="login-password">รหัสผ่านส่วนตัว</label>
+                    <input id="login-password" type="password" name="password" placeholder="กรอกรหัสผ่านที่ตั้งไว้" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="login-captcha">ยืนยันตัวตน (CAPTCHA)</label>
+                    <div class="captcha-row">
+                        <div class="captcha-box" data-captcha-slot>{!! $captchaSvg !!}</div>
+                        <button type="button" class="captcha-refresh" data-refresh-captcha>เปลี่ยนโจทย์</button>
+                    </div>
+                    <input id="login-captcha" type="text" name="captcha" inputmode="numeric" maxlength="4" placeholder="พิมพ์คำตอบตัวเลข" required>
+                </div>
+
+                <button type="submit" class="submit-btn">เข้าสู่ระบบด้วยบัญชีสำรอง</button>
+            </form>
+
+            <form id="pane-setup" class="pane" method="POST" action="{{ route('staff.setup.submit') }}" {{ $activeTab === 'setup' ? '' : 'hidden' }} autocomplete="off">
+                @csrf
+                <input type="hidden" name="next" value="{{ $nextUrl }}">
+
+                <div class="form-group">
+                    <label for="setup-cid">เลขบัตรประชาชน (13 หลัก)</label>
+                    <input id="setup-cid" type="text" name="cid" inputmode="numeric" maxlength="17" placeholder="ตรวจสอบกับทะเบียนเจ้าหน้าที่ HOSxP" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-dob">วันเดือนปีเกิด (ยืนยันครั้งแรก)</label>
+                    <input id="setup-dob" type="text" name="birth_date" placeholder="เช่น 15/03/2530 หรือ 1987-03-15" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-password">ตั้งรหัสผ่านส่วนตัวใหม่</label>
+                    <input id="setup-password" type="password" name="password" placeholder="อย่างน้อย 8 ตัวอักษร (ตัวอักษรอังกฤษ + ตัวเลข)" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-password-confirm">ยืนยันรหัสผ่านใหม่</label>
+                    <input id="setup-password-confirm" type="password" name="password_confirmation" placeholder="พิมพ์รหัสผ่านใหม่อีกครั้ง" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="setup-captcha">ยืนยันตัวตน (CAPTCHA)</label>
+                    <div class="captcha-row">
+                        <div class="captcha-box" data-captcha-slot>{!! $captchaSvg !!}</div>
+                        <button type="button" class="captcha-refresh" data-refresh-captcha>เปลี่ยนโจทย์</button>
+                    </div>
+                    <input id="setup-captcha" type="text" name="captcha" inputmode="numeric" maxlength="4" placeholder="พิมพ์คำตอบตัวเลข" required>
+                </div>
+
+                <button type="submit" class="submit-btn is-teal">ยืนยันตัวตนและตั้งรหัสผ่าน</button>
+            </form>
+        @endif
 
         <div class="foot-note">
             ระบบบันทึกประวัติการเข้าดูข้อมูลรายเคส (Audit Log) เพื่อความปลอดภัยตามมาตรฐาน PDPA<br>
@@ -297,6 +385,7 @@
     </div>
 </div>
 
+@if($resolvedFallbackLocal)
 <script>
 (function () {
     var btns = document.querySelectorAll('[data-tab]');
@@ -330,5 +419,6 @@
     });
 })();
 </script>
+@endif
 </body>
 </html>

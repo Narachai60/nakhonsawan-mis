@@ -218,6 +218,7 @@ Route::get('/lab/outlab/data', [OutlabController::class, 'data'])
 // Population statistics are public; all data entry uses a separate MIS session and module permission.
 require __DIR__.'/workspace.php';
 require __DIR__.'/staff.php';
+require __DIR__.'/provider_id.php';
 require __DIR__.'/service_statistics.php';
 require __DIR__.'/cmi.php';
 require __DIR__.'/dental.php';
