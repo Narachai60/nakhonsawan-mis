@@ -972,6 +972,81 @@
     @media(max-width:380px) {
         .refer-summary-stats {padding:10px;gap:8px;}
     }
+
+    /* ===== APPOINTMENT AVAILABILITY QUICK CARD ===== */
+    .appt-quick-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 12px;
+        padding: 14px 18px;
+        border: 1px solid #bfdbfe;
+        border-left: 4px solid #1e4d8c;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #f8fbff 0%, #f0fdfa 100%);
+        text-decoration: none;
+        color: inherit;
+        transition: box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+
+    .appt-quick-card:hover {
+        border-color: #1e4d8c;
+        box-shadow: 0 6px 18px rgba(30, 77, 140, 0.12);
+    }
+
+    .appt-quick-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+        flex: 1 1 260px;
+    }
+
+    .appt-quick-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 11px;
+        background: linear-gradient(135deg, #1e4d8c, #0f766e);
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 19px;
+        flex-shrink: 0;
+    }
+
+    .appt-quick-title {
+        font-size: 15px;
+        font-weight: 700;
+        color: #0f2a5f;
+        line-height: 1.3;
+    }
+
+    .appt-quick-note {
+        margin-top: 2px;
+        font-size: 12px;
+        color: #475569;
+    }
+
+    .appt-quick-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        background: #1e4d8c;
+        color: #ffffff;
+        font-size: 12.5px;
+        font-weight: 700;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .appt-quick-card:hover .appt-quick-cta {
+        background: #0f2a5f;
+    }
 </style>
 @php
     $hfCssVer = @filemtime(public_path('css/hospital-flow.css')) ?: 1;
@@ -1065,6 +1140,23 @@
         </div>
     </div>
 </div>
+
+{{-- ===== APPOINTMENT AVAILABILITY LINK CARD ===== --}}
+<a href="{{ route('appointments.index') }}" class="appt-quick-card">
+    <div class="appt-quick-left">
+        <div class="appt-quick-icon" aria-hidden="true">
+            <i class="fas fa-calendar-check"></i>
+        </div>
+        <div>
+            <div class="appt-quick-title">ตารางนัดหมายคนไข้ (ว่าง/เต็ม)</div>
+            <div class="appt-quick-note">สำหรับเจ้าหน้าที่ • ต้องยืนยันตัวตน + 2FA ทุกครั้ง (Zero-PII)</div>
+        </div>
+    </div>
+    <span class="appt-quick-cta">
+        <i class="fas fa-lock" aria-hidden="true"></i>
+        เข้าดูตารางนัดหมาย
+    </span>
+</a>
 
 {{-- ===== REFER SUMMARY ===== --}}
 @php

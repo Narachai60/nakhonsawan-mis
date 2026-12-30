@@ -117,6 +117,123 @@ class HosxpStaffVerifier
     }
 
     /**
+     * High-security password policy for Appointment module (v2):
+     * - 10..128 chars
+     * - Contains uppercase [A-Z], lowercase [a-z], and digit [0-9]
+     * - Rejects any 6+ consecutive digits of CID
+     * - Rejects birthDate variants YYYYMMDD, DDMMYYYY, DDMMBBBB, BBBBMMDD
+     */
+    public static function isHighSecurityPassword(string $password, ?string $cid = null, ?string $birthDateIso = null): bool
+    {
+        $len = strlen($password);
+        if ($len < 10 || $len > 128) {
+            return false;
+        }
+
+        if (
+            !preg_match('/[A-Z]/', $password)
+            || !preg_match('/[a-z]/', $password)
+            || !preg_match('/[0-9]/', $password)
+        ) {
+            return false;
+        }
+
+        $pwDigitsOnly = preg_replace('/\D+/', '', $password) ?? '';
+
+        if ($cid !== null && trim($cid) !== '') {
+            $cidDigits = preg_replace('/\D+/', '', $cid) ?? '';
+            $cidLen = strlen($cidDigits);
+            if ($cidLen >= 6) {
+                for ($i = 0; $i <= $cidLen - 6; $i++) {
+                    $chunk = substr($cidDigits, $i, 6);
+                    if (str_contains($password, $chunk) || str_contains($pwDigitsOnly, $chunk)) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        if ($birthDateIso !== null && trim($birthDateIso) !== '') {
+            $iso = self::normalizeBirthDate($birthDateIso);
+            if ($iso !== null && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $iso, $m) === 1) {
+                $yyyy = $m[1];
+                $mm = $m[2];
+                $dd = $m[3];
+                $bbbb = sprintf('%04d', (int) $yyyy + 543);
+
+                $variants = [
+                    $yyyy . $mm . $dd, // YYYYMMDD
+                    $dd . $mm . $yyyy, // DDMMYYYY
+                    $dd . $mm . $bbbb, // DDMMBBBB
+                    $bbbb . $mm . $dd, // BBBBMMDD
+                ];
+
+                foreach ($variants as $v) {
+                    if (str_contains($password, $v) || str_contains($pwDigitsOnly, $v)) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Live read-only check whether a staff member with the given CID is active in HOSxP
+     * (officer -> doctor -> opduser).
+     *
+     * @return array{active: bool, reason: ?string, display_name: ?string, source: ?string, doctor_code: ?string}
+     */
+    public function isActiveStaffByCid(string $cid): array
+    {
+        $cleanCid = self::normalizeCid($cid);
+        if ($cleanCid === null || !self::isValidThaiCid($cleanCid)) {
+            return [
+                'active' => false,
+                'reason' => 'invalid_cid',
+                'display_name' => null,
+                'source' => null,
+                'doctor_code' => null,
+            ];
+        }
+
+        try {
+            $staff = $this->findActiveStaffByCid($cleanCid);
+            if ($staff === null) {
+                return [
+                    'active' => false,
+                    'reason' => 'not_found_or_inactive',
+                    'display_name' => null,
+                    'source' => null,
+                    'doctor_code' => null,
+                ];
+            }
+
+            return [
+                'active' => true,
+                'reason' => null,
+                'display_name' => $staff['display_name'],
+                'source' => $staff['source'],
+                'doctor_code' => $staff['doctor_code'],
+            ];
+        } catch (\Throwable $e) {
+            Log::error('HOSxP active staff check failed', [
+                'exception' => get_class($e),
+                'line' => $e->getLine(),
+            ]);
+
+            return [
+                'active' => false,
+                'reason' => 'db_error',
+                'display_name' => null,
+                'source' => null,
+                'doctor_code' => null,
+            ];
+        }
+    }
+
+    /**
      * Verify active HOSxP staff using normalized 13-digit CID and ISO YYYY-MM-DD birth date.
      *
      * @return array{ok: bool, reason?: string, display_name?: string, source?: string, doctor_code?: ?string}

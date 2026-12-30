@@ -16,6 +16,12 @@ use Illuminate\Support\Facades\RateLimiter;
 
 class StaffAuthController extends Controller
 {
+    /**
+     * Precomputed bcrypt hash used for constant-time timing equalization when account is missing.
+     */
+    private const DUMMY_PASSWORD_HASH = '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi';
+
+    private const GENERIC_LOGIN_FAIL_MSG = 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง (หากเข้าใช้งานครั้งแรก กรุณาเลือกแท็บ “ตั้งรหัสผ่านครั้งแรก”)';
     public function showLogin(Request $request, StaffCaptchaService $captcha)
     {
         $next = EnsureStaffAuthenticated::sanitizeNextPath($request->query('next', '/queue-flow'));
@@ -102,23 +108,21 @@ class StaffAuthController extends Controller
         $account = StaffAccount::query()->where('cid_hash', $cidHash)->first();
 
         if (!$account) {
+            Hash::check($password, self::DUMMY_PASSWORD_HASH);
             RateLimiter::hit($acctKey, 60);
             RateLimiter::hit($ipKey, 60);
             StaffAuditLogger::log('login_fail', null, $request, ['reason' => 'not_setup']);
 
-            return $this->backWithError(
-                'login',
-                $next,
-                'เลขบัตรประชาชนนี้ยังไม่เคยตั้งรหัสผ่าน หรือรหัสผ่านไม่ถูกต้อง หากเข้าใช้งานครั้งแรกกรุณาเลือกแท็บ “ตั้งรหัสผ่านครั้งแรก”'
-            );
+            return $this->backWithError('login', $next, self::GENERIC_LOGIN_FAIL_MSG);
         }
 
-        if (!$account->is_active || !Hash::check($password, (string) $account->password)) {
+        $passwordMatches = Hash::check($password, (string) $account->password);
+        if (!$account->is_active || !$passwordMatches) {
             RateLimiter::hit($acctKey, 60);
             RateLimiter::hit($ipKey, 60);
             StaffAuditLogger::log('login_fail', (int) $account->getKey(), $request, ['reason' => 'bad_password']);
 
-            return $this->backWithError('login', $next, 'เลขบัตรประชาชนหรือรหัสผ่านไม่ถูกต้อง');
+            return $this->backWithError('login', $next, self::GENERIC_LOGIN_FAIL_MSG);
         }
 
         RateLimiter::clear($acctKey);
@@ -256,7 +260,6 @@ class StaffAuthController extends Controller
     private function backWithError(string $tab, string $next, string $message)
     {
         return redirect()->route('staff.login', ['mode' => $tab, 'next' => $next])
-            ->withInput(request()->only(['cid', 'birth_date']))
             ->with('staff_auth_error', $message)
             ->header('Cache-Control', 'private, no-store');
     }

@@ -65,5 +65,19 @@ class RouteServiceProvider extends ServiceProvider
             $key = $request->user('workspace')?->id ?: $request->ip();
             return Limit::perMinute(20)->by((string) $key);
         });
+
+        RateLimiter::for('appt-auth', function (Request $request) {
+            return Limit::perMinute(10)->by((string) $request->ip());
+        });
+
+        RateLimiter::for('appt-captcha', function (Request $request) {
+            return Limit::perMinute(15)->by((string) $request->ip());
+        });
+
+        RateLimiter::for('appt-json', function (Request $request) {
+            $staffId = $request->session()->get('appt_staff_id');
+            $key = $staffId ? ('staff:' . $staffId) : ('ip:' . $request->ip());
+            return Limit::perMinute(30)->by($key);
+        });
     }
 }

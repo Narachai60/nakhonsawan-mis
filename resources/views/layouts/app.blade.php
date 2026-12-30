@@ -842,6 +842,7 @@
                     <i class="fas fa-video"></i>
                     Telemed & ส่งยากลับบ้าน
                 </a>
+                <a href="{{ route('appointments.index') }}" class="nav-item {{ request()->routeIs('appointments.*') ? 'active' : '' }}"><i class="fas fa-calendar-check"></i> ตารางนัดหมาย (ว่าง/เต็ม) <i class="fas fa-lock" style="margin-left:auto;font-size:10px;opacity:.75;"></i></a>
 
                 <div class="nav-group-label">ผู้ป่วยใน (IPD)</div>
 

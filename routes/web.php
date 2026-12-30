@@ -223,3 +223,4 @@ require __DIR__.'/cmi.php';
 require __DIR__.'/dental.php';
 require __DIR__.'/queue_flow.php';
 require __DIR__.'/pharmacy.php';
+require __DIR__.'/appointments.php';
