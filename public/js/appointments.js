@@ -654,6 +654,12 @@
                 subEl.textContent = subParts.join(' • ');
                 titleWrap.appendChild(subEl);
             }
+            if (item.interval_summary && String(item.interval_summary).trim() !== '') {
+                var ivBadge = document.createElement('div');
+                ivBadge.className = 'clinic-interval-badge';
+                ivBadge.textContent = 'ช่วงเวลาเปิดรับ: ' + String(item.interval_summary);
+                titleWrap.appendChild(ivBadge);
+            }
             head.appendChild(titleWrap);
 
             var actions = document.createElement('div');
@@ -691,11 +697,11 @@
             numsWrap.className = 'clinic-metrics-nums';
 
             var bookedSpan = document.createElement('span');
-            bookedSpan.textContent = 'นัดแล้ว ' + formatNumber(booked);
+            bookedSpan.textContent = 'จองแล้ว ' + formatNumber(booked);
             numsWrap.appendChild(bookedSpan);
 
             var quotaSpan = document.createElement('span');
-            quotaSpan.textContent = hasQuota ? ('โควตา ' + formatNumber(quota)) : 'ไม่ระบุโควตา';
+            quotaSpan.textContent = hasQuota ? ('รับได้ ' + formatNumber(quota) + ' คิว') : 'ไม่ระบุโควตา';
             numsWrap.appendChild(quotaSpan);
 
             metricsRow.appendChild(numsWrap);
@@ -703,7 +709,7 @@
             if (hasQuota && avail !== null) {
                 var availSpan = document.createElement('span');
                 availSpan.className = 'clinic-metric-avail' + (avail <= 0 ? ' is-zero' : '');
-                availSpan.textContent = avail > 0 ? ('คงเหลือว่าง ' + formatNumber(avail) + ' ช่อง') : 'เต็มแล้ว (ว่าง 0)';
+                availSpan.textContent = avail > 0 ? ('ว่าง ' + formatNumber(avail) + ' คิว') : 'เต็มแล้ว (ว่าง 0)';
                 metricsRow.appendChild(availSpan);
             }
             card.appendChild(metricsRow);
@@ -716,7 +722,97 @@
                 card.appendChild(prog);
             }
 
-            // Per-clinic time slots from opd_qs_slot
+            // 1. HOSxP Schedule Windows (left-table style: 08:00 - 15:00 | booked X/Y avail Z | status)
+            var rawWindows = Array.isArray(item.schedule_windows) ? item.schedule_windows : [];
+            var filteredWindows = [];
+            for (var wIdx = 0; wIdx < rawWindows.length; wIdx += 1) {
+                var win = rawWindows[wIdx];
+                var winAvail = Number(win.available_count || 0);
+                if (activeSlotFilter === 'available' && winAvail <= 0) {
+                    continue;
+                }
+                if (activeSlotFilter === 'full' && winAvail > 0) {
+                    continue;
+                }
+                filteredWindows.push(win);
+            }
+
+            if (rawWindows.length > 0) {
+                var winSec = document.createElement('div');
+                winSec.className = 'clinic-slots-section';
+
+                var winHead = document.createElement('div');
+                winHead.className = 'clinic-slots-label';
+                var winHeadL = document.createElement('span');
+                winHeadL.textContent = 'ช่วงเวลาเปิดคิวนัดหมาย (HOSxP)';
+                winHead.appendChild(winHeadL);
+                var winHeadR = document.createElement('span');
+                winHeadR.textContent = formatNumber(filteredWindows.length) + ' / ' + formatNumber(rawWindows.length) + ' ช่วง';
+                winHead.appendChild(winHeadR);
+                winSec.appendChild(winHead);
+
+                if (filteredWindows.length === 0) {
+                    var emptyWin = document.createElement('div');
+                    emptyWin.className = 'clinic-slots-empty';
+                    emptyWin.textContent = activeSlotFilter === 'available'
+                        ? 'ไม่มีช่วงเวลาว่างในคลินิกนี้'
+                        : 'ไม่มีช่วงเวลาที่เต็มในคลินิกนี้';
+                    winSec.appendChild(emptyWin);
+                } else {
+                    var winList = document.createElement('div');
+                    winList.className = 'schedule-win-list';
+
+                    for (var fw = 0; fw < filteredWindows.length; fw += 1) {
+                        var w = filteredWindows[fw];
+                        var wSt = String(w.status || 'available');
+                        var wTotal = Number(w.slot_total || 0);
+                        var wBooked = Number(w.booked_count || 0);
+                        var wAvail = Number(w.available_count || 0);
+
+                        var rowEl = document.createElement('div');
+                        rowEl.className = 'schedule-win-row st-' + wSt;
+
+                        var seqEl = document.createElement('span');
+                        seqEl.className = 'win-seq';
+                        seqEl.textContent = String(w.seq || (fw + 1));
+                        rowEl.appendChild(seqEl);
+
+                        var timeEl = document.createElement('span');
+                        timeEl.className = 'win-time';
+                        timeEl.textContent = String(w.time_label || '-');
+                        rowEl.appendChild(timeEl);
+
+                        var barWrap = document.createElement('div');
+                        barWrap.className = 'win-bar-wrap';
+
+                        var cntEl = document.createElement('div');
+                        cntEl.className = 'win-counts';
+                        cntEl.textContent = 'จอง ' + formatNumber(wBooked) + ' / ' + formatNumber(wTotal) + ' • ว่าง ' + formatNumber(wAvail);
+                        barWrap.appendChild(cntEl);
+
+                        if (wTotal > 0) {
+                            var wProg = document.createElement('progress');
+                            wProg.className = 'win-progress st-' + wSt;
+                            wProg.setAttribute('max', String(wTotal));
+                            wProg.setAttribute('value', String(Math.min(wTotal, Math.max(wBooked, wTotal - wAvail))));
+                            barWrap.appendChild(wProg);
+                        }
+                        rowEl.appendChild(barWrap);
+
+                        var wBadge = document.createElement('span');
+                        wBadge.className = 'status-badge st-' + wSt;
+                        wBadge.textContent = statusThaiLabel(wSt);
+                        rowEl.appendChild(wBadge);
+
+                        winList.appendChild(rowEl);
+                    }
+                    winSec.appendChild(winList);
+                }
+
+                card.appendChild(winSec);
+            }
+
+            // 2. Per-clinic hourly/sub-slot distribution from opd_qs_slot (collapsible when schedule_windows present)
             var rawSlots = Array.isArray(item.time_slots) ? item.time_slots : [];
             if (rawSlots.length > 0) {
                 var filteredSlots = [];
@@ -732,29 +828,14 @@
                     filteredSlots.push(sl);
                 }
 
-                var slotsSec = document.createElement('div');
-                slotsSec.className = 'clinic-slots-section';
-
-                var slotsLabel = document.createElement('div');
-                slotsLabel.className = 'clinic-slots-label';
-                var labelLeft = document.createElement('span');
-                labelLeft.textContent = item.slots_grouped_hourly
-                    ? 'ช่วงเวลานัด (สรุปรายชั่วโมงจาก HOSxP)'
-                    : 'ช่วงเวลานัดจริงจาก HOSxP (Slot เวลา)';
-                slotsLabel.appendChild(labelLeft);
-
-                var labelRight = document.createElement('span');
-                labelRight.textContent = formatNumber(filteredSlots.length) + ' / ' + formatNumber(rawSlots.length) + ' ช่วง';
-                slotsLabel.appendChild(labelRight);
-                slotsSec.appendChild(slotsLabel);
-
+                var slotsContent = document.createElement('div');
                 if (filteredSlots.length === 0) {
                     var emptySlots = document.createElement('div');
                     emptySlots.className = 'clinic-slots-empty';
                     emptySlots.textContent = activeSlotFilter === 'available'
                         ? 'ไม่มีช่วงเวลาว่างในคลินิกนี้'
                         : 'ไม่มีช่วงเวลาที่เต็มในคลินิกนี้';
-                    slotsSec.appendChild(emptySlots);
+                    slotsContent.appendChild(emptySlots);
                 } else {
                     var morningSlots = [];
                     var afternoonSlots = [];
@@ -792,11 +873,37 @@
                             grid.appendChild(createSlotChip(grp.list[cIdx]));
                         }
                         grpWrap.appendChild(grid);
-                        slotsSec.appendChild(grpWrap);
+                        slotsContent.appendChild(grpWrap);
                     }
                 }
 
-                card.appendChild(slotsSec);
+                if (rawWindows.length > 0) {
+                    var detailsEl = document.createElement('details');
+                    detailsEl.className = 'clinic-hourly-details';
+                    var summaryEl = document.createElement('summary');
+                    summaryEl.className = 'clinic-hourly-summary';
+                    summaryEl.textContent = (item.slots_grouped_hourly ? 'ดูการกระจายคิวรายชั่วโมง (' : 'ดูช่วงเวลาย่อยจาก HOSxP (')
+                        + formatNumber(filteredSlots.length) + ' ช่วง)';
+                    detailsEl.appendChild(summaryEl);
+                    detailsEl.appendChild(slotsContent);
+                    card.appendChild(detailsEl);
+                } else {
+                    var slotsSec = document.createElement('div');
+                    slotsSec.className = 'clinic-slots-section';
+                    var slotsLabel = document.createElement('div');
+                    slotsLabel.className = 'clinic-slots-label';
+                    var labelLeft = document.createElement('span');
+                    labelLeft.textContent = item.slots_grouped_hourly
+                        ? 'ช่วงเวลานัด (สรุปรายชั่วโมงจาก HOSxP)'
+                        : 'ช่วงเวลานัดจริงจาก HOSxP (Slot เวลา)';
+                    slotsLabel.appendChild(labelLeft);
+                    var labelRight = document.createElement('span');
+                    labelRight.textContent = formatNumber(filteredSlots.length) + ' / ' + formatNumber(rawSlots.length) + ' ช่วง';
+                    slotsLabel.appendChild(labelRight);
+                    slotsSec.appendChild(slotsLabel);
+                    slotsSec.appendChild(slotsContent);
+                    card.appendChild(slotsSec);
+                }
             }
 
             frag.appendChild(card);

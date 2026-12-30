@@ -371,6 +371,7 @@ assertTrue(!preg_match('/oapp\.note\b|\bnote\s+AS\b|\'note\'/i', $capSrc), 'Appo
 assertTrue(str_contains($capSrc, 'opd_queue_schedule') && str_contains($capSrc, 'slot_count') && str_contains($capSrc, 'confirm_count') && str_contains($capSrc, 'available_count'), 'AppointmentCapacityService.php reads primary capacity from HOSxP opd_queue_schedule');
 assertTrue(str_contains($capSrc, 'opd_qs_slot') && str_contains($capSrc, 'slot_busy') && str_contains($capSrc, 'slot_register') && str_contains($capSrc, 'opd_qs_schedule_tmpl_type_id'), 'AppointmentCapacityService.php supports opd_qs_slot fallback & opd_qs_schedule_tmpl_type_id without PII');
 assertTrue(str_contains($capSrc, 'fetchClinicSlotDetails') && str_contains($capSrc, 'time_slots') && str_contains($capSrc, 'full_clinics_count'), 'AppointmentCapacityService.php returns per-clinic time_slots and full_clinics_count without PII');
+assertTrue(str_contains($capSrc, 'opd_qs_slot_summary') && str_contains($capSrc, 'interval_summary_text') && str_contains($capSrc, 'fetchScheduleWindows') && str_contains($capSrc, 'schedule_windows'), 'AppointmentCapacityService.php integrates opd_qs_slot_summary and HOSxP schedule_windows without PII');
 
 // 6b. HosxpStaffVerifier.php
 $verSrc = file_get_contents($root . '/app/Services/HosxpStaffVerifier.php') ?: '';

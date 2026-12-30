@@ -519,7 +519,7 @@ class AppointmentCapacityService
         $clinicFilter = $this->sanitizeCode($filters['clinic'] ?? '');
         $depFilter = $this->sanitizeCode($filters['depcode'] ?? '');
 
-        $cacheKey = 'appt_capacity:day:v3:' . md5(json_encode([
+        $cacheKey = 'appt_capacity:day:v4:' . md5(json_encode([
             $this->connection,
             $dateIso,
             $clinicFilter,
@@ -1514,6 +1514,8 @@ class AppointmentCapacityService
         $holidays = $this->fetchHolidays($dateIso, $dateIso);
         $isHoliday = array_key_exists($dateIso, $holidays);
         $holidayName = $isHoliday ? $holidays[$dateIso] : null;
+        $summaryMap = $this->fetchSlotSummaryMap($dateIso, $clinicFilter);
+        $scheduleWindowsMap = $this->fetchScheduleWindows($dateIso, $clinicFilter, $depFilter, $isHoliday, $summaryMap);
         $slotDetails = $this->fetchClinicSlotDetails($dateIso, $clinicFilter, $isHoliday);
 
         $items = [];
@@ -1556,6 +1558,8 @@ class AppointmentCapacityService
                 'grouped_hourly' => false,
                 'time_slots' => [],
             ];
+            $sumInfo = $summaryMap[$cCode] ?? ['interval_summary' => '', 'summary_limit' => null];
+            $windows = $scheduleWindowsMap[$cCode] ?? [];
             $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
 
             $items[] = [
@@ -1563,6 +1567,7 @@ class AppointmentCapacityService
                 'clinic_name' => $cName,
                 'depcode' => $dCode,
                 'dep_name' => $dName,
+                'interval_summary' => $sumInfo['interval_summary'],
                 'booked_count' => $booked,
                 'morning_count' => $detail['morning'],
                 'afternoon_count' => $detail['afternoon'],
@@ -1570,6 +1575,7 @@ class AppointmentCapacityService
                 'available_slots' => $availableSlots,
                 'utilization_pct' => $utilizationPct,
                 'status' => $status,
+                'schedule_windows' => $windows,
                 'slots_grouped_hourly' => $detail['grouped_hourly'],
                 'time_slots' => $detail['time_slots'],
             ];
@@ -1589,6 +1595,311 @@ class AppointmentCapacityService
             ],
             'items' => $items,
         ];
+    }
+
+    /**
+     * Fetch interval_summary_text and total_limit from HOSxP opd_qs_slot_summary (Zero-PII, Read-Only).
+     *
+     * @return array<string, array{interval_summary: string, summary_limit: ?int}>
+     */
+    private function fetchSlotSummaryMap(string $dateIso, string $clinicFilter): array
+    {
+        $cols = $this->getTableColumns('opd_qs_slot_summary');
+        if ($cols === []
+            || !in_array('schedule_date', $cols, true)
+            || !in_array('doctor_code', $cols, true)
+            || !in_array('interval_summary_text', $cols, true)
+        ) {
+            return [];
+        }
+
+        $hasLimit = in_array('total_limit', $cols, true);
+        $hasTmplType = in_array('opd_qs_schedule_tmpl_type_id', $cols, true);
+        $limitSql = $hasLimit ? 'COALESCE(MAX(COALESCE(ss.total_limit, 0)), 0) AS summary_limit' : 'NULL AS summary_limit';
+
+        $bindings = ['target_date' => $dateIso];
+        $extraWhere = '';
+        if ($this->scheduleTmplTypeId !== null && $hasTmplType) {
+            $extraWhere .= ' AND ss.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+            $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+        }
+        if ($clinicFilter !== '') {
+            $extraWhere .= " AND BTRIM(COALESCE(ss.doctor_code::text, '')) = :filter_clinic";
+            $bindings['filter_clinic'] = $clinicFilter;
+        }
+
+        try {
+            $sql = "
+                SELECT BTRIM(COALESCE(ss.doctor_code::text, '')) AS clinic_code,
+                       STRING_AGG(DISTINCT NULLIF(BTRIM(COALESCE(ss.interval_summary_text::text, '')), ''), ', ') AS interval_summary,
+                       {$limitSql}
+                FROM opd_qs_slot_summary ss
+                WHERE ss.schedule_date::date = CAST(:target_date AS date)
+                  {$extraWhere}
+                GROUP BY 1
+                LIMIT 300
+            ";
+            $rows = DB::connection($this->connection)->select($sql, $bindings);
+            $map = [];
+            foreach ($rows as $row) {
+                $code = trim((string) ($row->clinic_code ?? ''));
+                if ($code === '') {
+                    continue;
+                }
+                $lim = is_numeric($row->summary_limit ?? null) && (int) $row->summary_limit > 0
+                    ? (int) $row->summary_limit
+                    : null;
+                $map[$code] = [
+                    'interval_summary' => trim((string) ($row->interval_summary ?? '')),
+                    'summary_limit' => $lim,
+                ];
+            }
+
+            return $map;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
+     * Build HOSxP-style schedule window rows (e.g. 08:00 - 15:00: booked 4/20, avail 16; 08:30 - 15:00: booked 40/40, avail 0).
+     *
+     * @param array<string, array{interval_summary: string, summary_limit: ?int}> $summaryMap
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function fetchScheduleWindows(
+        string $dateIso,
+        string $clinicFilter,
+        string $depFilter,
+        bool $isHoliday,
+        array $summaryMap
+    ): array {
+        $result = [];
+        $schedHasDirectTime = false;
+
+        // Strategy A: Read exact schedule rows from opd_queue_schedule (with direct time columns or interval_summary pairing)
+        $schedCols = $this->getTableColumns('opd_queue_schedule');
+        if ($this->hasQueueScheduleColumns($schedCols)) {
+            $startCol = $this->firstMatchingColumn($schedCols, ['start_time', 'begin_time', 'from_time', 'open_time', 'slot_start_time', 'time_start']);
+            $finishCol = $this->firstMatchingColumn($schedCols, ['finish_time', 'end_time', 'to_time', 'close_time', 'slot_finish_time', 'time_end']);
+            $schedHasDirectTime = ($startCol !== null);
+            $idCol = $this->firstMatchingColumn($schedCols, ['opd_queue_schedule_id', 'schedule_id', 'id']);
+            $hasDesc = in_array('description_name', $schedCols, true);
+            $hasDepCol = in_array('depcode', $schedCols, true);
+            $hasTmplType = in_array('opd_qs_schedule_tmpl_type_id', $schedCols, true);
+
+            $startSql = $startCol !== null
+                ? "SUBSTRING(BTRIM(COALESCE(s.{$startCol}::text, '')), 1, 5)"
+                : "''";
+            $finishSql = $finishCol !== null
+                ? "SUBSTRING(BTRIM(COALESCE(s.{$finishCol}::text, '')), 1, 5)"
+                : "''";
+            $descSql = $hasDesc ? "BTRIM(COALESCE(s.description_name::text, ''))" : "''";
+            $orderSql = $startCol !== null
+                ? "clinic_code ASC, start_hm ASC, finish_hm ASC"
+                : ($idCol !== null ? "clinic_code ASC, s.{$idCol} ASC" : "clinic_code ASC");
+
+            $bindings = ['target_date' => $dateIso];
+            $extraWhere = '';
+            if ($this->scheduleTmplTypeId !== null && $hasTmplType) {
+                $extraWhere .= ' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+                $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+            }
+            if ($clinicFilter !== '') {
+                $extraWhere .= " AND BTRIM(COALESCE(s.doctor_code::text, '')) = :filter_clinic";
+                $bindings['filter_clinic'] = $clinicFilter;
+            }
+            if ($depFilter !== '' && $hasDepCol) {
+                $extraWhere .= " AND BTRIM(COALESCE(s.depcode::text, '')) = :filter_depcode";
+                $bindings['filter_depcode'] = $depFilter;
+            }
+
+            $buildWinSql = static function (string $whereClause) use ($startSql, $finishSql, $descSql, $orderSql): string {
+                return "
+                    SELECT BTRIM(COALESCE(s.doctor_code::text, '')) AS clinic_code,
+                           {$startSql} AS start_hm,
+                           {$finishSql} AS finish_hm,
+                           {$descSql} AS desc_label,
+                           COALESCE(s.slot_count, 0) AS slot_total,
+                           COALESCE(s.confirm_count, 0) AS booked_count,
+                           COALESCE(s.available_count, 0) AS remaining_count
+                    FROM opd_queue_schedule s
+                    WHERE s.schedule_date::date = CAST(:target_date AS date)
+                      {$whereClause}
+                    ORDER BY {$orderSql}
+                    LIMIT 1000
+                ";
+            };
+
+            try {
+                $rows = DB::connection($this->connection)->select($buildWinSql($extraWhere), $bindings);
+                if ($rows === [] && $this->scheduleTmplTypeId !== null && $hasTmplType) {
+                    $fbBindings = $bindings;
+                    unset($fbBindings['tmpl_type_id']);
+                    $fbWhere = str_replace(' AND s.opd_qs_schedule_tmpl_type_id = :tmpl_type_id', '', $extraWhere);
+                    $rows = DB::connection($this->connection)->select($buildWinSql($fbWhere), $fbBindings);
+                }
+
+                $rowsByClinic = [];
+                foreach ($rows as $row) {
+                    $cCode = trim((string) ($row->clinic_code ?? ''));
+                    if ($cCode === '') {
+                        continue;
+                    }
+                    $rowsByClinic[$cCode][] = $row;
+                }
+
+                foreach ($rowsByClinic as $cCode => $cRows) {
+                    $summaryText = (string) ($summaryMap[$cCode]['interval_summary'] ?? '');
+                    $summaryIntervals = array_values(array_filter(array_map('trim', explode(',', $summaryText)), static fn ($v) => $v !== ''));
+                    $hasRealTimes = ($startCol !== null);
+
+                    foreach ($cRows as $idx => $r) {
+                        $sHm = trim((string) ($r->start_hm ?? ''));
+                        $fHm = trim((string) ($r->finish_hm ?? ''));
+                        $desc = trim((string) ($r->desc_label ?? ''));
+                        $slotTotal = max(0, (int) ($r->slot_total ?? 0));
+                        $booked = max(0, (int) ($r->booked_count ?? 0));
+                        $avail = max(0, (int) ($r->remaining_count ?? 0));
+                        if ($slotTotal <= 0 && $booked <= 0) {
+                            continue;
+                        }
+
+                        if ($hasRealTimes && $sHm !== '') {
+                            $timeLabel = ($fHm !== '' && $fHm !== $sHm) ? ($sHm . ' - ' . $fHm) : $sHm;
+                        } elseif (isset($summaryIntervals[$idx])) {
+                            $timeLabel = $summaryIntervals[$idx];
+                        } elseif (count($cRows) === 1 && $summaryText !== '') {
+                            $timeLabel = $summaryText;
+                        } elseif ($desc !== '') {
+                            $timeLabel = $desc;
+                        } else {
+                            $timeLabel = '#' . ($idx + 1);
+                        }
+
+                        $used = $slotTotal > 0 ? max($booked, $slotTotal - $avail) : $booked;
+                        $pct = $slotTotal > 0 ? round(($used / $slotTotal) * 100, 1) : 0.0;
+                        $st = $this->classifyStatus($isHoliday, $booked, $slotTotal > 0 ? $slotTotal : null, $pct, $slotTotal > 0 ? $avail : null);
+
+                        $result[$cCode][] = [
+                            'seq' => $idx + 1,
+                            'time_label' => $timeLabel,
+                            'description' => $desc,
+                            'slot_total' => $slotTotal,
+                            'booked_count' => $booked,
+                            'available_count' => $avail,
+                            'utilization_pct' => $pct,
+                            'status' => $st,
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Fall through to Strategy B
+            }
+        }
+
+        // Strategy B: If opd_queue_schedule lacked direct time columns, derive exact parent windows from opd_qs_slot FK
+        $slotCols = $this->getTableColumns('opd_qs_slot');
+        $fkCol = $this->firstMatchingColumn($slotCols, [
+            'opd_queue_schedule_id',
+            'opd_queue_slot_schedule_id',
+            'opd_qs_schedule_id',
+            'opd_qs_slot_summary_detail_id',
+            'opd_qs_schedule_tmpl_detail_id',
+            'opd_qs_slot_detail_id',
+            'opd_qs_slot_group_id',
+        ]);
+
+        if ($fkCol !== null
+            && in_array('schedule_date', $slotCols, true)
+            && in_array('doctor_code', $slotCols, true)
+            && in_array('start_time', $slotCols, true)
+        ) {
+            $busyParts = [];
+            if (in_array('slot_busy', $slotCols, true)) {
+                $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_busy::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+            }
+            if (in_array('slot_register', $slotCols, true)) {
+                $busyParts[] = "UPPER(BTRIM(COALESCE(q.slot_register::text, ''))) IN ('Y', '1', 'T', 'TRUE')";
+            }
+            if ($busyParts !== []) {
+                $occupiedCond = '(' . implode(' OR ', $busyParts) . ')';
+                $hasFinish = in_array('finish_time', $slotCols, true);
+                $finishSql = $hasFinish
+                    ? "SUBSTRING(BTRIM(COALESCE(MAX(q.finish_time)::text, '')), 1, 5)"
+                    : "SUBSTRING(BTRIM(COALESCE(MAX(q.start_time)::text, '')), 1, 5)";
+                $hasTmplType = in_array('opd_qs_schedule_tmpl_type_id', $slotCols, true);
+
+                $bindings = ['target_date' => $dateIso];
+                $extraWhere = '';
+                if ($this->scheduleTmplTypeId !== null && $hasTmplType) {
+                    $extraWhere .= ' AND q.opd_qs_schedule_tmpl_type_id = :tmpl_type_id';
+                    $bindings['tmpl_type_id'] = $this->scheduleTmplTypeId;
+                }
+                if ($clinicFilter !== '') {
+                    $extraWhere .= " AND BTRIM(COALESCE(q.doctor_code::text, '')) = :filter_clinic";
+                    $bindings['filter_clinic'] = $clinicFilter;
+                }
+
+                try {
+                    $sql = "
+                        SELECT BTRIM(COALESCE(q.doctor_code::text, '')) AS clinic_code,
+                               q.{$fkCol} AS group_id,
+                               SUBSTRING(BTRIM(COALESCE(MIN(q.start_time)::text, '')), 1, 5) AS start_hm,
+                               {$finishSql} AS finish_hm,
+                               COUNT(*) AS slot_total,
+                               SUM(CASE WHEN {$occupiedCond} THEN 1 ELSE 0 END) AS booked_count
+                        FROM opd_qs_slot q
+                        WHERE q.schedule_date::date = CAST(:target_date AS date)
+                          AND q.{$fkCol} IS NOT NULL
+                          {$extraWhere}
+                        GROUP BY 1, 2
+                        ORDER BY 1 ASC, start_hm ASC, finish_hm ASC, group_id ASC
+                        LIMIT 1000
+                    ";
+                    $rows = DB::connection($this->connection)->select($sql, $bindings);
+                    $fkResult = [];
+                    foreach ($rows as $row) {
+                        $cCode = trim((string) ($row->clinic_code ?? ''));
+                        if ($cCode === '') {
+                            continue;
+                        }
+                        $sHm = trim((string) ($row->start_hm ?? ''));
+                        $fHm = trim((string) ($row->finish_hm ?? ''));
+                        $slotTotal = max(0, (int) ($row->slot_total ?? 0));
+                        $booked = max(0, (int) ($row->booked_count ?? 0));
+                        $avail = max(0, $slotTotal - $booked);
+                        $pct = $slotTotal > 0 ? round(($booked / $slotTotal) * 100, 1) : 0.0;
+                        $st = $this->classifyStatus($isHoliday, $booked, $slotTotal > 0 ? $slotTotal : null, $pct, $avail);
+                        $label = ($sHm !== '' && $fHm !== '' && $fHm !== $sHm) ? ($sHm . ' - ' . $fHm) : ($sHm !== '' ? $sHm : '-');
+
+                        $fkResult[$cCode][] = [
+                            'seq' => count($fkResult[$cCode] ?? []) + 1,
+                            'time_label' => $label,
+                            'description' => '',
+                            'slot_total' => $slotTotal,
+                            'booked_count' => $booked,
+                            'available_count' => $avail,
+                            'utilization_pct' => $pct,
+                            'status' => $st,
+                        ];
+                    }
+
+                    // Prefer Strategy B per clinic if Strategy A had no rows, lacked direct time columns, or had fewer windows
+                    foreach ($fkResult as $cCode => $fkWins) {
+                        $aHasTime = isset($result[$cCode][0]['time_label'])
+                            && preg_match('/^\d{2}:\d{2}/', (string) $result[$cCode][0]['time_label']);
+                        if (!isset($result[$cCode]) || !$schedHasDirectTime || !$aHasTime || count($fkWins) > count($result[$cCode])) {
+                            $result[$cCode] = $fkWins;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    // Ignore optional Strategy B failure
+                }
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -2067,6 +2378,8 @@ class AppointmentCapacityService
         $holidays = $this->fetchHolidays($dateIso, $dateIso);
         $isHoliday = array_key_exists($dateIso, $holidays);
         $holidayName = $isHoliday ? $holidays[$dateIso] : null;
+        $summaryMap = $this->fetchSlotSummaryMap($dateIso, $clinicFilter);
+        $scheduleWindowsMap = $this->fetchScheduleWindows($dateIso, $clinicFilter, $depFilter, $isHoliday, $summaryMap);
         $slotDetails = $this->fetchClinicSlotDetails($dateIso, $clinicFilter, $isHoliday);
 
         $items = [];
@@ -2100,6 +2413,8 @@ class AppointmentCapacityService
                 'grouped_hourly' => false,
                 'time_slots' => [],
             ];
+            $sumInfo = $summaryMap[$cCode] ?? ['interval_summary' => '', 'summary_limit' => null];
+            $windows = $scheduleWindowsMap[$cCode] ?? [];
             $status = $this->classifyStatus($isHoliday, $booked, $quotaLimit, $utilizationPct, $availableSlots);
 
             $items[] = [
@@ -2107,6 +2422,7 @@ class AppointmentCapacityService
                 'clinic_name' => $cName,
                 'depcode' => '',
                 'dep_name' => '',
+                'interval_summary' => $sumInfo['interval_summary'],
                 'booked_count' => $booked,
                 'morning_count' => $morning,
                 'afternoon_count' => $afternoon,
@@ -2114,6 +2430,7 @@ class AppointmentCapacityService
                 'available_slots' => $availableSlots,
                 'utilization_pct' => $utilizationPct,
                 'status' => $status,
+                'schedule_windows' => $windows,
                 'slots_grouped_hourly' => $detail['grouped_hourly'],
                 'time_slots' => $detail['time_slots'],
             ];
